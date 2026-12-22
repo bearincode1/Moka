@@ -158,6 +158,57 @@ final class IndexTests: XCTestCase {
         XCTAssertTrue(gone.isEmpty)
     }
 
+    /// Following changes one file at a time must leave the same index as building it again.
+    func testChangesGiveTheSameAnswersAsANewIndex() async {
+        let r = makeTempDir("incremental"), c = makeTempDir("incrementalcache"), c2 = makeTempDir("incrementalcache2")
+        defer { for d in [r, c, c2] { try? FileManager.default.removeItem(at: d) } }
+        for i in 0..<6 {
+            write(r, "src/K\(i).php", "<?php\nnamespace App;\nclass K\(i) extends Base { public function run\(i)() {} }\nfunction help() {}\n")
+        }
+        write(r, "src/Base.php", "<?php\nnamespace App;\nclass Base { public function shared() {} }\n")
+        let idx = SymbolIndex(root: r.path, cacheDirectory: c, excludedFolders: [])
+        await idx.build(progress: nil)
+        _ = await idx.search("K", limit: 5)
+
+        let files = ["src/K1.php": "<?php\nnamespace App;\nclass Renamed extends Base { public function run1() {} }\nfunction help() {}\n",
+                     "src/A.php": "<?php\nnamespace App;\nclass K4 {}\nfunction help() {}\n"]
+        for (rel, text) in files { write(r, rel, text) }
+        try? FileManager.default.removeItem(at: r.appendingPathComponent("src/K2.php"))
+        await idx.refresh(paths: ["src/K1.php", "src/A.php", "src/K2.php", "src/K3.php"].map { r.path + "/" + $0 })
+
+        let fresh = SymbolIndex(root: r.path, cacheDirectory: c2, excludedFolders: [])
+        await fresh.build(progress: nil)
+        for q in ["K", "run", "help", "Ren", "K2", "App\\K", "K4::", "Renamed::run"] {
+            let a = await idx.search(q, limit: 50), b = await fresh.search(q, limit: 50)
+            XCTAssertEqual(a.map { "\($0.qualifiedName) \($0.location.path)" }, b.map { "\($0.qualifiedName) \($0.location.path)" }, q)
+        }
+        for cls in ["App\\K4", "App\\K2", "App\\K1", "App\\Renamed"] {
+            let a = await idx.lookupClass(cls), b = await fresh.lookupClass(cls)
+            XCTAssertEqual(a.map(\.location.path), b.map(\.location.path), cls)
+        }
+        let a = await idx.lookupFunction("App\\help"), b = await fresh.lookupFunction("App\\help")
+        XCTAssertEqual(a.map(\.location.path), b.map(\.location.path))
+        XCTAssertEqual(a.count, 6)
+        let member = await idx.lookupMember(classFQN: "App\\Renamed", member: "shared")
+        XCTAssertEqual(member.count, 1)
+    }
+
+    func testAnUnchangedProjectDoesNotRewriteTheCache() async throws {
+        let r = makeTempDir("nosave"), c = makeTempDir("nosavecache")
+        defer { for d in [r, c] { try? FileManager.default.removeItem(at: d) } }
+        write(r, "a.php", "<?php class A {}")
+        await SymbolIndex(root: r.path, cacheDirectory: c, excludedFolders: []).build(progress: nil)
+        let file = c.appendingPathComponent("symbols-cache.plist")
+        let old = Date(timeIntervalSinceNow: -3600)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+        func written() throws -> Date { try XCTUnwrap(FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date) }
+        await SymbolIndex(root: r.path, cacheDirectory: c, excludedFolders: []).build(progress: nil)
+        XCTAssertEqual(try written().timeIntervalSince(old), 0, accuracy: 1)
+        write(r, "b.php", "<?php class B {}")
+        await SymbolIndex(root: r.path, cacheDirectory: c, excludedFolders: []).build(progress: nil)
+        XCTAssertGreaterThan(try written().timeIntervalSince(old), 60)
+    }
+
     func testIndexingSpeed() async {
         let r = makeTempDir("perf")
         defer { try? FileManager.default.removeItem(at: r) }

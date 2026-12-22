@@ -17,25 +17,41 @@ final class FileNode: NSObject {
         self.parent = parent
     }
 
+    private func listedNames(excluded: Set<String>, root: String) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).filter { n in
+            if n == ".DS_Store" || excluded.contains(n) { return false }
+            return !excluded.contains(String((path as NSString).appendingPathComponent(n).dropFirst(root.count + 1)))
+        }
+    }
+
+    /// False when the loaded children still are what the folder holds: a file written in place changes nothing here.
+    /// `touched` are the changed paths directly inside; only those can have turned from a file into a folder.
+    func childrenChanged(touched: [String], excluded: Set<String>, root: String) -> Bool {
+        guard let children else { return false }
+        let names = listedNames(excluded: excluded, root: root)
+        guard names.count == children.count, Set(names) == Set(children.map(\.name)) else { return true }
+        return touched.contains { p in
+            guard let node = children.first(where: { $0.path == p }) else { return false }
+            var isDir: ObjCBool = false
+            FileManager.default.fileExists(atPath: p, isDirectory: &isDir)
+            return isDir.boolValue != node.isDirectory
+        }
+    }
+
     func loadChildren(excluded: Set<String>, root: String) {
         guard isDirectory else { return }
         let fm = FileManager.default
-        let names = (try? fm.contentsOfDirectory(atPath: path)) ?? []
+        let names = listedNames(excluded: excluded, root: root)
         var dirs: [FileNode] = [], files: [FileNode] = []
         var previous: [String: FileNode] = [:]
         for c in children ?? [] { previous[c.path] = c }
         for n in names {
-            if n == ".DS_Store" || excluded.contains(n) { continue }
             let p = (path as NSString).appendingPathComponent(n)
-            let rel = String(p.dropFirst(root.count + 1))
-            if excluded.contains(rel) { continue }
             var isDir: ObjCBool = false
             fm.fileExists(atPath: p, isDirectory: &isDir)
-            let node = FileNode(path: p, isDirectory: isDir.boolValue, parent: self)
-            // Keep previously loaded subtrees when refreshing.
-            if let old = previous[p], old.isDirectory == node.isDirectory {
-                node.children = old.children
-            }
+            // The same node for the same file: the outline keeps its selection and what is expanded.
+            let old = previous[p].flatMap { $0.isDirectory == isDir.boolValue ? $0 : nil }
+            let node = old ?? FileNode(path: p, isDirectory: isDir.boolValue, parent: self)
             if isDir.boolValue { dirs.append(node) } else { files.append(node) }
         }
         let cmp: (FileNode, FileNode) -> Bool = { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -47,7 +63,6 @@ final class FileNode: NSObject {
 protocol FileTreeDelegate: AnyObject {
     func fileTree(_ tree: FileTreeView, open path: String)
     func fileTree(_ tree: FileTreeView, openTerminalAt path: String)
-    func fileTreeDidChangeFiles(_ tree: FileTreeView)
 }
 
 /// Sidebar outline of the active worktree.
@@ -58,7 +73,10 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     private let scroll = NSScrollView()
     let structurePanel = StructurePanel()
     private let structureButton = NSButton(title: "Structure", target: nil, action: nil)
-    private lazy var collapsedStructureHeight = structurePanel.heightAnchor.constraint(equalToConstant: 0)
+    /// The files over the Structure outline; folded, Structure is its title row alone.
+    let structureSplit = PaneSplitView(sideBySide: false, position: .fraction(0.68))
+    private let structureBox = NSView()
+    private static let structureRow = UI.Control.header + 1
     var onToggleStructure: (() -> Void)?
     /// "Add to Agent Context" on files and folders; nil (Agents off) leaves the item out.
     var onAddToAgentContext: (([String]) -> Void)?
@@ -67,13 +85,19 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     private(set) var root: FileNode?
     private var excluded: Set<String> = []
     private var iconCache: [String: NSImage] = [:]
-    var gitStatuses: [String: String] = [:] { didSet { outline.reloadData() } } // abs path -> marker
+    /// Absolute path to marker. Only the rows whose marker changed are drawn again.
+    var gitStatuses: [String: String] = [:] {
+        didSet {
+            guard gitStatuses != oldValue else { return }
+            redrawRows { gitStatuses[$0.path] != oldValue[$0.path] }
+        }
+    }
     private var themeToken: NSObjectProtocol?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         header.font = UI.Font.ui(UI.Font.base, .semibold)
-        header.textColor = .labelColor
+        header.textColor = UI.text
         header.lineBreakMode = .byTruncatingMiddle
         header.translatesAutoresizingMaskIntoConstraints = false
         header.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -115,8 +139,10 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scroll)
+        structureSplit.gap = 0   // the box draws the line
+        structureSplit.setPanes(scroll, structureBox)
+        structureSplit.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(structureSplit)
 
         let separator = ThemedView()
         separator.fill = { $0.hairline }
@@ -128,31 +154,29 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         structureButton.action = #selector(toggleStructure)
         for view in [separator, structureButton, structurePanel] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
+            structureBox.addSubview(view)
         }
-        let expandedHeight = structurePanel.heightAnchor.constraint(equalTo: heightAnchor, multiplier: 0.32)
-        expandedHeight.priority = .defaultHigh
-        expandedHeight.isActive = true
         setStructureExpanded(false)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: separator.topAnchor),
+            structureSplit.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
+            structureSplit.leadingAnchor.constraint(equalTo: leadingAnchor),
+            structureSplit.trailingAnchor.constraint(equalTo: trailingAnchor),
+            structureSplit.bottomAnchor.constraint(equalTo: bottomAnchor),
+            separator.topAnchor.constraint(equalTo: structureBox.topAnchor),
             separator.heightAnchor.constraint(equalToConstant: 1),
-            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
+            separator.leadingAnchor.constraint(equalTo: structureBox.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: structureBox.trailingAnchor),
             structureButton.topAnchor.constraint(equalTo: separator.bottomAnchor),
-            structureButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            structureButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            structureButton.leadingAnchor.constraint(equalTo: structureBox.leadingAnchor, constant: 10),
+            structureButton.trailingAnchor.constraint(equalTo: structureBox.trailingAnchor),
             structureButton.heightAnchor.constraint(equalToConstant: UI.Control.header),
             structurePanel.topAnchor.constraint(equalTo: structureButton.bottomAnchor),
-            structurePanel.leadingAnchor.constraint(equalTo: leadingAnchor),
-            structurePanel.trailingAnchor.constraint(equalTo: trailingAnchor),
-            structurePanel.bottomAnchor.constraint(equalTo: bottomAnchor),
+            structurePanel.leadingAnchor.constraint(equalTo: structureBox.leadingAnchor),
+            structurePanel.trailingAnchor.constraint(equalTo: structureBox.trailingAnchor),
+            structurePanel.bottomAnchor.constraint(equalTo: structureBox.bottomAnchor),
         ])
         refreshRoastHeader()
     }
@@ -175,10 +199,12 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     @objc private func toggleStructure() { onToggleStructure?() }
 
     func setStructureExpanded(_ expanded: Bool) {
-        collapsedStructureHeight.isActive = !expanded
         structurePanel.isHidden = !expanded
-        structureButton.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        structureSplit.isLocked = !expanded
+        structureSplit.arrange(sideBySide: false, expanded
+            ? .init(.fraction(0.68), minimums: (80, 100), name: "project.structure")
+            : .init(.second(Self.structureRow), minimums: (0, Self.structureRow)))
+        structureButton.image = FolioIconButton.glyph(expanded ? "chevron.down" : "chevron.right", size: 13)
         structureButton.toolTip = expanded ? "Collapse Structure (⌘7)" : "Expand Structure (⌘7)"
         structureButton.setAccessibilityExpanded(expanded)
     }
@@ -251,18 +277,32 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     /// user never expanded must not load that folder's whole chain (build output streams thousands).
     func refresh(changedPaths: [String]) {
         guard let root else { return }
-        let dirs = Set(changedPaths.map { ($0 as NSString).deletingLastPathComponent })
-        var touched = false
-        for d in dirs {
-            if let node = loadedNode(path: d), node.children != nil {
-                let expanded = expandedPaths
-                node.loadChildren(excluded: excluded, root: root.path)
-                outline.reloadItem(node === root ? nil : node, reloadChildren: true)
-                restoreExpanded(expanded)
-                touched = true
+        let changed = Dictionary(grouping: changedPaths) { ($0 as NSString).deletingLastPathComponent }
+            .compactMap { dir, paths -> FileNode? in
+                guard let node = loadedNode(path: dir),
+                      node.childrenChanged(touched: paths, excluded: excluded, root: root.path) else { return nil }
+                return node
             }
+        guard !changed.isEmpty else { return }
+        let expanded = expandedPaths
+        let selected = outline.selectedRowIndexes.compactMap { outline.item(atRow: $0) as? FileNode }
+        for node in changed {
+            node.loadChildren(excluded: excluded, root: root.path)
+            outline.reloadItem(node === root ? nil : node, reloadChildren: true)
         }
-        if touched { delegate?.fileTreeDidChangeFiles(self) }
+        restoreExpanded(expanded)
+        // A reload drops the selection of the rows it replaces.
+        let rows = IndexSet(selected.map { outline.row(forItem: $0) }.filter { $0 >= 0 })
+        if rows != outline.selectedRowIndexes { outline.selectRowIndexes(rows, byExtendingSelection: false) }
+    }
+
+    /// Draws again the rows on screen that `match`; the rest take their look when they scroll in.
+    private func redrawRows(_ match: (FileNode) -> Bool) {
+        var rows = IndexSet()
+        outline.enumerateAvailableRowViews { _, row in
+            if let node = self.outline.item(atRow: row) as? FileNode, match(node) { rows.insert(row) }
+        }
+        if !rows.isEmpty { outline.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0)) }
     }
 
     func focus() { window?.makeFirstResponder(outline) }
@@ -339,10 +379,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         cell.imageView?.contentTintColor = UI.dynamic { $0.secondaryText }
         let selected = outlineView.selectedRowIndexes.contains(outlineView.row(forItem: node))
         switch gitStatuses[node.path] {
-        case "M": cell.textField?.textColor = UI.dynamic { $0.lagoon }
-        case "A", "?": cell.textField?.textColor = UI.dynamic { $0.meadow }
-        case "D": cell.textField?.textColor = UI.dynamic { $0.poppy }
-        case "C": cell.textField?.textColor = UI.dynamic { $0.tangerine }
+        case let status? where !status.isEmpty: cell.textField?.textColor = UIStyle.dynamicStatusColor(status)   // as in Commit
         default: cell.textField?.textColor = selected ? UI.dynamic { $0.accent }
             : node.name.hasPrefix(".") ? UI.dynamic { $0.secondaryText } : UI.dynamic { $0.text }
         }
@@ -358,8 +395,10 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         if let i = iconCache[key] { return i }
         let img: NSImage
         if let tag {
-            let font = NSFontManager.shared.convert(UI.Font.monoUI(10), toHaveTrait: .italicFontMask)
-            img = NSImage(size: NSSize(width: 22, height: 16), flipped: false) { r in
+            var font = NSFontManager.shared.convert(UI.Font.monoUI(10), toHaveTrait: .italicFontMask)
+            let width = (tag as NSString).size(withAttributes: [.font: font]).width
+            if width > 22 { font = NSFontManager.shared.convert(font, toSize: font.pointSize * 22 / width) }   // "swift", "blade"
+            img = NSImage(size: NSSize(width: 22, height: 16), flipped: false) { [font] r in
                 let s = NSAttributedString(string: tag, attributes: [.font: font, .foregroundColor: UI.dynamic { $0.mutedText }])
                 let size = s.size()
                 s.draw(at: NSPoint(x: max(0, r.width - size.width), y: (r.height - size.height) / 2))
@@ -374,8 +413,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
         // The selected file's name takes the accent ink and a medium weight.
-        let rows = IndexSet(integersIn: 0..<outline.numberOfRows)
-        outline.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
+        redrawRows { _ in true }
     }
 
     // MARK: Context menu
@@ -456,7 +494,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     @objc func rename(_ sender: NSMenuItem) {
         guard let node = sender.representedObject as? FileNode, let name = prompt("Rename", initial: node.name) else { return }
         let dest = ((node.path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(name)
-        do { try FileManager.default.moveItem(atPath: node.path, toPath: dest) } catch { NSAlert(error: error).runModal() }
+        do { try FileManager.default.moveItem(atPath: node.path, toPath: dest) } catch { NSAlert(error: error).runInStyle() }
         refresh(changedPaths: [node.path, dest])
     }
 
@@ -465,8 +503,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         let a = NSAlert()
         a.messageText = "Move “\(node.name)” to the Trash?"
         a.addButton(withTitle: "Move to Trash"); a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        do { try FileManager.default.trashItem(at: URL(fileURLWithPath: node.path), resultingItemURL: nil) } catch { NSAlert(error: error).runModal() }
+        guard a.runInStyle() == .alertFirstButtonReturn else { return }
+        do { try FileManager.default.trashItem(at: URL(fileURLWithPath: node.path), resultingItemURL: nil) } catch { NSAlert(error: error).runInStyle() }
         refresh(changedPaths: [node.path])
     }
 

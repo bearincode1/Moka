@@ -218,6 +218,38 @@ final class TranscriptTests: XCTestCase {
         XCTAssertNil(TranscriptEvent(line: Data("garbage".utf8)))
     }
 
+    /// A long transcript is parsed in pieces on several cores: same items, in the same order, as line by line; a line cut
+    /// short by a crash is left out.
+    func testALongTranscriptFileReadsInOrder() {
+        var file = Data()
+        for i in 0..<3000 {
+            let id = "call-\(i % 700)"
+            let events: [TranscriptEvent] = [
+                .user(text: "prompt \(i)", attachments: []),
+                .update(["sessionUpdate": i < 700 ? "tool_call" : "tool_call_update", "toolCallId": id, "title": "Edit \(i)", "status": "completed"]),
+                .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "reply \(i)"]]),
+            ]
+            for e in events { file.append(e.data()); file.append(0x0A) }
+            if i == 1500 { file.append(Data("{\"t\":\"upd\n".utf8)) }
+        }
+        func describe(_ t: Transcript) -> [String] {
+            t.items.map { item in
+                switch item {
+                case .user(_, let text, _): "user \(text)"
+                case .agent(_, let text): "agent \(text)"
+                case .tool(let info): "tool \(info.id) \(info.title)"
+                default: "other"
+                }
+            }
+        }
+        var serial = Transcript(), parallel = Transcript()
+        for line in file.split(separator: 0x0A) { if let e = TranscriptEvent(line: Data(line)) { serial.apply(e) } }
+        for e in TranscriptEvent.events(in: file) { parallel.apply(e) }
+        XCTAssertEqual(parallel.items.count, 6700)
+        XCTAssertEqual(describe(parallel), describe(serial))
+        XCTAssertTrue(describe(parallel).contains("tool call-0 Edit 2800"), "an update reaches the first call with its id")
+    }
+
     func testInstructionsEventRoundTrips() {
         let e = TranscriptEvent.instructions(text: "T", files: ["AGENTS.md"])
         guard case .instructions(let t, let f)? = TranscriptEvent(line: e.data()) else { return XCTFail() }

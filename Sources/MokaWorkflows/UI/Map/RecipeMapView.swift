@@ -29,6 +29,8 @@ import MokaCore
     }
     /// The view asks for the picture's height, up to this.
     var maxHeight: CGFloat? { didSet { invalidateIntrinsicContentSize() } }
+    /// The picture's height changed (another recipe, another width).
+    var onHeightChange: (() -> Void)?
 
     /// The room around the picture. A host that lines the map up with its own content (the launch sheet) sets less.
     var inset: CGFloat = 16 { didSet { relayout(force: true) } }
@@ -148,6 +150,7 @@ import MokaCore
         if canvas.frame.size != size {
             canvas.setFrameSize(size)
             invalidateIntrinsicContentSize()
+            onHeightChange?()
         }
         canvas.needsDisplay = true
         canvas.removeAllToolTips()
@@ -219,11 +222,11 @@ import MokaCore
 
     /// The ring of a running box breathes, unless Reduce Motion is on or the map is not on screen.
     private func refreshPulse() {
-        let wanted = window != nil && content.values.contains { $0.tone == .running }
+        let wanted = window != nil && !isHiddenOrHasHiddenAncestor && content.values.contains { $0.tone == .running }
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if wanted, pulse == nil {
             pulse = Timer.scheduledTimer(withTimeInterval: 1.0 / 12, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.canvas.needsDisplay = true }
+                MainActor.assumeIsolated { self?.pulseRunningBoxes() }
             }
         } else if !wanted {
             pulse?.invalidate()
@@ -236,7 +239,16 @@ import MokaCore
         canvas.needsDisplay = true
     }
 
+    /// Only the running boxes and the halo round them are drawn again.
+    private func pulseRunningBoxes() {
+        for block in layoutResult.blocks where content[block.id]?.tone == .running {
+            canvas.setNeedsDisplay(block.frame.offsetBy(dx: inset, dy: inset).insetBy(dx: -10, dy: -10))
+        }
+    }
+
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refreshPulse() }
+    override func viewDidHide() { super.viewDidHide(); refreshPulse() }
+    override func viewDidUnhide() { super.viewDidUnhide(); refreshPulse() }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); canvas.needsDisplay = true }
 
     /// 0…1, slowly up and down; fixed when nothing animates.

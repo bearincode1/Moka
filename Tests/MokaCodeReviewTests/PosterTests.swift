@@ -17,6 +17,8 @@ final class StubBackend: ReviewBackend, @unchecked Sendable {
     var detailsError: Error?
     var reviewChecks: [ReviewCheck] = []
     var checksError: Error?
+    /// The requests `list` and `details` know about.
+    var requests: [PullRequestSummary] = []
 
     init(base: String? = nil, head: String = "head") { _revisions = (base, head) }
 
@@ -28,11 +30,11 @@ final class StubBackend: ReviewBackend, @unchecked Sendable {
         lock.lock(); _revisions = (base, head); lock.unlock()
     }
 
-    func list(state: ReviewListFilter) async throws -> [PullRequestSummary] { [] }
+    func list(state: ReviewListFilter) async throws -> [PullRequestSummary] { requests }
     func summary(number: Int) async throws -> PullRequestSummary { throw ReviewError.failed("unused") }
     func details(number: Int) async throws -> PullRequestDetails {
         if let detailsError { throw detailsError }
-        return (summary: PullRequestSummary(number: number, title: "", author: "", sourceBranch: "", targetBranch: "",
+        return (summary: requests.first { $0.number == number } ?? PullRequestSummary(number: number, title: "", author: "", sourceBranch: "", targetBranch: "",
                                             state: "open", isDraft: false, url: ""),
                 body: body, comments: comments, files: [])
     }
@@ -51,6 +53,14 @@ final class StubBackend: ReviewBackend, @unchecked Sendable {
         if let lineCommentError { throw lineCommentError }
         lock.lock(); _lineComments.append((path, line, body)); lock.unlock()
     }
+    func removedLineComment(number: Int, path: String, line: Int, body: String) async throws {
+        if let lineCommentError { throw lineCommentError }
+        lock.lock(); _removedLineComments.append((path, line, body)); lock.unlock()
+    }
+    var removedLineComments: [(path: String, line: Int, body: String)] {
+        lock.lock(); defer { lock.unlock() }; return _removedLineComments
+    }
+    private var _removedLineComments: [(path: String, line: Int, body: String)] = []
     func approve(number: Int) async throws {}
     func merge(number: Int, method: MergeMethod) async throws {}
     func checkout(number: Int) async throws {}
@@ -82,6 +92,17 @@ final class PosterTests: XCTestCase {
         XCTAssertEqual(backend.lineComments.map(\.path), ["src/a.php", "src/a.php"])
         XCTAssertEqual(backend.lineComments.map(\.line), [12, 12])
         XCTAssertEqual(backend.lineComments[0].body, "**Title**\n\nComment\n\nNext step: Fix it")
+    }
+
+    /// A finding about removed code is commented on the removed line, not on whatever stands next to it now.
+    func testAFindingAboutRemovedCodeIsPostedOnTheRemovedLine() async throws {
+        let backend = StubBackend(head: "head1")
+        var removed = finding(.accepted)
+        removed.oldLine = 9
+        let outcomes = try await ReviewPoster(backend: backend).post(number: 7, headSHA: "head1", findings: [removed])
+        XCTAssertEqual(outcomes.count, 1)
+        XCTAssertTrue(backend.lineComments.isEmpty)
+        XCTAssertEqual(backend.removedLineComments.map(\.line), [9])
     }
 
     func testBodyOmitsEmptyParts() {

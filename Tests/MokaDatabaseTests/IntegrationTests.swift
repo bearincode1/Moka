@@ -1,6 +1,14 @@
 import XCTest
 @testable import MokaDatabase
 
+/// What the console would underline for the error of a statement on a real server.
+private func errorPlace(_ sql: String, on c: DatabaseConnection) async -> String? {
+    do { _ = try await c.execute(sql, maxRows: 10); return "no error" } catch {
+        return SQLErrorPlace.range(of: error.localizedDescription, in: sql).map { (sql as NSString).substring(with: $0) + "@\($0.location)" }
+            ?? "no place in: " + error.localizedDescription
+    }
+}
+
 /// Starts a throwaway ClickHouse server (skipped if the binary is missing).
 final class ClickHouseIntegrationTests: XCTestCase {
     static var process: Process?
@@ -102,6 +110,16 @@ final class ClickHouseIntegrationTests: XCTestCase {
         XCTAssertTrue(ddl.contains("CREATE TABLE moka_t.people"), ddl)
 
         _ = try await c.execute("DROP DATABASE moka_t", maxRows: 10)
+        await c.close()
+    }
+
+    func testTheServerSaysWhereAnErrorIs() async throws {
+        let c = try await connect()
+        for (sql, place) in [("SELECT 'ñ',\n  1 FRM numbers(3)", "numbers@20"), ("SELECT nme FROM numbers(3)", "nme@7"),
+                             ("SELECT * FROM no_such_table", "no_such_table@14"), ("SELECT nofunc(1)", "nofunc@7")] {
+            let got = await errorPlace(sql, on: c)
+            XCTAssertEqual(got, place, sql)
+        }
         await c.close()
     }
 
@@ -244,6 +262,142 @@ final class MySQLIntegrationTests: XCTestCase {
         await ro.close()
 
         _ = try await c.execute("DROP DATABASE moka_edit", maxRows: 10)
+        await c.close()
+    }
+
+    /// Foreign keys, triggers, routines and events as the tree asks for them, and a CALL that returns several results.
+    func testObjectsOfASchemaAndCall() async throws {
+        let c = try await connect(tls: false)
+        _ = try await c.execute("""
+            DROP DATABASE IF EXISTS moka_obj;
+            CREATE DATABASE moka_obj;
+            CREATE TABLE moka_obj.owner (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a, b));
+            CREATE TABLE moka_obj.pet (id INT PRIMARY KEY, oa INT, ob INT, CONSTRAINT pet_owner FOREIGN KEY (oa, ob) REFERENCES moka_obj.owner (a, b) ON DELETE CASCADE);
+            CREATE TRIGGER moka_obj.pet_bi BEFORE INSERT ON moka_obj.pet FOR EACH ROW SET NEW.id = NEW.id + 100;
+            CREATE FUNCTION moka_obj.twice(n INT) RETURNS INT DETERMINISTIC RETURN n * 2;
+            CREATE EVENT moka_obj.nightly ON SCHEDULE EVERY 1 DAY DISABLE DO DELETE FROM moka_obj.pet WHERE id < 0
+            """, maxRows: 10)
+        _ = try await c.execute("CREATE PROCEDURE moka_obj.two() BEGIN SELECT 1 AS one; SELECT 2 AS two, 3 AS three; END", maxRows: 10)
+
+        let keys = try await c.foreignKeys(of: "pet", in: "moka_obj")
+        XCTAssertEqual(keys.map(\.name), ["pet_owner"])
+        XCTAssertEqual(keys.first?.columns, ["oa", "ob"])
+        XCTAssertEqual(keys.first?.referencedTable, "owner")
+        XCTAssertEqual(keys.first?.referencedColumns, ["a", "b"])
+        let back = try await c.referencingKeys(of: "owner", in: "moka_obj")
+        XCTAssertEqual(back.map(\.table), ["pet"])
+        let triggers = try await c.triggers(in: "moka_obj")
+        XCTAssertEqual(triggers.map(\.name), ["pet_bi"]); XCTAssertEqual(triggers.first?.table, "pet")
+        let trigger = try await c.definition(ofTrigger: "pet_bi", in: "moka_obj")
+        XCTAssertTrue(trigger.contains("NEW.id + 100"), trigger)
+        let routines = try await c.routines(in: "moka_obj")
+        XCTAssertEqual(Set(routines.map(\.name)), ["two", "twice", "nightly"])
+        for r in routines {
+            let text = try await c.definition(of: r, in: "moka_obj")
+            XCTAssertTrue(text.uppercased().contains("CREATE") && text.contains(r.name), text)
+        }
+
+        let call = try await c.execute("CALL moka_obj.two()", maxRows: 100)
+        XCTAssertEqual(call.earlier.map(\.columns), [["one"]])
+        XCTAssertEqual(call.columns, ["two", "three"]); XCTAssertEqual(call.rows, [["2", "3"]])
+        let next = try await c.execute("SELECT moka_obj.twice(21)", maxRows: 10)
+        XCTAssertEqual(next.rows, [["42"]], "the session is in step after a CALL")
+        _ = try await c.execute("DROP DATABASE moka_obj", maxRows: 10)
+        await c.close()
+    }
+
+    /// The row limit stops the server, does not reach statements that write, and a cancelled query leaves the session usable.
+    func testTheServerSaysWhereAnErrorIs() async throws {
+        let c = try await connect(tls: false)
+        _ = try await c.execute("DROP DATABASE IF EXISTS moka_err; CREATE DATABASE moka_err; USE moka_err; CREATE TABLE users (id INT, email TEXT)", maxRows: 10)
+        for (sql, place) in [("SELECT *\nFRM users", "FRM@9"), ("SELECT * FROM", "FROM@9"), ("SELECT u.nme FROM users u", "u.nme@7"),
+                             ("SELECT * FROM usres", "usres@14"), ("SELECT a.id FROM users a JOIN users b ON id = b.id", "id@41"),
+                             ("SELECT nofunc(1)", "nofunc@7"), ("INSERT INTO users (id, nme) VALUES (1, 2)", "nme@23")] {
+            let got = await errorPlace(sql, on: c)
+            XCTAssertEqual(got, place, sql)
+        }
+        _ = try await c.execute("DROP DATABASE moka_err", maxRows: 10)
+        await c.close()
+    }
+
+    func testLimitsAndCancel() async throws {
+        let c = try await connect(tls: false)
+        _ = try await c.execute("""
+            DROP DATABASE IF EXISTS moka_big;
+            CREATE DATABASE moka_big;
+            CREATE TABLE moka_big.n (i INT PRIMARY KEY, pad CHAR(200));
+            SET SESSION cte_max_recursion_depth = 100000;
+            INSERT INTO moka_big.n WITH RECURSIVE s (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 50000) SELECT i, 'x' FROM s
+            """, maxRows: 10)
+        let some = try await c.execute("SELECT * FROM moka_big.n ORDER BY i", maxRows: 100)
+        XCTAssertEqual(some.rows.count, 100); XCTAssertTrue(some.truncated)
+        let copied = try await c.execute("CREATE TABLE moka_big.m AS SELECT * FROM moka_big.n; SELECT COUNT(*) FROM moka_big.m", maxRows: 100)
+        XCTAssertEqual(copied.rows, [["50000"]], "copying a table is not cut at the limit")
+
+        // The whole query to a file, whatever the grid shows.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("moka-\(UUID()).csv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = FullExport(format: .csv, table: "n", to: url)
+        try await c.stream("SELECT * FROM moka_big.n ORDER BY i", database: nil, to: file.sink)
+        try file.finish()
+        XCTAssertEqual(file.count, 50000)
+        let text = try String(contentsOf: url, encoding: .utf8)
+
+        // And back in, through the import.
+        _ = try await c.execute("CREATE TABLE moka_big.back LIKE moka_big.n", maxRows: 10)
+        let columns = try await c.columns(of: "back", in: "moka_big")
+        let csv = CSVImport(text: text, columns: columns)
+        XCTAssertTrue(csv.hasHeader)
+        for s in csv.statements(into: TableSource(connection: c.config.id, database: "moka_big", table: "back"), columns: columns) {
+            _ = try await c.execute(s.sql, maxRows: 10)
+        }
+        let differ = try await c.execute("SELECT (SELECT COUNT(*) FROM moka_big.back), COUNT(*) FROM moka_big.n JOIN moka_big.back USING (i, pad)", maxRows: 10)
+        XCTAssertEqual(differ.rows, [["50000", "50000"]])
+
+        let start = Date()
+        let slow = Task { try await c.execute("SELECT SLEEP(30), i FROM moka_big.n", maxRows: 10) }
+        try await Task.sleep(for: .milliseconds(500))
+        await c.cancelCurrentQuery()
+        do { _ = try await slow.value } catch { guard case .cancelled? = error as? DatabaseError else { return XCTFail("\(error)") } }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+        let after = try await c.execute("SELECT 5", maxRows: 10)
+        XCTAssertEqual(after.rows, [["5"]])
+        _ = try await c.execute("DROP DATABASE moka_big", maxRows: 10)
+        await c.close()
+    }
+
+    /// The server refuses writes on a read-only session even when the text of the statement hides them.
+    func testReadOnlyIsKeptByTheServerToo() async throws {
+        let c = try await connect(tls: false)
+        _ = try await c.execute("""
+            DROP DATABASE IF EXISTS moka_ro;
+            CREATE DATABASE moka_ro;
+            CREATE TABLE moka_ro.t (id INT PRIMARY KEY);
+            INSERT INTO moka_ro.t VALUES (1)
+            """, maxRows: 10)
+        _ = try await c.execute("CREATE FUNCTION moka_ro.sneaky() RETURNS INT DETERMINISTIC MODIFIES SQL DATA BEGIN DELETE FROM moka_ro.t; RETURN 1; END", maxRows: 10)
+        var cfg = c.config; cfg.readOnly = true
+        let ro = try await DatabaseClient.connect(cfg, password: "test")
+        XCTAssertNil(ro.sessionNotice)
+        for sql in ["DELETE FROM moka_ro.t", "SELECT moka_ro.sneaky()"] {
+            do { _ = try await ro.execute(sql, maxRows: 10); XCTFail("\(sql) ran") } catch {}
+        }
+        let left = try await c.execute("SELECT COUNT(*) FROM moka_ro.t", maxRows: 10)
+        XCTAssertEqual(left.rows, [["1"]])
+        let read = try await ro.execute("SELECT id FROM moka_ro.t", maxRows: 10)
+        XCTAssertEqual(read.rows, [["1"]])
+        await ro.close()
+
+        // A transaction the user opened is seen, and survives an error.
+        _ = try await c.execute("START TRANSACTION; INSERT INTO moka_ro.t VALUES (2)", maxRows: 10)
+        XCTAssertTrue(c.inTransaction)
+        _ = try? await c.execute("INSERT INTO moka_ro.t VALUES (2)", maxRows: 10)
+        XCTAssertTrue(c.inTransaction)
+        _ = try await c.execute("ROLLBACK", maxRows: 10)
+        XCTAssertFalse(c.inTransaction)
+        let one = try await c.execute("SELECT COUNT(*) FROM moka_ro.t", maxRows: 10)
+        XCTAssertEqual(one.rows, [["1"]])
+        _ = try await c.execute("DROP DATABASE moka_ro", maxRows: 10)
         await c.close()
     }
 

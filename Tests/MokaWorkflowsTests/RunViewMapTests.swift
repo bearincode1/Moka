@@ -68,6 +68,45 @@ final class RunViewMapTests: XCTestCase {
         XCTAssertEqual(view.outline.selectedNodeID, "a", "the selection is shared")
     }
 
+    /// The Map and Steps tabs share one split; the heights and widths the user gives them hold through tab switches,
+    /// window resizes and run updates.
+    func testTheUsersDividersHoldOnBothTabs() throws {
+        let run = loopRun()
+        try store.save(run)
+        let suite = "RunViewMapTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let runner = makeRunner(store: store, host: FakeSessionHost(workspaceRoot: root.appendingPathComponent("ws")))
+        let view = RunView(runner: runner, runID: run.id, git: FakeGit(), defaults: defaults)
+        view.frame = NSRect(x: 0, y: 0, width: 1000, height: 900)
+        view.layoutSubtreeIfNeeded()
+        view.split.dragForTesting(by: 90)
+        let steps = view.split.firstLength
+
+        view.selectTab(1)
+        view.layoutSubtreeIfNeeded()
+        let automatic = view.map.frame.height
+        view.split.dragForTesting(by: 130)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.map.frame.height, automatic + 130, accuracy: 1, "taller than the picture when the user wants it")
+        runner.update(run.id) { $0.executions["loop[2]/b"]?.state = .done }
+        view.setFrameSize(NSSize(width: 1100, height: 900))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.map.frame.height, automatic + 130, accuracy: 1)
+        view.split.dragForTesting(by: -200)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.map.frame.height, max(80, automatic - 70), accuracy: 1, "and shorter")
+
+        view.selectTab(0)
+        view.setFrameSize(NSSize(width: 1000, height: 900))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.split.firstLength, steps, accuracy: 1)
+        view.setFrameSize(NSSize(width: 600, height: 900)); view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(view.split.sideBySide)
+        view.setFrameSize(NSSize(width: 1000, height: 900)); view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.split.firstLength, steps, accuracy: 1, "a narrow window for a while does not reset it")
+    }
+
     func testMapFollowsRunState() throws {
         let run = loopRun()
         let (view, runner) = try view(run)

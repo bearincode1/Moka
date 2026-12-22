@@ -18,6 +18,7 @@ import MokaCore
     private let showsLocation: Bool
     private let wrapWidth: CGFloat?
     private let canOpen: Bool
+    private let openTip: String
     private let canEdit: Bool
     /// Shows Accept/Restore, Edit… and Dismiss; off where no one records the decisions (workflow reviews).
     private let showsDecisions: Bool
@@ -28,8 +29,9 @@ import MokaCore
     /// `wrapWidth`: a fixed width for hosts that size the card from its fitting size (the editor).
     init(finding: ReviewFinding, snippet: [CodeSnippetView.Line] = [], expanded: Bool, collapsible: Bool = true,
                 readOnly: Bool = false, showsLocation: Bool = true, wrapWidth: CGFloat? = nil, canOpen: Bool = true,
-                canEdit: Bool = true, showsDecisions: Bool = true) {
+                openTip: String = "Open in Editor", canEdit: Bool = true, showsDecisions: Bool = true) {
         self.canOpen = canOpen
+        self.openTip = openTip
         self.canEdit = canEdit
         self.showsDecisions = showsDecisions
         self.finding = finding; self.snippet = snippet; self.isExpanded = expanded || !collapsible
@@ -98,6 +100,10 @@ import MokaCore
         }
         var tags: [NSView] = []
         if finding.category != .unknown { tags.append(TagView(finding.category.displayName.lowercased(), color: RV.secondary, filled: false, font: RV.mono(10))) }
+        if finding.status != .rejected {
+            if finding.history == .new { tags.append(TagView("new", color: RV.accent, filled: false, font: RV.mono(10))) }
+            if finding.check == .unproven { tags.append(TagView("unproven", color: RV.dim, filled: false, font: RV.mono(10))) }
+        }
         if let tag = Self.statusTag(finding.status) { tags.append(tag) }
         if !finding.id.hasPrefix("manual-") { tags.append(TagView(finding.severity.displayName, color: color)) }
         let header = NSStackView(views: [dot, title] + tags)
@@ -143,6 +149,15 @@ import MokaCore
         if !finding.rationale.isEmpty, finding.rationale != finding.comment {
             put(wrap("Why: " + finding.rationale, font: RV.sans(UI.Font.caption), color: RV.dim, indent: Self.indent))
         }
+        if let evidence = finding.evidence, finding.check == .confirmed {
+            put(wrap("Checked against the code: " + evidence, font: RV.sans(UI.Font.caption), color: RV.dim, indent: Self.indent))
+        } else if finding.check == .unproven {
+            put(wrap("A second look at the code could not prove this, so it counts as less severe. Check it before you act on it.",
+                     font: RV.sans(UI.Font.caption), color: RV.dim, indent: Self.indent))
+        }
+        if finding.history == .stillPresent {
+            put(wrap("Still there since the last review.", font: RV.sans(UI.Font.caption), color: RV.orange, indent: Self.indent))
+        }
         if readOnly {
             put(wrap("Reviewed on an older revision. Run the review again before posting.", font: RV.sans(UI.Font.caption), color: RV.orange, indent: Self.indent))
         }
@@ -177,7 +192,7 @@ import MokaCore
         let reject = button("Dismiss", .secondary, #selector(rejectTapped), enabled: finding.status != .rejected)
         var right: [NSView] = []
         if canOpen {
-            let open = FolioIconButton(symbol: "arrow.up.forward.square", tip: "Open in the Editor", target: self, action: #selector(openTapped))
+            let open = FolioIconButton(symbol: "arrow.up.forward.square", tip: openTip, target: self, action: #selector(openTapped))
             right.append(open)
         }
         let copy = FolioIconButton(symbol: "doc.on.clipboard", tip: "Copy a Fix Prompt for an Agent", target: self, action: #selector(copyPrompt))

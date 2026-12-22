@@ -71,9 +71,12 @@ enum ScriptRunner {
                     last = try await run(stmt, db)
                 }
                 onEvent(.finished(index: i, result: last))
+            } catch DatabaseError.cancelled {
+                // The user asked for this: it is news, not an error.
+                onEvent(.info("Statement \(i + 1) was cancelled."))
+                throw DatabaseError.cancelled
             } catch let e as DatabaseError {
                 onEvent(.failed(index: i, message: e.localizedDescription))
-                if case .cancelled = e { throw e }
                 if statements.count > 1 { throw DatabaseError.message("Statement \(i + 1) of \(statements.count) failed: \(e.localizedDescription)") }
                 throw e
             } catch {

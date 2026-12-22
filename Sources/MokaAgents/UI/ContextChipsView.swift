@@ -87,8 +87,8 @@ import MokaCore
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         label.textColor = hovering ? t.secondaryText : t.mutedText
-        if hovering { t.hover.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill() }
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        if hovering { t.hover.setFill(); NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium)
         path.lineWidth = 1
         path.setLineDash([3, 2], count: 2, phase: 0)
         t.border.blended(withFraction: 0.35, of: t.mutedText)?.setStroke()
@@ -118,11 +118,11 @@ import MokaCore
 
     init(name: String) {
         self.name = name
-        removeButton = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove \(name)")!
-            .withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))!, target: nil, action: nil)
+        removeButton = NSButton(image: MokaCore.FolioIconButton.glyph("xmark", size: 9) ?? NSImage(), target: nil, action: nil)
+        removeButton.setAccessibilityLabel("Remove \(name)")
         super.init(frame: .zero)
         fill = { $0.selected }
-        cornerRadius = 5
+        cornerRadius = UI.Radius.medium
         translatesAutoresizingMaskIntoConstraints = false
         let icon = NSImageView(image: FileIcons.icon(for: name.components(separatedBy: ":").first ?? name, size: 12))
         let label = NSTextField(labelWithString: name)

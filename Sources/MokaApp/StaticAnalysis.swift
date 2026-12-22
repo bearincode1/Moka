@@ -82,7 +82,7 @@ extension ProjectWindowController {
         let path = doc.path
         analysisTasks[path]?.cancel()
         analysisTasks[path] = Task { [weak self] in
-            let r = try? await Shell.run(exe, StaticAnalysis.arguments(tool, file: path, root: root), cwd: root)
+            let r = try? await Shell.run(exe, StaticAnalysis.arguments(tool, file: path, root: root), cwd: root, stopsOnCancel: true)
             guard !Task.isCancelled, let r, let self else { return }
             let text = doc.text
             doc.analysisDiagnostics = tool == .phpstan

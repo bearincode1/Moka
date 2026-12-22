@@ -49,7 +49,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
     private lazy var stopButton = FolioIconButton(symbol: "stop.fill", tip: "Stop (detach from the script)", target: self, action: #selector(doStop))
     private let firstLineCheck = FlatToggleButton(title: "Break at first line", target: nil, action: nil)
     private let mappingsButton = RoastButton.folio("Path Mappings…", .secondary, compact: true, target: nil, action: nil)
-    private let helpButton = NSButton()
+    private let helpButton = FolioIconButton(symbol: "questionmark.circle", tip: "How to configure Xdebug", target: nil, action: nil)
     /// Locals / Superglobals / Constants.
     private let contextControl = QuietSegmentedControl(titles: ["Locals", "Superglobals", "Constants"])
     private let statusLabel = NSTextField(labelWithString: "Not listening")
@@ -104,9 +104,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         firstLineCheck.target = self; firstLineCheck.action = #selector(firstLineChanged)
         firstLineCheck.state = session.breakOnFirstLine ? .on : .off
         mappingsButton.target = self; mappingsButton.action = #selector(openMappings)
-        helpButton.bezelStyle = .helpButton; helpButton.title = ""
         helpButton.target = self; helpButton.action = #selector(showHelp(_:))
-        helpButton.toolTip = "How to configure Xdebug"
         statusLabel.lineBreakMode = .byTruncatingMiddle
         statusLabel.textColor = UI.dynamic { $0.secondaryText }
         statusLabel.font = UI.Font.ui(13)
@@ -125,9 +123,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
 
         // Frames
         framesTable.addTableColumn(column("frame", "Frames", width: 220))
-        framesTable.headerView = NSTableHeaderView()
         framesTable.dataSource = self; framesTable.delegate = self
-        framesTable.rowSizeStyle = .small
         let framesScroll = scroll(framesTable)
 
         // Variables
@@ -137,7 +133,6 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         outline.addTableColumn(column("type", "Type", width: 70))
         outline.outlineTableColumn = outline.tableColumns[0]
         outline.dataSource = self; outline.delegate = self
-        outline.rowSizeStyle = .small
         outline.target = self; outline.doubleAction = #selector(editValue)
         let varsBox = NSStackView(views: [contextControl, scroll(outline)])
         varsBox.orientation = .vertical; varsBox.spacing = 4; varsBox.alignment = .leading
@@ -155,7 +150,10 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         watchTable.addTableColumn(column("expr", "Watch", width: 110))
         watchTable.addTableColumn(column("result", "Value", width: 140))
         watchTable.dataSource = self; watchTable.delegate = self
-        watchTable.rowSizeStyle = .small
+        for t in [framesTable, outline, watchTable] as [NSTableView] {
+            UIStyle.styleTable(t)
+            ThemedTableHeader.install(on: t, fill: { $0.editor })
+        }
         let watchBox = NSStackView(views: [evalBox, watchRow, scroll(watchTable)])
         watchBox.orientation = .vertical; watchBox.spacing = 4; watchBox.alignment = .leading
         watchBox.edgeInsets = NSEdgeInsets(top: 4, left: 4, bottom: 0, right: 4)
@@ -172,18 +170,19 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         console.textColor = UI.dynamic { $0.text }
         let consoleScroll = scroll(console)
 
-        let rightSplit = ThemedSplitView(); rightSplit.isVertical = false; rightSplit.dividerStyle = .thin
-        rightSplit.addArrangedSubview(watchBox); rightSplit.addArrangedSubview(consoleScroll)
-        let split = ThemedSplitView(); split.isVertical = true; split.dividerStyle = .thin
-        split.addArrangedSubview(framesScroll); split.addArrangedSubview(varsBox); split.addArrangedSubview(rightSplit)
-        split.setHoldingPriority(.defaultLow, forSubviewAt: 1)
-        split.setHoldingPriority(.defaultLow + 20, forSubviewAt: 0)
-        split.setHoldingPriority(.defaultLow + 20, forSubviewAt: 2)
-        for (v, w) in [(framesScroll as NSView, CGFloat(260)), (rightSplit, CGFloat(320))] {
-            let c = v.widthAnchor.constraint(equalToConstant: w)
-            c.priority = .defaultLow + 10
-            c.isActive = true
-        }
+        // Frames, variables, and watches over the console; each divider stays where the user leaves it.
+        let watches = PaneSplitView(sideBySide: false, position: .fraction(0.5))
+        watches.minimums = (60, 60)
+        watches.remember(as: "debug.watches")
+        watches.setPanes(watchBox, consoleScroll)
+        let values = PaneSplitView(sideBySide: true, position: .second(320))
+        values.minimums = (200, 160)
+        values.remember(as: "debug.console")
+        values.setPanes(varsBox, watches)
+        let split = PaneSplitView(sideBySide: true, position: .first(260))
+        split.minimums = (160, 361)
+        split.remember(as: "debug.frames")
+        split.setPanes(framesScroll, values)
 
         let root = NSStackView(views: [bar, split])
         root.orientation = .vertical; root.spacing = 0; root.alignment = .leading
@@ -200,9 +199,6 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
             root.topAnchor.constraint(equalTo: topAnchor), root.bottomAnchor.constraint(equalTo: bottomAnchor),
             bar.widthAnchor.constraint(equalTo: root.widthAnchor),
             split.widthAnchor.constraint(equalTo: root.widthAnchor),
-            framesScroll.widthAnchor.constraint(greaterThanOrEqualToConstant: 160),
-            varsBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 260),
-            rightSplit.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
         ])
     }
 
@@ -302,7 +298,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
 
     private func appendConsole(_ s: String) {
         let attr = NSAttributedString(string: s, attributes: [.font: console.font ?? UI.Font.monoUI(11),
-                                                                .foregroundColor: NSColor.labelColor])
+                                                                .foregroundColor: UI.dynamic { $0.text }])
         console.textStorage?.append(attr)
         console.scrollToEndOfDocument(nil)
     }
@@ -357,7 +353,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         let row = outline.clickedRow
         guard row >= 0, let node = outline.item(atRow: row) as? VarNode, !node.placeholder,
               outline.clickedColumn == 1, !node.v.hasChildren else { return }
-        guard let r = FormPanel(title: "Set value of \(node.v.fullName)", fields: [.text("Value", initial: node.v.value ?? "")],
+        guard let r = FormPanel(title: "Set Value of \(node.v.fullName)", fields: [.text("Value", initial: node.v.value ?? "")],
                                 confirm: "Set").runModal() else { return }
         let value = r[0]
         let frame = currentFrame()
@@ -374,9 +370,15 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 400))
         tv.isEditable = false
         tv.font = UI.Font.monoUI(11)
+        tv.textColor = UI.dynamic { $0.text }
         tv.string = Self.helpText(port: session.port)
         tv.textContainerInset = NSSize(width: 8, height: 8)
-        let vc = NSViewController(); vc.view = scroll(tv)
+        let paper = ThemedView()
+        paper.fill = { $0.panel }
+        let text = scroll(tv)
+        text.frame = paper.bounds; text.autoresizingMask = [.width, .height]
+        paper.addSubview(text)
+        let vc = NSViewController(); vc.view = paper
         vc.view.frame = NSRect(x: 0, y: 0, width: 520, height: 400)
         pop.contentViewController = vc
         pop.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
@@ -418,11 +420,13 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
 
     // MARK: Table views (frames / watches)
 
-    private func label(_ text: String, id: String, tip: String? = nil) -> NSTableCellView {
+    /// `mono` for code: names, values, expressions and their results.
+    private func label(_ text: String, id: String, tip: String? = nil, mono: Bool = true, quiet: Bool = false) -> NSTableCellView {
         let cell = NSTableCellView()
         let tf = NSTextField(labelWithString: text)
         tf.lineBreakMode = .byTruncatingTail
-        tf.font = UI.Font.ui(11)
+        tf.font = mono ? UI.Font.monoUI(12) : UI.Font.ui(12)
+        tf.textColor = quiet ? UI.dynamic { $0.secondaryText } : UI.dynamic { $0.text }
         tf.toolTip = tip ?? text
         tf.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(tf); cell.textField = tf
@@ -435,6 +439,9 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
     public func numberOfRows(in tableView: NSTableView) -> Int {
         tableView === framesTable ? frames.count : watches.count
     }
+
+    public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FlatRowView() }
+    public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         if tableView === framesTable {
@@ -478,7 +485,7 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
         switch tableColumn?.identifier.rawValue {
         case "name": return label(v.name, id: "n")
         case "value": return label(v.value ?? "", id: "v")
-        default: return label(v.className ?? v.type, id: "t")
+        default: return label(v.className ?? v.type, id: "t", quiet: true)
         }
     }
 
@@ -494,15 +501,5 @@ public final class DebugPanel: NSView, NSTableViewDataSource, NSTableViewDelegat
             n.loading = false
             outline.reloadItem(n, reloadChildren: true)
         }
-    }
-}
-
-private extension NSBox {
-    static func separatorView() -> NSBox {
-        let b = NSBox(); b.boxType = .separator
-        b.translatesAutoresizingMaskIntoConstraints = false
-        b.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        b.heightAnchor.constraint(equalToConstant: 18).isActive = true
-        return b
     }
 }

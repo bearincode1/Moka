@@ -224,6 +224,26 @@ final class FinalReviewTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: wt + "/new.txt"))
     }
 
+    /// The review of an agent's work, drawn in both appearances when snapshots are asked for.
+    func testReviewShowsTheFilesBesideTheDiffInBothAppearances() async throws {
+        _ = NSApplication.shared
+        let m = try manager(); let id = try await finishedSession(m)
+        let wt = try XCTUnwrap(rec(m, id)).worktreePath
+        _ = try await git(["mv", "old.txt", "new.txt"], cwd: wt)
+        try (1...30).map { "note \($0)" }.joined(separator: "\n").write(toFile: wt + "/notes.md", atomically: true, encoding: .utf8)
+        await m.refreshReview(id)
+        for dark in [false, true] {
+            let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.contentView = view
+            for _ in 0..<30 { view.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 20_000_000) }
+            XCTAssertGreaterThanOrEqual(view.files.count, 2)
+            ViewSnapshot.write(view, size: NSSize(width: 1000, height: 560), dark: dark, name: "agent-review-\(dark ? "dark" : "light")")
+        }
+    }
+
     func testRevertFailureIsReported() async throws {
         _ = NSApplication.shared
         let m = try manager(); let id = try await finishedSession(m)

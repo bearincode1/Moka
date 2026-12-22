@@ -134,7 +134,11 @@ import MokaGit
         reloadVisible(includeCommit: true)
     }
 
-    public func refresh() { reloadVisible(includeCommit: true) }
+    /// Reads the repository again; while another tool is in the panel's place, once it comes back.
+    public func refresh() { onScreen.run { [weak self] in self?.reloadVisible(includeCommit: true) } }
+    private lazy var onScreen = OnScreenWork(self)
+    public override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); onScreen.viewChanged() }
+    public override func viewDidUnhide() { super.viewDidUnhide(); onScreen.viewChanged() }
     public func showCommitTab() { showTab(0) }
     public func showLogTab() { showTab(1) }
     public func showBranchesTab() { showTab(2) }

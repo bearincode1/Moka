@@ -5,29 +5,33 @@ import MokaAgents
 
 /// The "Database" tool window: connections tree on the left, SQL consoles on the right.
 @MainActor
-public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDelegate {
+public final class DatabasePanel: NSView, ConnectionTreeDelegate {
     var onSelectionChange: (() -> Void)?
-    var selectionAttachment: Attachment? { activeConsoleID.flatMap(console(for:))?.selectionAttachment }
+    var selectionAttachment: Attachment? { activeContent?.selectionAttachment }
 
-    private var activeConsoleID: UUID? {
+    /// The tab the user works in: the one with the keyboard focus, or else the selected one of the last used pane.
+    private var activeTabID: String? {
         if let responder = window?.firstResponder as? NSView,
-           let console = consoles.first(where: { !$0.isHidden && responder.isDescendant(of: $0) }) {
-            return consoleIDs[ObjectIdentifier(console)]
-        }
-        return consolePanes[activeConsolePane].tabs.selectedID
+           let tab = contents.first(where: { $0.value.superview != nil && responder.isDescendant(of: $0.value) }) { return tab.key }
+        return panes.current
     }
+    private var activeContent: DatabaseTabContent? { activeTabID.flatMap { contents[$0] } }
     private let store: ConnectionStore
     private let projectRoot: String?
     private var settings: AppSettings
     private let service: DatabaseService
     private let tree: ConnectionTreeView
-    private let consoleSplit = ThemedSplitView()
-    private let consolePanes = [ConsolePane(), ConsolePane()]
-    private var activeConsolePane = 0
-    private let split = ThemedSplitView()
-    private var consoles: [ConsoleView] = []
+    /// Which tabs each pane holds. The views below follow it.
+    private(set) var panes = PaneTabs()
+    /// The view of each open tab. A tab is in one pane only.
+    private var contents: [String: DatabaseTabContent] = [:]
+    private var areas: [Int: ConsolePane] = [:]
+    private let paneTree = PaneTreeView()
+    /// Tabs whose "unfinished work" question is on screen.
+    private var closing: Set<String> = []
+    private let split = PaneSplitView(sideBySide: true, position: .first(240))
+    private var consoles: [ConsoleView] { panes.all.compactMap { contents[$0] as? ConsoleView } }
     private var consoleFiles: ConsoleFileStore!
-    private var consoleIDs: [ObjectIdentifier: UUID] = [:]
     private var editorWindow: NSWindow?
     private var chooserWindow: NSWindow?
     private var observerToken: UUID?
@@ -42,9 +46,8 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
 
     /// Shown as the "Open in New Window" toolbar button; hidden while nil.
     public var onOpenInNewWindow: (() -> Void)? { didSet { windowButton.isHidden = onOpenInNewWindow == nil } }
-    /// Width of the connections tree when the panel is laid out side by side.
-    public var sidebarWidth: CGFloat = 240 { didSet { leftWidthPref?.constant = sidebarWidth } }
-    private weak var leftPane: NSView?
+    /// Width of the connections tree beside the consoles, until the user chooses one.
+    public var sidebarWidth: CGFloat = 240 { didSet { placeTree() } }
     private let treeSearch = ChromeSearchField()
     /// Connections / Consoles: a Folio tab strip (quiet text tabs, the active one in ink).
     private let viewSwitch = FolioTabStrip(titles: ["Connections", "Consoles"])
@@ -66,6 +69,16 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     }
     private func refreshConsolesList() { if !consolesList.isHidden { consolesList.reload() } }
     var openConsoleCountForTesting: Int { consoles.count }
+    var consolesForTesting: [ConsoleView] { consoles }
+    var treeForTesting: ConnectionTreeView { tree }
+    var serviceForTesting: DatabaseService { service }
+    var splitForTesting: PaneSplitView { split }
+    var disconnectButtonForTesting: NSButton { disconnectButton }
+    func areaForTesting(_ pane: Int) -> ConsolePane? { areas[pane] }
+    func contentForTesting(_ tab: String) -> DatabaseTabContent? { contents[tab] }
+    func newConsoleForTesting() { newConsoleAction() }
+    func showTabForTesting(of content: DatabaseTabContent) { contents.first { $0.value === content }.map { showTab($0.key) } }
+    func disconnectForTesting() { disconnectSelected() }
     var ddlButtonForTesting: NSButton { ddlButton }
     var consolesListForTesting: ConsolesListView { consolesList }
     func deleteConsoleForTesting(_ f: ConsoleFile) { tree.performDeleteConsole(f) }
@@ -73,9 +86,6 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         guard let id = tree.selectedConnectionID ?? (store.connections.count == 1 ? store.connections.first?.id : nil) else { NSSound.beep(); return }
         tree.chooseSchemas(for: id)
     }
-    private var leftWidthPref: NSLayoutConstraint!
-    private var leftHeightPref: NSLayoutConstraint!
-    /// Test hook: moves the divider and returns the resulting tree width.
     /// Expands every connection (tests / automation).
     func expandConnections() { tree.expandRoots() }
 
@@ -89,17 +99,19 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         super.init(frame: .zero)
         tree.delegate = self
         tree.onConsolesChanged = { [weak self] in self?.refreshConsolesList() }
-        tree.onSelectionChange = { [weak self] in self?.updateDDLButton() }
+        tree.onSelectionChange = { [weak self] in self?.updateToolbar() }
         consoleFiles = store.consoleFiles
         tree.consoleFiles = consoleFiles
+        service.onSchemaChange = { [weak self] id in self?.tree.schemaChanged(id) }
         service.onStateChange = { [weak self] id in
             self?.tree.connectionStateChanged(id)
+            self?.updateToolbar()
         }
         observerToken = store.addObserver { [weak self] in
             DispatchQueue.main.async { self?.storeChanged() }
         }
         buildLayout()
-        DispatchQueue.main.async { [weak self] in self?.restoreOpenConsoles() }
+        DispatchQueue.main.async { [weak self] in self?.restoreTabs() }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -113,7 +125,6 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         for v in [plusButton, refreshButton, disconnectButton, ddlButton, consoleButton, collapseButton, spacer, windowButton] as [NSView] { toolbar.addArrangedSubview(v) }
         windowButton.isHidden = true
-        updateDDLButton()
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         // Stack views hug at 750 by default, which beats a divider drag (~500): let the tree column be resized.
         toolbar.setHuggingPriority(.defaultLow, for: .horizontal)
@@ -162,85 +173,74 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
             tree.topAnchor.constraint(equalTo: treeSearch.bottomAnchor, constant: 4), tree.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             tree.trailingAnchor.constraint(equalTo: left.trailingAnchor), tree.bottomAnchor.constraint(equalTo: left.bottomAnchor),
         ])
-        let lw = left.widthAnchor.constraint(greaterThanOrEqualToConstant: 160); lw.priority = .defaultHigh; lw.isActive = true
-
-        consoleSplit.isVertical = true
-        consoleSplit.dividerStyle = .thin
-        for pane in consolePanes {
-            pane.tabs.onSelect = { [weak self] id in self?.showConsole(id: id) }
-            pane.tabs.onClose = { [weak self] id in self?.closeConsole(id: id) }
-            pane.tabs.onSplit = { [weak self] id, isVertical, move in
-                self?.splitConsole(id: id, isVertical: isVertical, move: move)
-            }
-            consoleSplit.addArrangedSubview(pane)
+        paneTree.viewForPane = { [weak self] pane in self?.area(forPane: pane) ?? NSView() }
+        paneTree.onFractionChange = { [weak self] path, fraction in
+            self?.panes.setFraction(fraction, at: path)
+            self?.rememberTabs()
         }
-        consolePanes[1].isHidden = true
-        let minWidth = consoleSplit.widthAnchor.constraint(greaterThanOrEqualToConstant: 320)
-        minWidth.priority = .defaultHigh
-        minWidth.isActive = true
-
-        split.isVertical = true
-        split.translatesAutoresizingMaskIntoConstraints = false
-        split.addArrangedSubview(left)
-        split.addArrangedSubview(consoleSplit)
-        split.delegate = self
-        leftPane = left
-        // Soft size preferences (below a divider drag's ~490): they hold the tree size, and are updated after each drag.
-        leftWidthPref = left.widthAnchor.constraint(equalToConstant: sidebarWidth)
-        leftWidthPref.priority = NSLayoutConstraint.Priority(400)
-        leftHeightPref = left.heightAnchor.constraint(equalToConstant: 300)
-        leftHeightPref.priority = NSLayoutConstraint.Priority(400)
+        split.setPanes(left, paneTree)
+        split.minimums = (160, 200)
+        split.onUserMove = { [weak self] position in
+            switch position {
+            case .first(let width): DatabaseLayout.treeWidth = width
+            case .fraction(let share): DatabaseLayout.treeShare = share
+            case .second: break
+            }
+            self?.placeTree()
+        }
+        split.frame = bounds
+        split.autoresizingMask = [.width, .height]
         addSubview(split)
-        NSLayoutConstraint.activate([
-            split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
-            split.leadingAnchor.constraint(equalTo: leadingAnchor), split.trailingAnchor.constraint(equalTo: trailingAnchor),
-        ])
-        split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
+        placeTree()
+        showPanes()
+        updateToolbar()
     }
 
     /// Side by side when wide (bottom dock / standalone window); stacked tree-over-console when narrow (right dock, like PhpStorm).
     public override func layout() {
         super.layout()
-        let wantVertical = bounds.width >= 700
-        if split.isVertical != wantVertical || !didPosition, bounds.width > 0, bounds.height > 0 {
-            split.isVertical = wantVertical
-            leftWidthPref.isActive = wantVertical
-            leftHeightPref.constant = max(160, bounds.height * 0.38)
-            leftHeightPref.isActive = !wantVertical
-            split.adjustSubviews()
-            didPosition = true
-            let target = wantVertical ? sidebarWidth : leftHeightPref.constant
-            DispatchQueue.main.async { [weak self] in self?.split.setPosition(target, ofDividerAt: 0) }
-        }
+        placeTree()
     }
-    private var didPosition = false
 
-    // MARK: Resizable tree column
-
-    public func splitViewDidResizeSubviews(_ notification: Notification) {
-        guard let left = leftPane, split.inLiveResize || NSEvent.pressedMouseButtons != 0 else { return }
-        if split.isVertical, left.frame.width > 120 { leftWidthPref.constant = left.frame.width; sidebarWidth = left.frame.width }
-        if !split.isVertical, left.frame.height > 80 { leftHeightPref.constant = left.frame.height }
-    }
-    public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { 160 }
-    public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-        (splitView.isVertical ? splitView.bounds.width : splitView.bounds.height) - 200
-    }
-    /// Wider grab area than the 1px drawn divider.
-    public func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect, ofDividerAt i: Int) -> NSRect {
-        splitView.isVertical ? drawnRect.insetBy(dx: -4, dy: 0) : drawnRect.insetBy(dx: 0, dy: -4)
+    private func placeTree() {
+        let wide = bounds.width == 0 || bounds.width >= 700
+        split.sideBySide = wide
+        split.minimums = wide ? (160, 200) : (100, 120)
+        split.defaultPosition = wide ? .first(sidebarWidth) : .fraction(0.38)
+        split.position = wide ? .first(DatabaseLayout.treeWidth ?? sidebarWidth) : .fraction(DatabaseLayout.treeShare)
     }
 
     // MARK: Public API
 
     public func apply(settings: AppSettings) {
         self.settings = settings
-        consoles.forEach { $0.applySettings(settings) }
+        contents.values.forEach { $0.applySettings(settings) }
+    }
+
+    /// Writes every console to disk now. Quitting does not wait for the delayed save.
+    public func saveConsoles() {
+        contents.values.forEach { $0.saveNow() }
+        store.flushHistory()
+    }
+
+    /// Asks before table changes or open transactions are lost with the window; false when the user wants to keep them.
+    public func confirmClose() -> Bool {
+        saveConsoles()
+        let lost = panes.all.compactMap { id -> String? in
+            guard let c = contents[id] else { return nil }
+            let work = c.unfinishedWork()
+            return work.isEmpty ? nil : "\(c.title): \(work.joined(separator: ", "))"
+        }
+        guard !lost.isEmpty else { return true }
+        return DatabasePrompts.askNow(.init(title: "Discard unfinished database work?",
+            message: "Closing discards table changes that were not submitted and rolls back open transactions.",
+            details: lost.joined(separator: "\n"), confirm: "Discard and Close")) == .confirm
     }
 
     public func shutdown() async {
         if let t = observerToken { store.removeObserver(t); observerToken = nil }
-        for c in consoles { c.saveNow(); c.removeFromSuperview() }
+        saveConsoles()
+        for c in contents.values { c.removeFromSuperview() }
         await service.shutdown()
     }
 
@@ -291,11 +291,9 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         }
         guard let projectRoot = root else { return }
         let found = store.importFromDotEnv(root: projectRoot)
-        let alert = NSAlert()
         if found.isEmpty {
-            alert.messageText = "No database settings found"
-            alert.informativeText = "Looked for DB_*, DATABASE_URL and CLICKHOUSE_* in .env / .env.local under \(projectRoot)."
-            alert.runModal()
+            DatabasePrompts.tell("No Database Settings Found",
+                "Looked for DB_*, DATABASE_URL and CLICKHOUSE_* in .env / .env.local under \(projectRoot).", in: window)
             return
         }
         var added = 0
@@ -305,9 +303,8 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
             store.upsert(cfg)
             added += 1
         }
-        alert.messageText = added == 0 ? "Connections already exist" : "Imported \(added) connection\(added == 1 ? "" : "s")"
-        alert.informativeText = added == 0 ? "" : "Passwords were stored in the Keychain."
-        alert.runModal()
+        DatabasePrompts.tell(added == 0 ? "Connections Already Exist" : "Imported \(added) Connection\(added == 1 ? "" : "s")",
+            added == 0 ? "Nothing was imported." : "Passwords were stored in the Keychain.", in: window)
     }
 
     @objc private func importJetBrains() {
@@ -317,27 +314,50 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
             guard let self else { return }
             let result = model.performImport()
             for cfg in result.configs { self.store.upsert(cfg) }
-            guard let window else { return }
-            let alert = NSAlert()
-            alert.messageText = "Import finished"
-            alert.informativeText = JetBrainsImportModel.summary(imported: result.configs.count, copied: result.copied, needPassword: result.needPassword, skipped: result.skipped)
-            alert.beginSheetModal(for: window)
+            DatabasePrompts.tell("Import Finished", JetBrainsImportModel.summary(imported: result.configs.count, copied: result.copied,
+                needPassword: result.needPassword, skipped: result.skipped), in: window)
         }
         sheet.present(in: window)
     }
 
     @objc private func refreshTree() { tree.refreshSelection() }
     @objc private func showDDLAction() { tree.showSelectedDDL() }
-    private func updateDDLButton() { ddlButton.isEnabled = tree.selectedTable != nil }
+    /// The data source a toolbar button acts on: the one selected in the tree, else that of the tab in use, else the only one.
+    private var targetConnection: UUID? {
+        if let id = tree.selectedConnectionID { return id }
+        if let id = activeContent?.connectionID, store.connection(id: id) != nil { return id }
+        return store.connections.count == 1 ? store.connections.first?.id : nil
+    }
+
+    private func updateToolbar() {
+        ddlButton.isEnabled = tree.selectedTable != nil
+        disconnectButton.isEnabled = targetConnection.map(service.isConnected) ?? false
+        consoleButton.isEnabled = !store.connections.isEmpty
+    }
 
     @objc private func disconnectSelected() {
-        let ids = store.connections.map(\.id).filter { service.isConnected($0) }
-        Task { for id in ids { await service.disconnect(id) } }
+        guard let id = targetConnection else { NSSound.beep(); return }
+        disconnect(id)
+    }
+
+    /// Closes every session of a data source, after asking about the open transactions that would be lost.
+    private func disconnect(_ id: UUID) {
+        let busy = contents.values.filter { $0.connectionID == id && $0.losesWorkOnDisconnect }.map(\.title).sorted()
+        Task { [weak self] in
+            guard let self else { return }
+            if !busy.isEmpty {
+                let q = DatabasePrompts.Question(title: "Disconnect and roll back?",
+                    message: "These consoles have changes that are not committed. Disconnecting rolls them back.",
+                    details: busy.joined(separator: "\n"), confirm: "Disconnect")
+                guard await DatabasePrompts.ask(q, in: self.window) == .confirm else { return }
+            }
+            await self.service.disconnect(id)
+        }
     }
 
     @objc private func newConsoleAction() {
-        guard let first = store.connections.first else { return }
-        openConsole(connection: store.connections.first(where: { service.isConnected($0.id) })?.id ?? first.id, database: nil, sql: nil, run: false)
+        guard let id = targetConnection ?? store.connections.first(where: { service.isConnected($0.id) })?.id ?? store.connections.first?.id else { return }
+        openConsole(connection: id, database: tree.selectedConnectionID == id ? tree.selectedDatabase : nil, sql: nil, run: false)
     }
 
     // MARK: Consoles
@@ -345,9 +365,14 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     /// Connections configured for this project.
     public var connectionIDs: [UUID] { store.connections.map(\.id) }
 
+    /// Opens the rows of a table.
+    public func openTable(connection id: UUID, database: String, table: String) {
+        openTable(TableSource(connection: id, database: database, table: table))
+    }
+
     /// Opens a SQL console for a connection, optionally pre-filled and executed.
     public func openConsole(connection id: UUID, database: String? = nil, sql: String? = nil, run: Bool = false) {
-        // A plain "New Console" is a persistent, auto-saved file (DataGrip); generated queries (table data, DDL) are throwaway.
+        // A plain "New Console" is a persistent, auto-saved file (DataGrip); a generated query is kept once the user edits it.
         if sql == nil {
             let file = consoleFiles.create(connection: id, database: database)
             tree.reloadConsoles(for: id)
@@ -362,130 +387,302 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     public func openConsoleFile(_ file: ConsoleFile) {
         // Renamed or deleted on disk since the list was built: do nothing (never recreate the file).
         guard consoleFiles.exists(file) else { refreshConsolesList(); tree.reloadConsoles(for: file.connectionID); return }
-        if let open = consoles.first(where: { $0.consoleFile?.url == file.url }), let tab = consoleIDs[ObjectIdentifier(open)] {
-            showConsole(id: tab); return
-        }
+        if let tab = tabID(of: file) { showTab(tab); return }
         addConsoleTab(connection: file.connectionID, database: file.database, sql: consoleFiles.read(file), file: file, run: false)
-        rememberOpenConsoles()
     }
 
-    private var openConsolesKey: String { "MokaOpenConsoles:" + store.fileURL.path }
-
-    private func rememberOpenConsoles() {
-        let list = consoles.compactMap { c in c.consoleFile.map { "\($0.connectionID.uuidString)|\($0.name)" } }
-        UserDefaults.standard.set(list, forKey: openConsolesKey)
+    private func tabID(of file: ConsoleFile) -> String? {
+        contents.first { ($0.value as? ConsoleView)?.consoleFile?.url == file.url }?.key
     }
 
-    private func restoreOpenConsoles() {
-        guard consoles.isEmpty, let list = UserDefaults.standard.stringArray(forKey: openConsolesKey) else { return }
-        for entry in list {
-            let parts = entry.split(separator: "|", maxSplits: 1).map(String.init)
-            guard parts.count == 2, let id = UUID(uuidString: parts[0]), store.connection(id: id) != nil,
-                  let f = consoleFiles.console(connection: id, name: parts[1]) else { continue }
-            openConsoleFile(f)
-        }
-    }
-
-    private func addConsoleTab(connection id: UUID?, database: String?, sql: String, file: ConsoleFile?, run: Bool,
-                               inPane paneIndex: Int? = nil) {
+    private func makeConsole(connection id: UUID?, database: String?, sql: String, file: ConsoleFile?) -> ConsoleView {
         let console = ConsoleView(service: service, settings: settings, connectionID: id, database: database, initialSQL: sql)
-        if let file {
-            console.attach(file: file, store: consoleFiles)
-            console.onSaved = { [weak self] in self?.refreshConsolesList() }
+        if let file { console.attach(file: file, store: consoleFiles) }
+        // A copied or generated query becomes a saved console when the user edits it.
+        console.makeFile = { [weak self] c in
+            guard let self, let id = c.connectionID else { return nil }
+            let file = self.consoleFiles.create(connection: id, database: c.database)
+            self.tree.reloadConsoles(for: id)
+            DispatchQueue.main.async { self.refreshConsolesList(); self.rememberTabs() }
+            return file
         }
-        let tabID = UUID()
-        let pane = paneIndex ?? paneIndexForActiveConsole
-        consoles.append(console)
-        consoleIDs[ObjectIdentifier(console)] = tabID
-        consolePanes[pane].add(console, id: tabID)
-        console.handlesKeyboardShortcuts = { [weak self] in self?.activeConsoleID == tabID }
-        console.onSelectionChange = { [weak self] in
-            guard let self, self.activeConsoleID == tabID else { return }
+        console.onSaved = { [weak self] in self?.refreshConsolesList() }
+        console.onOpenTable = { [weak self] table, condition in self?.openTable(table, condition: condition) }
+        return console
+    }
+
+    // MARK: Tables and definitions
+
+    /// Shows the rows of a table. A tab that shows the same rows already comes to the front instead.
+    @discardableResult
+    func openTable(_ table: TableSource, condition: String? = nil, order: String = "") -> TableDataView {
+        let wanted = condition ?? ""
+        let open = panes.all.first { id in
+            guard let t = contents[id] as? TableDataView, t.source == table else { return false }
+            return condition == nil || t.query.condition == wanted
+        }
+        if let open, let view = contents[open] as? TableDataView { showTab(open); return view }
+        let view = makeTable(table, condition: wanted, order: order)
+        addTab(view)
+        return view
+    }
+
+    private func makeTable(_ table: TableSource, condition: String, order: String) -> TableDataView {
+        let view = TableDataView(service: service, settings: settings, source: table, condition: condition, order: order)
+        view.onOpenTable = { [weak self] table, condition in self?.openTable(table, condition: condition) }
+        view.onOpenConsole = { [weak self] sql in self?.openConsole(connection: table.connection, database: table.database, sql: sql) }
+        view.onQueryChange = { [weak self] in self?.rememberTabs() }
+        return view
+    }
+
+    /// Shows the CREATE statement of something in a schema.
+    func openDefinition(_ source: DefinitionView.Source) {
+        if let open = panes.all.first(where: { (contents[$0] as? DefinitionView)?.source == source }) { return showTab(open) }
+        let view = DefinitionView(service: service, settings: settings, source: source)
+        view.onOpenConsole = { [weak self] sql in self?.openConsole(connection: source.connection, database: source.database, sql: sql) }
+        addTab(view)
+    }
+
+    private func addTab(_ content: DatabaseTabContent) {
+        let tab = UUID().uuidString
+        adopt(content, as: tab)
+        panes.open(tab, in: activePane)
+        showTab(tab)
+    }
+
+    private func addConsoleTab(connection id: UUID?, database: String?, sql: String, file: ConsoleFile?, run: Bool) {
+        let console = makeConsole(connection: id, database: database, sql: sql, file: file)
+        addTab(console)
+        if run { console.run(script: true) }
+    }
+
+    /// Keeps the view of a new tab and listens to it.
+    private func adopt(_ content: DatabaseTabContent, as tab: String) {
+        contents[tab] = content
+        content.handlesKeyboardShortcuts = { [weak self] in self?.activeTabID == tab }
+        content.onSelectionChange = { [weak self] in
+            guard let self, self.activeTabID == tab else { return }
             self.onSelectionChange?()
         }
-        console.onTitleChange = { [weak self] title in
-            guard let self, let index = self.consolePaneIndex(for: tabID) else { return }
-            self.consolePanes[index].tabs.setTitle(title, for: tabID)
-            if self.activeConsoleID == tabID { self.onSelectionChange?() }
-        }
-        showConsole(id: tabID)
-        guard let id else { return }
-        Task { [weak self, weak console] in
+        content.onTitleChange = { [weak self] _ in
             guard let self else { return }
-            do {
-                _ = try await self.service.connection(for: id)
-                guard let console, self.console(for: tabID) === console else { return }
-                console.refreshSchema()
-                if run { console.run(script: true) }
-            } catch {
-                if run, let console, self.console(for: tabID) === console { console.run(script: true) }
-            }
+            self.showPanes()
+            if self.activeTabID == tab { self.onSelectionChange?() }
         }
     }
 
-    private func console(for id: UUID) -> ConsoleView? { consoles.first { consoleIDs[ObjectIdentifier($0)] == id } }
+    // MARK: Panes
 
-    private func consolePaneIndex(for id: UUID) -> Int? {
-        consolePanes.firstIndex { $0.tabs.tabs.contains { $0.id == id } }
+    private var activePane: Int { activeTabID.flatMap { panes.panes(showing: $0).first } ?? panes.focused }
+
+    private func area(forPane pane: Int) -> ConsolePane {
+        if let area = areas[pane] { return area }
+        let area = ConsolePane(pane: pane)
+        areas[pane] = area
+        area.tabs.onSelect = { [weak self] id in self?.showTab(id) }
+        area.tabs.onClose = { [weak self] id in self?.closeTab(id) }
+        area.tabs.menuForTab = { [weak self] id in self?.menu(forTab: id) }
+        area.tabs.dragged = { [weak self, weak area] id in
+            guard let self, let window = self.window, area != nil else { return nil }
+            return DraggedConsoleTab(id: id, pane: pane, window: window.windowNumber)
+        }
+        area.onDrop = { [weak self] tab, target in self?.drop(tab, on: target, ofPane: pane) ?? false }
+        return area
     }
 
-    private var paneIndexForActiveConsole: Int {
-        activeConsoleID.flatMap(consolePaneIndex(for:)) ?? activeConsolePane
+    /// Makes the views show what `panes` says.
+    private func showPanes() {
+        for (pane, area) in areas where !panes.tree.contains(pane) {
+            area.show([], selected: nil, content: nil)
+            areas[pane] = nil
+        }
+        paneTree.show(panes.tree)
+        let titles = tabTitles()
+        for pane in panes.tree.panes {
+            let area = area(forPane: pane), selected = panes.selected(in: pane)
+            area.tabs.isPaneFocused = !panes.tree.isSplit || pane == panes.focused
+            area.show(panes.tabs(in: pane).compactMap { id in contents[id].map { .init(id: id, title: titles[id] ?? $0.title, symbol: $0.tabSymbol) } },
+                      selected: selected, content: selected.flatMap { contents[$0] })
+        }
+        updateToolbar()
     }
 
-    private func showConsole(id: UUID) {
-        guard let index = consolePaneIndex(for: id), let console = console(for: id) else { return }
-        activeConsolePane = index
-        consolePanes[index].tabs.select(id, notify: false)
-        consolePanes[index].refreshVisibility()
-        console.focusEditor()
+    /// Consoles of one connection that have no name yet would all read the same: the second and later ones get a number.
+    private func tabTitles() -> [String: String] {
+        var out: [String: String] = [:], seen: [String: Int] = [:]
+        for id in panes.tree.panes.flatMap({ panes.tabs(in: $0) }) where out[id] == nil {
+            guard let title = contents[id]?.title else { continue }
+            seen[title, default: 0] += 1
+            out[id] = seen[title] == 1 ? title : "\(title) \(seen[title]!)"
+        }
+        return out
+    }
+
+    private func showTab(_ id: String) {
+        guard let content = contents[id], let pane = panes.panes(showing: id).first else { return }
+        panes.select(id, in: pane)
+        showPanes()
+        content.shown()
+        content.focusContent()
+        rememberTabs()
         onSelectionChange?()
     }
 
-    private func splitConsole(id: UUID, isVertical: Bool, move: Bool) {
-        guard let source = consolePaneIndex(for: id), let console = console(for: id) else { return }
-        let target = 1 - source
-        let needsDividerPosition = consolePanes[1].isHidden || consoleSplit.isVertical != isVertical
-        consoleSplit.isVertical = isVertical
-        consolePanes[1].isHidden = false
-        if move {
-            consolePanes[source].remove(console, id: id)
-            consolePanes[target].add(console, id: id)
-            showConsole(id: id)
-        } else {
-            // Duplicate the SQL as a scratch console. Explicit execution is still required.
-            addConsoleTab(connection: console.connectionID, database: console.database, sql: console.sqlText,
-                          file: nil, run: false, inPane: target)
-        }
-        if needsDividerPosition {
-            consoleSplit.adjustSubviews()
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.consolePanes[1].isHidden else { return }
-                self.consoleSplit.layoutSubtreeIfNeeded()
-                let bounds = self.consoleSplit.bounds
-                self.consoleSplit.setPosition((self.consoleSplit.isVertical ? bounds.width : bounds.height) / 2, ofDividerAt: 0)
-            }
+    private var focusObservation: NSKeyValueObservation?
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        focusObservation = window?.observe(\.firstResponder) { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.paneGainedFocus() } }
         }
     }
 
-    private func closeConsole(id: UUID) {
-        guard let index = consolePaneIndex(for: id), let c = console(for: id) else { return }
-        let wasActive = activeConsoleID == id
-        c.saveNow()
-        defer { rememberOpenConsoles() }
-        consolePanes[index].remove(c, id: id)
-        consoles.removeAll { $0 === c }
-        consoleIDs[ObjectIdentifier(c)] = nil
-        if consolePanes[1].tabs.tabs.isEmpty {
-            consolePanes[1].isHidden = true
-            activeConsolePane = 0
-            consoleSplit.adjustSubviews()
+    /// The user clicked into another pane: its strip becomes the active one.
+    private func paneGainedFocus() {
+        guard let id = activeTabID, let pane = panes.panes(showing: id).first else { return }
+        contents[id]?.shown()
+        guard pane != panes.focused else { return }
+        panes.focus(pane)
+        for (p, area) in areas { area.tabs.isPaneFocused = !panes.tree.isSplit || p == pane }
+        updateToolbar()
+        onSelectionChange?()
+    }
+
+    func menu(forTab id: String) -> NSMenu? {
+        guard let pane = panes.panes(showing: id).first else { return nil }
+        let here = panes.tabs(in: pane)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(ActionMenuItem("Close") { [weak self] in self?.closeTab(id) })
+        menu.addItem(ActionMenuItem("Close Others", enabled: here.count > 1) { [weak self] in here.filter { $0 != id }.forEach { self?.closeTab($0) } })
+        menu.addItem(ActionMenuItem("Close All") { [weak self] in here.forEach { self?.closeTab($0) } })
+        menu.addItem(.separator())
+        let copies = contents[id] is ConsoleView
+        for (name, edge) in [("Right", PaneTree.Edge.right), ("Down", .bottom)] {
+            let room = paneTree.hasRoom(toSplit: pane, at: edge)
+            if copies { menu.addItem(ActionMenuItem("Split \(name)", enabled: room) { [weak self] in self?.splitTab(id, at: edge, move: false) }) }
+            // Moving its only tab away would leave the pane empty.
+            menu.addItem(ActionMenuItem("Split and Move \(name)", enabled: room && here.count > 1) { [weak self] in self?.splitTab(id, at: edge, move: true) })
         }
-        if wasActive, let next = consolePanes[index].tabs.selectedID ?? consolePanes[1 - index].tabs.selectedID {
-            showConsole(id: next)
-        } else {
-            onSelectionChange?()
+        if let next = panes.tree.next(after: pane) {
+            menu.addItem(ActionMenuItem("Move to Next Split") { [weak self] in
+                self?.panes.move(id, from: pane, to: next)
+                self?.showTab(id)
+            })
         }
+        return menu
+    }
+
+    /// Opens a pane beside the tab's with the tab in it, or with a copy of its query: a console has one view, so the copy is
+    /// a console of its own that has not run anything.
+    private func splitTab(_ id: String, at edge: PaneTree.Edge, move: Bool) {
+        guard let pane = panes.panes(showing: id).first, paneTree.hasRoom(toSplit: pane, at: edge) else { return }
+        if move {
+            guard panes.tabs(in: pane).count > 1 else { return }
+            panes.split(pane, at: edge, with: id, move: true)
+            showTab(id)
+        } else if let console = contents[id] as? ConsoleView {
+            let copy = makeConsole(connection: console.connectionID, database: console.database, sql: console.sqlText, file: nil)
+            let tab = UUID().uuidString
+            adopt(copy, as: tab)
+            panes.split(pane, at: edge, with: tab, move: false)
+            showTab(tab)
+        }
+    }
+
+    /// A tab dropped on `pane`: on its strip it goes to that place, in the middle it joins the pane, at an edge it opens a
+    /// new one there.
+    func drop(_ tab: DraggedConsoleTab, on target: TabDropTarget, ofPane pane: Int) -> Bool {
+        guard contents[tab.id] != nil, panes.tabs(in: tab.pane).contains(tab.id) else { return false }
+        switch target {
+        case .strip(let index): panes.move(tab.id, from: tab.pane, to: pane, at: index)
+        case .center:
+            guard pane != tab.pane else { return false }
+            panes.move(tab.id, from: tab.pane, to: pane)
+        case .edge(let edge):
+            // Its only tab dropped at its own edge: nothing would change.
+            if pane == tab.pane, panes.tabs(in: pane).count == 1 { return false }
+            guard paneTree.hasRoom(toSplit: pane, at: edge) else { return false }
+            panes.split(pane, at: edge, with: tab.id, move: false)
+            panes.close(tab.id, in: tab.pane)
+        }
+        showTab(tab.id)
+        return true
+    }
+
+    // MARK: Closing tabs
+
+    /// Closes a tab, after asking about table changes, a running statement or an open transaction.
+    func closeTab(_ id: String) {
+        guard let content = contents[id], !closing.contains(id) else { return }
+        guard !content.unfinishedWork().isEmpty else { return removeTab(id) }
+        closing.insert(id)
+        showTab(id)
+        Task { [weak self] in
+            let close = await content.confirmClose()
+            self?.closing.remove(id)
+            if close { self?.removeTab(id) }
+        }
+    }
+
+    private func removeTab(_ id: String) {
+        guard let content = contents[id] else { return }
+        content.saveNow()
+        let hadFocus = activeTabID == id
+        panes.close(id)
+        contents[id] = nil
+        showPanes()
+        content.removeFromSuperview()
+        Task { await content.endSession() }
+        if hadFocus, let next = panes.current { showTab(next) } else { rememberTabs(); onSelectionChange?() }
+    }
+
+    // MARK: Open tabs, remembered
+
+    /// The panes and what each tab shows, saved with the store's path.
+    private struct SavedTabs: Codable {
+        struct Item: Codable {
+            var connection: UUID
+            var console: String?
+            var table: Table?
+        }
+        struct Table: Codable { var source: TableSource; var condition: String; var order: String }
+        var panes: PaneTabs
+        var items: [String: Item]
+    }
+    private var openTabsKey: String { "MokaDatabaseTabs:" + store.fileURL.path }
+    private var restored = false
+
+    private func rememberTabs() {
+        guard restored else { return }
+        var items: [String: SavedTabs.Item] = [:]
+        for (id, c) in contents {
+            if let f = (c as? ConsoleView)?.consoleFile { items[id] = .init(connection: f.connectionID, console: f.name) }
+            if let t = c as? TableDataView { items[id] = .init(connection: t.source.connection, table: .init(source: t.source, condition: t.query.condition, order: t.query.order)) }
+        }
+        var kept = panes
+        kept.keep(only: Set(items.keys))
+        guard let data = try? JSONEncoder().encode(SavedTabs(panes: kept, items: items)) else { return }
+        DatabaseLayout.defaults.set(data, forKey: openTabsKey)
+    }
+
+    /// Opens the tabs of the last time, each in its pane. No server is contacted for it: a tab connects when the user goes
+    /// into it.
+    private func restoreTabs() {
+        defer { restored = true; rememberTabs() }
+        guard contents.isEmpty, let data = DatabaseLayout.defaults.data(forKey: openTabsKey),
+              let saved = try? JSONDecoder().decode(SavedTabs.self, from: data), saved.panes.isConsistent else { return }
+        for (id, item) in saved.items {
+            guard store.connection(id: item.connection) != nil else { continue }
+            if let t = item.table { adopt(makeTable(t.source, condition: t.condition, order: t.order), as: id); continue }
+            guard let name = item.console,
+                  let file = consoleFiles.console(connection: item.connection, name: name) else { continue }
+            adopt(makeConsole(connection: file.connectionID, database: file.database, sql: consoleFiles.read(file), file: file), as: id)
+        }
+        panes = saved.panes
+        panes.keep(only: Set(contents.keys))
+        for id in contents.keys where !panes.isOpen(id) { contents[id] = nil }
+        showPanes()
+        onSelectionChange?()
     }
 
     // MARK: Tree delegate
@@ -496,16 +693,19 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     func tree(_ tree: ConnectionTreeView, openConsoleFile file: ConsoleFile) { openConsoleFile(file) }
     func tree(_ tree: ConnectionTreeView, didRename file: ConsoleFile, to newFile: ConsoleFile) {
         consoles.first { $0.consoleFile?.url == file.url }?.renamed(to: newFile)
-        rememberOpenConsoles()
+        rememberTabs()
         refreshConsolesList()
     }
     func tree(_ tree: ConnectionTreeView, didDelete file: ConsoleFile) {
-        if let c = consoles.first(where: { $0.consoleFile?.url == file.url }), let tab = consoleIDs[ObjectIdentifier(c)] {
-            c.detachWithoutSaving()
-            closeConsole(id: tab)
+        if let tab = tabID(of: file) {
+            (contents[tab] as? ConsoleView)?.detachWithoutSaving()
+            removeTab(tab)
         }
         refreshConsolesList()
     }
+    func tree(_ tree: ConnectionTreeView, openTable table: TableSource, condition: String?) { openTable(table, condition: condition) }
+    func tree(_ tree: ConnectionTreeView, showDefinition source: DefinitionView.Source) { openDefinition(source) }
+    func tree(_ tree: ConnectionTreeView, importInto table: TableSource) { openTable(table).importCSV() }
     func tree(_ tree: ConnectionTreeView, edit connection: UUID) {
         guard let cfg = store.connection(id: connection) else { return }
         presentEditor(cfg, password: PasswordStore.load(for: connection), isNew: false)
@@ -519,25 +719,25 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
     }
     func tree(_ tree: ConnectionTreeView, delete connection: UUID) {
         guard let cfg = store.connection(id: connection) else { return }
-        let alert = NSAlert()
-        alert.messageText = "Delete connection \"\(cfg.name)\"?"
-        alert.informativeText = "The saved password is removed from the Keychain."
-        alert.addButton(withTitle: "Delete"); alert.addButton(withTitle: "Cancel")
-        alert.alertStyle = .warning
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        Task {
-            await service.disconnect(connection)
-            store.remove(id: connection)
+        Task { [weak self] in
+            guard let self else { return }
+            let q = DatabasePrompts.Question(title: "Delete “\(cfg.name)”?",
+                message: "The connection and its saved password are removed. The database itself is not touched.", confirm: "Delete")
+            guard await DatabasePrompts.ask(q, in: self.window) == .confirm else { return }
+            await self.service.disconnect(connection)
+            self.store.remove(id: connection)
         }
     }
+    func tree(_ tree: ConnectionTreeView, disconnect connection: UUID) { disconnect(connection) }
     func treeConnectionLoaded(_ id: UUID) {
-        consoles.filter { $0.connectionID == id }.forEach { $0.refreshSchema() }
+        contents.values.filter { $0.connectionID == id }.forEach { $0.refreshSchema() }
     }
 
     private func storeChanged() {
         tree.reload()
         refreshConsolesList()
-        for c in consoles { c.reloadConnections() }
+        contents.values.forEach { $0.reloadConnections() }
+        updateToolbar()
     }
 
     // MARK: Editor sheet
@@ -569,63 +769,5 @@ public final class DatabasePanel: NSView, ConnectionTreeDelegate, NSSplitViewDel
         w.isReleasedWhenClosed = false
         editorWindow = w
         if let parent = window { parent.beginSheet(w) } else { w.center(); w.makeKeyAndOrderFront(nil) }
-    }
-}
-
-
-@MainActor
-private final class ConsolePane: ThemedView {
-    let tabs = ConsoleTabBar()
-    private let host = ThemedView()
-    private let emptyLabel = NSTextField(labelWithString: "No console open.\nDouble-click a table or choose New Query Console.")
-    private var views: [UUID: ConsoleView] = [:]
-
-    init() {
-        super.init(frame: .zero)
-        fill = { $0.editor }
-        host.fill = { $0.editor }
-        host.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.alignment = .center
-        emptyLabel.textColor = DBChrome.secondary
-        emptyLabel.font = UI.Font.ui(UI.Font.base)
-        emptyLabel.maximumNumberOfLines = 3
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(emptyLabel)
-        addSubview(tabs)
-        addSubview(host)
-        NSLayoutConstraint.activate([
-            tabs.topAnchor.constraint(equalTo: topAnchor), tabs.leadingAnchor.constraint(equalTo: leadingAnchor),
-            tabs.trailingAnchor.constraint(equalTo: trailingAnchor),
-            host.topAnchor.constraint(equalTo: tabs.bottomAnchor), host.leadingAnchor.constraint(equalTo: leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: trailingAnchor), host.bottomAnchor.constraint(equalTo: bottomAnchor),
-            emptyLabel.centerXAnchor.constraint(equalTo: host.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: host.centerYAnchor),
-        ])
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    func add(_ console: ConsoleView, id: UUID) {
-        views[id] = console
-        console.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(console)
-        NSLayoutConstraint.activate([
-            console.topAnchor.constraint(equalTo: host.topAnchor), console.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-            console.leadingAnchor.constraint(equalTo: host.leadingAnchor), console.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-        ])
-        tabs.add(.init(id: id, title: console.title))
-        refreshVisibility()
-    }
-
-    func remove(_ console: ConsoleView, id: UUID) {
-        console.removeFromSuperview()
-        views[id] = nil
-        tabs.remove(id)
-        refreshVisibility()
-    }
-
-    func refreshVisibility() {
-        for (id, console) in views { console.isHidden = id != tabs.selectedID }
-        emptyLabel.isHidden = !views.isEmpty
     }
 }

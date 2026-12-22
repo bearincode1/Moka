@@ -528,4 +528,27 @@ final class AgentUIPolishTests: XCTestCase {
         settle(root)
         snap("agents-panel-focused-dark", dark: true)
     }
+
+    /// A reply that grows letter by letter must look at every step as if it had been rendered whole.
+    func testAGrowingReplyRendersOnlyItsLastBlock() {
+        let font = NSFont.systemFont(ofSize: 13), code = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let md = "# Title\n\nFirst **bold** `code` text.\n\n- one\n- two\n  more\n\n```swift\nlet x = 1\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> quote\n\nFirst **bold** `code` text.\n\nEnd of it"
+        let blocks = MarkdownRenderer.BlockCache()
+        for n in stride(from: 1, through: md.count, by: 3) {
+            let part = String(md.prefix(n))
+            XCTAssertEqual(MarkdownRenderer.render(part, font: font, codeFont: code, blocks: blocks).string,
+                           MarkdownRenderer.render(part, font: font, codeFont: code).string)
+        }
+        let whole = MarkdownRenderer.render(md, font: font, codeFont: code, blocks: blocks)
+        let plain = MarkdownRenderer.render(md, font: font, codeFont: code)
+        for i in 0..<plain.length {
+            let a = whole.attributes(at: i, effectiveRange: nil), b = plain.attributes(at: i, effectiveRange: nil)
+            XCTAssertEqual(a[.font] as? NSFont, b[.font] as? NSFont)
+            XCTAssertEqual(a[.kern] as? CGFloat, b[.kern] as? CGFloat)
+            XCTAssertEqual((a[.paragraphStyle] as? NSParagraphStyle)?.paragraphSpacingBefore, (b[.paragraphStyle] as? NSParagraphStyle)?.paragraphSpacingBefore)
+        }
+        let before = blocks.rendered
+        _ = MarkdownRenderer.render(md + " now", font: font, codeFont: code, blocks: blocks)
+        XCTAssertEqual(blocks.rendered, before + 1)
+    }
 }

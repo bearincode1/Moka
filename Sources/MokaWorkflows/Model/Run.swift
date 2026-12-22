@@ -4,7 +4,11 @@ import MokaTasks
 
 public enum NodeState: String, Codable, Sendable { case pending, running, needsUser, done, failed, skipped, interrupted, cancelled }
 
-public enum NeedsUserReason: String, Codable, Sendable { case sessionWaiting, approval, questions, loopCap, nothingToReview }
+public enum NeedsUserReason: String, Codable, Sendable {
+    case sessionWaiting, approval, questions, loopCap, nothingToReview
+    /// A review found nothing blocking but did not read every changed file: only the user can let it count as approved.
+    case reviewIncomplete
+}
 
 public enum RunStatus: Codable, Equatable, Sendable {
     case running

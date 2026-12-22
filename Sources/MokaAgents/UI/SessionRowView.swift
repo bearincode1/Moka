@@ -83,13 +83,12 @@ public enum SessionFormat {
 }
 
 /// A label that always stays on one line and truncates its tail.
-@MainActor func oneLineLabel(size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
+@MainActor func oneLineLabel(size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = UI.text) -> NSTextField {
     let l = NSTextField(labelWithString: "")
     l.font = UI.Font.ui(size, weight)
     l.textColor = color
     l.lineBreakMode = .byTruncatingTail
     l.maximumNumberOfLines = 1
-    l.usesSingleLineMode = true
     l.cell?.truncatesLastVisibleLine = true
     l.translatesAutoresizingMaskIntoConstraints = false
     l.setContentCompressionResistancePriority(.init(100), for: .horizontal)

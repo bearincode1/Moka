@@ -133,3 +133,42 @@ indirect enum JSONLite: Equatable {
         }
     }
 }
+
+extension JSONLite {
+    /// Valid JSON with line breaks and indentation; every token stays as it was written. nil when `s` is not JSON.
+    static func pretty(_ s: String) -> String? {
+        guard (try? JSONSerialization.jsonObject(with: Data(s.utf8), options: [.fragmentsAllowed])) != nil else { return nil }
+        var out: [UInt8] = []
+        let bytes = Array(s.utf8)
+        out.reserveCapacity(bytes.count * 2)
+        var depth = 0, i = 0
+        func line() { out.append(10); out.append(contentsOf: repeatElement(32, count: depth * 2)) }
+        func next(_ from: Int) -> Int { var j = from; while j < bytes.count, [32, 9, 10, 13].contains(bytes[j]) { j += 1 }; return j }
+        while i < bytes.count {
+            let c = bytes[i]
+            switch c {
+            case 34:
+                out.append(c); i += 1
+                while i < bytes.count {
+                    out.append(bytes[i])
+                    if bytes[i] == 92, i + 1 < bytes.count { out.append(bytes[i + 1]); i += 2; continue }
+                    i += 1
+                    if out.last == 34 { break }
+                }
+                continue
+            case 123, 91:
+                out.append(c)
+                let j = next(i + 1)
+                if j < bytes.count, bytes[j] == c + 2 { out.append(bytes[j]); i = j + 1; continue }
+                depth += 1; line()
+            case 125, 93: depth -= 1; line(); out.append(c)
+            case 44: out.append(c); line()
+            case 58: out.append(c); out.append(32)
+            case 32, 9, 10, 13: break
+            default: out.append(c)
+            }
+            i += 1
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+}

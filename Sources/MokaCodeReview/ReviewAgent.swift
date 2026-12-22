@@ -25,12 +25,18 @@ public protocol ReviewAgentRunner: Sendable {
     /// Whether sessions get Moka's review tools; an agent that can't take them reads with its own read-only tools.
     var attachesTools: Bool { get }
     /// `tools`: Moka's review tools for the agent to read the repository with; nil when they can't be started.
-    func open(cwd: String, tools: ReviewToolsSpec?,
+    /// `excluding`: files of the worktree the agent must not be given.
+    func open(cwd: String, tools: ReviewToolsSpec?, excluding: CopiedFileSet,
               onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession
 }
 
 public extension ReviewAgentRunner {
     var attachesTools: Bool { true }
+
+    func open(cwd: String, tools: ReviewToolsSpec?,
+              onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
+        try await open(cwd: cwd, tools: tools, excluding: .none, onProgress: onProgress)
+    }
 }
 
 public enum ReviewAgentError: Error, LocalizedError {
@@ -60,10 +66,14 @@ public struct ACPReviewAgent: ReviewAgentRunner {
         self.model = model
     }
 
-    public func open(cwd: String, tools: ReviewToolsSpec?,
+    public func open(cwd: String, tools: ReviewToolsSpec?, excluding: CopiedFileSet,
                      onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
         let client = ACPClient(profile: profile, cwd: cwd)
         client.readOnly = true
+        if !excluding.isEmpty {
+            let access = ReviewFileAccess(root: cwd, excluding: excluding)
+            client.readFile = { access.place($0) == .leftOut ? ReviewToolServer.leftOutMessage : nil }
+        }
         // Codex asks to approve every MCP call, even in its read-only mode: Moka's own tools are approved.
         if tools != nil { client.approvedMCPServers = [ReviewTools.serverName] }
         let session = ACPReviewSession(client: client, timeout: timeout, onProgress: onProgress)

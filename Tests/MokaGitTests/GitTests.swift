@@ -230,3 +230,14 @@ final class GitTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(s2), 2.0)
     }
 }
+
+final class FileCountTests: XCTestCase {
+    func testCountsNameRenamedAndBinaryFiles() {
+        let out = GitPatch.fileCounts("3\t1\tsrc/a b.php\0" + "0\t2\t\0old\tname.txt\0new.txt\0" + "-\t-\tlogo.png\0")
+        XCTAssertEqual(out.map(\.path), ["src/a b.php", "new.txt", "logo.png"])
+        XCTAssertEqual(out.map(\.oldPath), [nil, "old\tname.txt", nil])
+        XCTAssertEqual(out.map(\.added), [3, 0, nil])
+        XCTAssertEqual(out.map(\.isBinary), [false, false, true])
+        XCTAssertEqual(GitPatch.fileCounts(""), [])
+    }
+}

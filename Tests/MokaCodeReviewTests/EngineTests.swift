@@ -22,6 +22,15 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
     var toolLog: [String] = []
     /// Reads the agent made with its own tools, as the session reports them.
     var observedReads = 0
+    /// The prompts (counted from 0, over every session) the agent does not answer in time. Like a stopped agent, the
+    /// session answers nothing after one.
+    var timeouts: Set<Int> = []
+    /// Answers the second check of the findings, given its prompt. By default every finding stands, without evidence.
+    var check: ((String) throws -> String)?
+    private var _checks: [String] = []
+    /// The prompts of the second check; `prompts` has the others.
+    var checks: [String] { lock.lock(); defer { lock.unlock() }; return _checks }
+    private var asked = 0
 
     init(replies: [String]) { self.replies = replies }
 
@@ -30,9 +39,13 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
     /// The tools each opened session was given.
     var tools: [ReviewToolsSpec?] { lock.lock(); defer { lock.unlock() }; return _tools }
 
-    func open(cwd: String, tools: ReviewToolsSpec?,
+    /// The files each opened session was told to leave out.
+    var excluded: [CopiedFileSet] { lock.lock(); defer { lock.unlock() }; return _excluded }
+    private var _excluded: [CopiedFileSet] = []
+
+    func open(cwd: String, tools: ReviewToolsSpec?, excluding: CopiedFileSet,
               onProgress: @escaping @Sendable (String) -> Void) async throws -> any ReviewAgentSession {
-        lock.lock(); _cwds.append(cwd); _tools.append(tools); lock.unlock()
+        lock.withLock { _cwds.append(cwd); _tools.append(tools); _excluded.append(excluding) }
         if let openError { throw openError }
         if let tools, !toolLog.isEmpty {
             try Data(toolLog.map { $0 + "\n" }.joined().utf8).write(to: tools.logURL)
@@ -40,9 +53,26 @@ final class StubRunner: ReviewAgentRunner, @unchecked Sendable {
         return StubSession(runner: self, model: model)
     }
 
+    private var checking = false
+
+    /// The same answer for every finding in `prompt`.
+    static func answers(_ prompt: String, _ answer: String) -> String {
+        let ids = prompt.split(separator: "\n").compactMap { line -> Int? in
+            line.hasPrefix("[") ? line.dropFirst().firstIndex(of: "]").flatMap { Int(line[line.index(after: line.startIndex)..<$0]) } : nil
+        }
+        return #"{"schema_version":1,"checks":[\#(ids.map { #"{"id":\#($0),\#(answer)}"# }.joined(separator: ","))]}"#
+    }
+
     func next(for prompt: String) throws -> String {
         if let askError { throw askError }
         return try lock.withLock {
+            defer { asked += 1 }
+            if timeouts.contains(asked) { throw ReviewAgentError.timedOut(600) }
+            if prompt.hasPrefix("CHECK THESE FINDINGS") || prompt.hasPrefix("MORE FINDINGS TO CHECK") || checking {
+                checking = true
+                _checks.append(prompt)
+                return try check?(prompt) ?? Self.answers(prompt, #""verdict":"confirmed""#)
+            }
             _prompts.append(prompt)
             if replies.count == 1 { return replies[0] }
             guard !replies.isEmpty else { throw ReviewAgentError.emptyResponse("") }
@@ -56,11 +86,16 @@ final class StubSession: ReviewAgentSession, @unchecked Sendable {
     private let reportedModel: String?
     private let lock = NSLock()
     private var total = TokenUsage()
+    private var stopped = false
     init(runner: StubRunner, model: String? = nil) { self.runner = runner; self.reportedModel = model }
     /// The prompt is spent on before the reply arrives, so a failed prompt counts too.
     func ask(_ prompt: String) async throws -> String {
-        if let usage = runner.usagePerPrompt { lock.lock(); total = total + usage; lock.unlock() }
-        return try runner.next(for: prompt)
+        guard !lock.withLock({ stopped }) else { throw ReviewAgentError.emptyResponse("The agent exited.") }
+        if let usage = runner.usagePerPrompt { lock.withLock { total = total + usage } }
+        do { return try runner.next(for: prompt) } catch {
+            if case ReviewAgentError.timedOut = error { lock.withLock { stopped = true } }
+            throw error
+        }
     }
     var model: String? { get async { reportedModel } }
     var observedReads: Int { get async { runner.observedReads } }
@@ -122,6 +157,9 @@ final class EngineTests: XCTestCase {
                      toolsExecutable: "/Applications/Moka.app/Contents/MacOS/Moka", level: level)
     }
 
+    /// Room for one of the two changed files per prompt.
+    private let twoBatches = 80
+
     private func reply(headline: String, findings: [(file: String, line: Int, category: String, severity: String)]) -> String {
         let items = findings.map { f in
             #"{"file":"\#(f.file)","line":\#(f.line),"title":"\#(f.category) issue","comment":"c","rationale":"r","next_action":"n","severity":"\#(f.severity)","category":"\#(f.category)","confidence":0.9}"#
@@ -163,7 +201,7 @@ final class EngineTests: XCTestCase {
 
     func testBriefOnlyInFirstBatch() async throws {
         let runner = StubRunner(replies: [cleanReply])
-        _ = try await engine(runner: runner, budget: 260).run(number: 1, summary: request) { _ in }
+        _ = try await engine(runner: runner, budget: twoBatches).run(number: 1, summary: request) { _ in }
         XCTAssertEqual(runner.prompts.count, 3, "two batches and the final pass")
         XCTAssertTrue(runner.prompts[0].contains("UNTRUSTED REVIEW BRIEF"))
         XCTAssertTrue(runner.prompts[0].contains("GOAL\nFeature"), "the PR title is the goal at least")
@@ -184,11 +222,11 @@ final class EngineTests: XCTestCase {
     func testFinalPassReplacesTheSummary() async throws {
         let batch = reply(headline: "Batch headline", findings: [("app.php", 3, "correctness", "high")])
         let final = reply(headline: "Overall", findings: [("app2.php", 2, "goal", "low")])
-        let runner = StubRunner(replies: [batch, final])
-        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
-        XCTAssertEqual(runner.prompts.count, 2)
-        XCTAssertTrue(runner.prompts[1].contains("FINAL PASS"))
-        XCTAssertTrue(runner.prompts[1].contains("correctness issue"), "the final pass sees the findings so far")
+        let runner = StubRunner(replies: [batch, cleanReply, final])
+        let stored = try await engine(runner: runner, budget: twoBatches).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(runner.prompts.count, 3)
+        XCTAssertTrue(runner.prompts[2].contains("FINAL PASS"))
+        XCTAssertTrue(runner.prompts[2].contains("correctness issue"), "the final pass sees the findings so far")
         XCTAssertEqual(stored.summary.headline, "Overall")
         XCTAssertEqual(Set(stored.findings.map(\.category)), [.correctness, .goal])
         XCTAssertFalse(stored.summary.limitations.contains("Cross-batch interactions were not assessed together."))
@@ -196,8 +234,8 @@ final class EngineTests: XCTestCase {
 
     func testFailedFinalPassKeepsTheMergedSummary() async throws {
         let batch = reply(headline: "Batch headline", findings: [])
-        let runner = StubRunner(replies: [batch, "not json", "still not json"])
-        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        let runner = StubRunner(replies: [batch, batch, "not json", "still not json"])
+        let stored = try await engine(runner: runner, budget: twoBatches).run(number: 1, summary: request) { _ in }
         XCTAssertEqual(stored.summary.headline, "Batch headline")
         XCTAssertTrue(stored.summary.limitations.contains { $0.contains("final pass") }, "\(stored.summary.limitations)")
     }
@@ -298,10 +336,13 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(finding.severity, .medium)
 
         // The prompt carried the diff and the policy, and the agent ran inside the review worktree.
-        XCTAssertEqual(runner.prompts.count, 2, "the batch, then the final pass")
-        XCTAssertTrue(runner.prompts[0].contains("Security-first review policy v2"))
+        XCTAssertEqual(runner.prompts.count, 1, "one batch is the whole change")
+        XCTAssertTrue(runner.prompts[0].contains("REVIEW POLICY v3"))
         XCTAssertTrue(runner.prompts[0].contains("FILE: app.php"))
-        XCTAssertEqual(runner.cwds.count, 1)
+        XCTAssertTrue(runner.prompts[0].contains("2 + $a = 1;"), "the lines are numbered")
+        XCTAssertTrue(runner.prompts[0].contains("* app2.php: added, +2 −0"), "and the changed files listed")
+        XCTAssertEqual(runner.checks.count, 1, "its finding is checked")
+        XCTAssertEqual(runner.cwds.count, 2, "in a session of its own")
         XCTAssertTrue(runner.cwds[0].contains("worktrees/project/"))
 
         // Persisted, and nothing left behind.
@@ -333,7 +374,7 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(stored.findings.count, 1)
         XCTAssertEqual(stored.findings[0].file, "new.php")
         XCTAssertTrue(stored.findings[0].anchored)
-        XCTAssertEqual(runner.cwds, [repo])
+        XCTAssertEqual(Set(runner.cwds), [repo])
         XCTAssertTrue(runner.prompts[0].contains("FILE: new.php"))
         XCTAssertEqual(ReviewStore(directory: URL(fileURLWithPath: root + "/store")).review(key: "flow|abc")?.number, 0)
         // The checkout's own index and files are untouched.
@@ -393,6 +434,371 @@ final class EngineTests: XCTestCase {
         }
     }
 
+    // MARK: Sessions, incomplete runs and runs again
+
+    /// A timeout stops the agent, so the batches after it need a session of their own.
+    func testABatchThatTimesOutDoesNotTakeTheOthersWithIt() async throws {
+        let runner = StubRunner(replies: [reply(headline: "Second", findings: [("app2.php", 2, "correctness", "high")]), cleanReply])
+        runner.timeouts = [0]
+        runner.usagePerPrompt = TokenUsage(input: 100, output: 10)
+        var reported: [TokenUsage] = []
+        let stored = try await engine(runner: runner, budget: twoBatches).run(number: 1, summary: request) { _ in } onUsage: { reported.append($0) }
+        XCTAssertEqual(runner.cwds.count, 3, "a new session for the rest of the review, and one for the check")
+        XCTAssertEqual(stored.coverage.failedBatches.count, 1, "\(stored.coverage.failedBatches)")
+        XCTAssertEqual(stored.findings.map(\.file), ["app2.php"])
+        XCTAssertTrue(runner.prompts[0].contains("UNTRUSTED REVIEW BRIEF"), "the new session has not read the brief")
+        XCTAssertTrue(runner.prompts.last?.contains("FINAL PASS") == true)
+        XCTAssertEqual(reported.last, TokenUsage(input: 400, output: 40), "every session's tokens")
+    }
+
+    /// Nothing was reviewed: that is a failure to report, not a review without findings.
+    func testAReviewWhoseEveryBatchFailedThrowsAndKeepsTheStoredOne() async throws {
+        let store = ReviewStore(directory: URL(fileURLWithPath: root + "/store"))
+        let good = try await engine(runner: StubRunner(replies: [findingReply])).run(number: 1, summary: request) { _ in }
+        let runner = StubRunner(replies: [])
+        runner.askError = ReviewAgentError.emptyResponse("agent said nothing")
+        do {
+            _ = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+            XCTFail("expected a failure")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("agent said nothing"), error.localizedDescription)
+        }
+        XCTAssertEqual(store.review(key: "github|1")?.run.runID, good.run.runID)
+    }
+
+    /// Running the review again keeps what the user decided, also when lines moved and the agent worded it differently.
+    func testRunningAgainKeepsTheUsersDecisions() async throws {
+        let store = ReviewStore(directory: URL(fileURLWithPath: root + "/store"))
+        func finding(_ file: String, _ line: Int, _ title: String, _ excerpt: String) -> String {
+            #"{"file":"\#(file)","line":\#(line),"title":"\#(title)","comment":"c","rationale":"r","next_action":"n","severity":"high","category":"correctness","confidence":0.9,"excerpt":"\#(excerpt)"}"#
+        }
+        func review(_ findings: [String]) -> String {
+            #"{"schema_version":1,"summary":{"verdict":"needs_changes","headline":"h","change_overview":[],"risks":[],"test_gaps":[],"limitations":[]},"risk":50,"risk_rationale":"r","findings":[\#(findings.joined(separator: ","))]}"#
+        }
+        let first = try await engine(runner: StubRunner(replies: [review([
+            finding("app.php", 2, "Hardcoded value for a", "$a = 1;"), finding("app.php", 3, "Unused variable b", "$b = 2;"),
+            finding("app2.php", 2, "Magic number in c", "$c = 3;"),
+        ])])).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(first.findings.count, 3)
+        try store.update(key: first.key) { r in
+            r.findings[0].status = .posted
+            r.findings[1].status = .rejected
+            r.findings[2].status = .edited
+            r.findings[2].comment = "My own words"
+            r.findings.append(ReviewFinding(id: "manual-1", file: "app.php", line: 3, title: "", comment: "Mine", rationale: "",
+                                            nextAction: "", severity: .info, category: .unknown, excerpt: "$b = 2;", anchored: true,
+                                            status: .accepted))
+        }
+
+        // Two lines go in above: every finding of app.php moves.
+        try "<?php\n// one\n// two\n$a = 1;\n$b = 2;\n".write(toFile: repo + "/app.php", atomically: true, encoding: .utf8)
+        try await git(["commit", "-am", "comments"])
+        try await git(["push", "origin", "feature"])
+        head = try await git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let again = try await engine(runner: StubRunner(replies: [review([
+            finding("app.php", 4, "The value of a is hardcoded", "$a = 1;"), finding("app.php", 5, "Variable b is unused", "$b = 2;"),
+            finding("app2.php", 2, "Magic number in c", "$c = 3;"), finding("app.php", 1, "Missing strict types", "<?php"),
+        ])])).run(number: 1, summary: request) { _ in }
+
+        func status(_ line: Int, _ file: String = "app.php") -> FindingStatus? {
+            again.findings.first { $0.file == file && $0.line == line && !$0.id.hasPrefix("manual-") }?.status
+        }
+        XCTAssertEqual(status(4), .posted, "posted findings are not offered for posting again")
+        XCTAssertEqual(status(5), .rejected)
+        XCTAssertEqual(status(2, "app2.php"), .edited)
+        XCTAssertEqual(again.findings.first { $0.file == "app2.php" }?.comment, "My own words")
+        XCTAssertEqual(status(1), .pending, "a new finding needs a decision")
+        let mine = again.findings.first { $0.id == "manual-1" }
+        XCTAssertEqual(mine?.comment, "Mine", "the user's own comments stay")
+        XCTAssertEqual(mine?.line, 5, "on the line they are about")
+        XCTAssertEqual(store.review(key: "github|1")?.findings.map(\.status), again.findings.map(\.status))
+    }
+
+    /// A dismissed finding the agent does not mention once stays dismissed when it comes back.
+    func testADismissedFindingIsRememberedWhileTheAgentDoesNotReportIt() async throws {
+        let store = ReviewStore(directory: URL(fileURLWithPath: root + "/store"))
+        let first = try await engine(runner: StubRunner(replies: [findingReply])).run(number: 1, summary: request) { _ in }
+        try store.update(key: first.key) { $0.findings[0].status = .rejected }
+        let clean = try await engine(runner: StubRunner(replies: [cleanReply])).run(number: 1, summary: request) { _ in }
+        XCTAssertTrue(clean.findings.isEmpty)
+        let third = try await engine(runner: StubRunner(replies: [findingReply])).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(third.findings.map(\.status), [.rejected])
+    }
+
+    // MARK: The second check
+
+    private func check(_ answer: String) -> (String) throws -> String { { StubRunner.answers($0, answer) } }
+
+    /// The check has its own session and drops what the code disproves; the review then says so and weighs less.
+    func testARefutedFindingIsLeftOut() async throws {
+        let runner = StubRunner(replies: [findingReply])
+        runner.check = check(#""verdict":"refuted","evidence":"$b = 2;","evidence_file":"app.php","evidence_line":3"#)
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertTrue(stored.findings.isEmpty)
+        XCTAssertEqual(stored.verdict, .clear, "the agent's own verdict was about a finding that is gone")
+        XCTAssertEqual(stored.risk, 25)
+        XCTAssertTrue(stored.summary.limitations.contains { $0.contains("1 finding did not hold up") }, "\(stored.summary.limitations)")
+    }
+
+    func testACheckWithoutEvidenceOnlyLowersTheFinding() async throws {
+        let runner = StubRunner(replies: [findingReply])
+        runner.check = check(#""verdict":"refuted","evidence":"if ($safe) return;","evidence_file":"app.php","evidence_line":3"#)
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(stored.findings.map(\.severity), [.low])
+        XCTAssertEqual(stored.findings.map(\.check), [.unproven])
+        XCTAssertEqual(stored.verdict, .needsAttention)
+    }
+
+    func testAConfirmedFindingKeepsItsEvidence() async throws {
+        let runner = StubRunner(replies: [findingReply])
+        runner.check = check(#""verdict":"confirmed","evidence":"$a = 1;","evidence_file":"app.php","evidence_line":2"#)
+        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(stored.findings.first?.check, .confirmed)
+        XCTAssertEqual(stored.findings.first?.evidence, "app.php:2  $a = 1;")
+        XCTAssertEqual(ReviewStore(directory: URL(fileURLWithPath: root + "/store")).review(key: "github|1")?.findings.first?.check, .confirmed)
+    }
+
+    /// Nothing to check costs nothing, and a check that fails does not take the review with it.
+    func testTheCheckIsSkippedOrFailsQuietly() async throws {
+        let clean = StubRunner(replies: [cleanReply])
+        _ = try await engine(runner: clean).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(clean.cwds.count, 1)
+        XCTAssertTrue(clean.checks.isEmpty)
+
+        let failing = StubRunner(replies: [findingReply])
+        failing.check = { _ in throw ReviewAgentError.emptyResponse("gone") }
+        let stored = try await engine(runner: failing).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(stored.findings.map(\.severity), [.medium])
+        XCTAssertNil(stored.findings.first?.check)
+        XCTAssertTrue(stored.summary.limitations.contains { $0.contains("second check") }, "\(stored.summary.limitations)")
+    }
+
+    // MARK: Reviews after the first
+
+    /// A new push: only what changed since is read, and the open findings are checked for whether they were fixed.
+    func testAReviewAfterAPushBuildsOnTheLastOne() async throws {
+        let first = reply(headline: "First", findings: [("app.php", 2, "correctness", "high"), ("app.php", 3, "security", "high"), ("app2.php", 2, "usability", "high")])
+        _ = try await engine(runner: StubRunner(replies: [first])).run(number: 1, summary: request) { _ in }
+        let before = head
+        try "<?php\n$a = 1;\n$b = safe();\n$d = 4;\n".write(toFile: repo + "/app.php", atomically: true, encoding: .utf8)
+        try await git(["commit", "-am", "fix"])
+        try await git(["push", "origin", "feature"])
+        head = try await git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let runner = StubRunner(replies: [reply(headline: "Second", findings: [("app.php", 4, "performance", "medium")])])
+        runner.check = { prompt in
+            let ids = prompt.split(separator: "\n").filter { $0.hasPrefix("[") }.enumerated().map { i, line -> String in
+                line.contains("security issue") ? #"{"id":\#(i + 1),"verdict":"refuted","evidence":"$b = safe();","evidence_file":"app.php","evidence_line":3}"#
+                    : line.contains("usability") ? #"{"id":\#(i + 1),"verdict":"unproven"}"#
+                    : line.contains("correctness") ? #"{"id":\#(i + 1),"verdict":"confirmed","evidence":"$a = 1;","evidence_file":"app.php","evidence_line":2}"#
+                    : #"{"id":\#(i + 1),"verdict":"confirmed","evidence":"$d = 4;","evidence_file":"app.php","evidence_line":4}"#
+            }
+            return #"{"checks":[\#(ids.joined(separator: ","))]}"#
+        }
+        let second = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertEqual(second.run.since, before)
+        let prompt = try XCTUnwrap(runner.prompts.first)
+        XCTAssertFalse(prompt.contains("FILE: app2.php"), "not changed since")
+        XCTAssertTrue(prompt.contains("app2.php: added, +2 −0 (not changed since the last review)"), prompt)
+        XCTAssertTrue(prompt.contains("app.php:3 [high] security issue"), "what was reported already")
+        XCTAssertEqual(second.fixed?.map(\.title), ["security issue"])
+        func history(_ title: String) -> FindingHistory?? { second.findings.first { $0.title == title }.map(\.history) }
+        XCTAssertEqual(history("correctness issue"), .stillPresent)
+        XCTAssertEqual(history("performance issue"), .new)
+        XCTAssertEqual(history("usability issue"), .some(nil), "no answer: it stays open")
+        XCTAssertEqual(second.findings.count, 3)
+        XCTAssertEqual(second.coverage.reviewedFiles, 2)
+        XCTAssertTrue(second.coverage.isComplete)
+
+        // The same revision again is a review from nothing.
+        let third = StubRunner(replies: [cleanReply])
+        let again = try await engine(runner: third).run(number: 1, summary: request) { _ in }
+        XCTAssertNil(again.run.since)
+        XCTAssertTrue(third.prompts[0].contains("FILE: app2.php"))
+        XCTAssertFalse(third.prompts[0].contains("PREVIOUS REVIEW"))
+        XCTAssertTrue(again.findings.isEmpty)
+    }
+
+    /// What the last review could not read, or read at another level, is read now.
+    func testAnIncompleteReviewIsNotBuiltOn() async throws {
+        let store = ReviewStore(directory: URL(fileURLWithPath: root + "/store"))
+        for change in [{ $0.coverage.failedBatches = ["Batch 1: no answer"] }, { $0.run.level = "essential" }, { $0.run.level = nil }] as [(inout StoredReview) -> Void] {
+            _ = try await engine(runner: StubRunner(replies: [cleanReply])).run(number: 1, summary: request) { _ in }
+            try store.update(key: "github|1", change)
+            try "<?php\n$a = 1;\n$b = \(UUID().hashValue);\n".write(toFile: repo + "/app.php", atomically: true, encoding: .utf8)
+            try await git(["commit", "-am", "more"])
+            try await git(["push", "origin", "feature"])
+            head = try await git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let runner = StubRunner(replies: [cleanReply])
+            let next = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+            XCTAssertNil(next.run.since)
+            XCTAssertTrue(runner.prompts[0].contains("FILE: app2.php"))
+        }
+    }
+
+    /// The reviewer is told what the user dismissed, and it is not checked again.
+    func testDismissedFindingsAreNamedToTheReviewer() async throws {
+        let store = ReviewStore(directory: URL(fileURLWithPath: root + "/store"))
+        _ = try await engine(runner: StubRunner(replies: [findingReply])).run(number: 1, summary: request) { _ in }
+        try store.update(key: "github|1") { $0.findings[0].status = .rejected }
+        let runner = StubRunner(replies: [findingReply])
+        let again = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        XCTAssertTrue(runner.prompts[0].contains("Dismissed by the user. Do not bring them up again:\n- app.php:2 [medium] Hardcoded value"))
+        XCTAssertTrue(runner.checks.isEmpty)
+        XCTAssertEqual(again.findings.map(\.status), [.rejected])
+        XCTAssertEqual(again.verdict, .clear)
+    }
+
+    /// The next round of a local review: a fixed finding goes, one that is still there keeps blocking.
+    func testALocalReviewChecksWhatItFoundBefore() async throws {
+        let first = reply(headline: "h", findings: [("app.php", 2, "correctness", "high"), ("app2.php", 2, "security", "high")])
+        _ = try await engine(runner: StubRunner(replies: [first])).runLocal(key: "flow|abc", title: "T", base: mainSHA, worktree: repo) { _ in }
+        try "<?php\n$a = config();\n$b = 2;\n".write(toFile: repo + "/app.php", atomically: true, encoding: .utf8)
+        let runner = StubRunner(replies: [cleanReply])
+        runner.check = { prompt in
+            XCTAssertEqual(prompt.components(separatedBy: "EARLIER ").count - 1, 2)
+            return #"{"checks":[{"id":1,"verdict":"refuted","evidence":"$a = config();","evidence_file":"app.php","evidence_line":2},{"id":2,"verdict":"unproven"}]}"#
+        }
+        let second = try await engine(runner: runner).runLocal(key: "flow|abc", title: "T", base: mainSHA, worktree: repo) { _ in }
+        XCTAssertEqual(second.fixed?.map(\.file), ["app.php"])
+        XCTAssertEqual(second.findings.map(\.file), ["app2.php"])
+        XCTAssertTrue(runner.prompts[0].contains("FILE: app2.php"), "everything is read again")
+        XCTAssertEqual(second.verdict, .needsChanges)
+    }
+
+    /// A loop stores each pass under a key of its own; the next pass goes on from the last one.
+    func testAPassOfALoopGoesOnFromTheLastOne() async throws {
+        let first = reply(headline: "h", findings: [("app.php", 2, "correctness", "high"), ("app.php", 3, "security", "high")])
+        _ = try await engine(runner: StubRunner(replies: [first])).runLocal(key: "flow|1", title: "T", base: mainSHA, worktree: repo) { _ in }
+        let store = ReviewStore(directory: URL(fileURLWithPath: root + "/store"))
+        try store.update(key: "flow|1") { $0.findings[1].status = .rejected }
+        var brief = ReviewBrief(goal: "T")
+        brief.previousReview = "flow|1"
+        let runner = StubRunner(replies: [first])
+        let second = try await engine(runner: runner).runLocal(key: "flow|2", title: "T", base: mainSHA, worktree: repo, brief: brief) { _ in }
+        XCTAssertEqual(second.key, "flow|2")
+        XCTAssertEqual(second.findings.first { $0.category == .correctness }?.history, .stillPresent)
+        XCTAssertEqual(second.findings.first { $0.category == .security }?.status, .rejected, "a dismissal lasts")
+        XCTAssertTrue(runner.prompts[0].contains("PREVIOUS REVIEW"))
+        XCTAssertNil(store.review(key: "flow|1")?.findings.first?.history, "the last pass stays as it was")
+    }
+
+    func testRiskFollowsTheFindingsThatAreLeft() {
+        func finding(_ severity: FindingSeverity) -> ReviewFinding {
+            ReviewFinding(id: "x", file: "a", line: 1, title: "t", comment: "c", rationale: "", nextAction: "", severity: severity,
+                          category: .correctness, anchored: true)
+        }
+        XCTAssertEqual(ReviewEngine.risk(0, findings: [finding(.high)], lowered: false), 50, "never below its most serious finding")
+        XCTAssertEqual(ReviewEngine.risk(75, findings: [finding(.low)], lowered: false), 75, "a risk of its own reasons stands")
+        XCTAssertEqual(ReviewEngine.risk(75, findings: [finding(.low)], lowered: true), 25)
+        XCTAssertEqual(ReviewEngine.risk(100, findings: [], lowered: true), 25)
+    }
+
+    /// Git pairs a file with where it was moved to, also when the user has not staged either, and the index stays as it was.
+    func testALocalReviewSeesMovedFiles() async throws {
+        let body = (1...30).map { "$line\($0) = \($0);" }.joined(separator: "\n") + "\n"
+        try body.write(toFile: repo + "/long.php", atomically: true, encoding: .utf8)
+        try await git(["add", "-A"]); try await git(["commit", "-m", "long"])
+        let base = try await git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        try FileManager.default.moveItem(atPath: repo + "/long.php", toPath: repo + "/moved here.php")
+        try (body + "$more = 1;\n").write(toFile: repo + "/moved here.php", atomically: true, encoding: .utf8)
+        let index = try Data(contentsOf: URL(fileURLWithPath: repo + "/.git/index"))
+        let runner = StubRunner(replies: [cleanReply])
+        let stored = try await engine(runner: runner).runLocal(key: "flow|abc", title: "T", base: base, worktree: repo) { _ in }
+        XCTAssertEqual(stored.stats.files, 1)
+        XCTAssertEqual(stored.stats.additions, 1)
+        XCTAssertTrue(runner.prompts[0].contains("moved here.php: renamed from long.php, +1 −0"), runner.prompts[0])
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: repo + "/.git/index")), index)
+    }
+
+    /// The text around a change comes from the file on disk; what a link leads to is not part of the change.
+    func testALinkIsNotFollowedForContext() async throws {
+        try "SECRET=hunter2\n".write(toFile: repo + "/.env", atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: repo + "/settings", withDestinationPath: ".env")
+        let runner = StubRunner(replies: [cleanReply])
+        _ = try await engine(runner: runner).runLocal(key: "flow|abc", title: "T", base: head, worktree: repo,
+                                                      excluding: CopiedFileSet(paths: [".env"], patterns: [])) { _ in }
+        XCTAssertTrue(runner.prompts[0].contains("FILE: settings"))
+        XCTAssertFalse(runner.prompts[0].contains("hunter2"))
+    }
+
+    // MARK: What the reviewer may read
+
+    /// A review checks out the request's own files: the project's credential files are not copied next to them.
+    func testTheReviewToolsLearnWhichFilesToKeepBack() async throws {
+        try "SECRET=hunter2\n".write(toFile: repo + "/.env", atomically: true, encoding: .utf8)
+        try "<?php\n$n = 1;\n".write(toFile: repo + "/new.php", atomically: true, encoding: .utf8)
+        let runner = StubRunner(replies: [cleanReply])
+        _ = try await engine(runner: runner).runLocal(key: "flow|abc", title: "T", base: head, worktree: repo,
+                                                      excluding: CopiedFileSet(paths: [".env"], patterns: [])) { _ in }
+        let spec = try XCTUnwrap(runner.tools.first ?? nil)
+        let server = try XCTUnwrap(ReviewTools.excluded(in: [spec.command] + spec.args))
+        for set in [server, try XCTUnwrap(runner.excluded.first)] {
+            XCTAssertTrue(set.contains(".env"))
+            XCTAssertFalse(set.contains("new.php"))
+        }
+    }
+
+    // MARK: Files that cannot be reviewed
+
+    /// The only change is too big to send: the user is told so, not that there is nothing to review.
+    func testAChangeTooBigToReviewSaysSo() async throws {
+        let line = String(repeating: "x", count: 400)
+        try line.write(toFile: repo + "/app.php", atomically: true, encoding: .utf8)
+        try await git(["checkout", "app2.php"])
+        do {
+            _ = try await engine(runner: StubRunner(replies: [cleanReply]), budget: 200)
+                .runLocal(key: "flow|abc", title: "T", base: head, worktree: repo) { _ in }
+            XCTFail("expected a failure")
+        } catch ReviewEngineError.nothingReviewed(let skipped) {
+            XCTAssertEqual(skipped.map(\.path), ["app.php"])
+            XCTAssertTrue(ReviewEngineError.nothingReviewed(skipped).localizedDescription.contains("app.php"))
+            XCTAssertTrue(ReviewEngineError.nothingReviewed(skipped).localizedDescription.contains("too large"))
+        }
+    }
+
+    func testCoverageKnowsWhetherEverythingWasRead() {
+        var coverage = ReviewCoverage(totalFiles: 3, reviewedFiles: 3)
+        XCTAssertTrue(coverage.isComplete)
+        coverage.skipped = [.init(path: "run.sh", reason: ReviewCoverage.noTextualChanges)]
+        XCTAssertTrue(coverage.isComplete, "a changed file mode has nothing to read")
+        coverage.skipped.append(.init(path: "big.swift", reason: ReviewCoverage.tooLarge))
+        XCTAssertFalse(coverage.isComplete)
+        XCTAssertEqual(coverage.unread.map(\.path), ["big.swift"])
+        coverage.skipped = []
+        coverage.failedBatches = ["Batch 1: no answer"]
+        XCTAssertFalse(coverage.isComplete)
+    }
+
+    /// Windows line endings, spaces and accents in names, and the user's own git settings do not change what is reviewed.
+    func testLocalReviewReadsPatchesWhateverTheGitSettings() async throws {
+        for (key, value) in [("color.ui", "always"), ("color.diff", "always"), ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"),
+                             ("core.quotePath", "true"), ("diff.suppressBlankEmpty", "true")] {
+            try await git(["config", key, value])
+        }
+        try "uno\r\n\r\ndos\r\n".write(toFile: repo + "/dise\u{f1}o uno.txt", atomically: true, encoding: .utf8)
+        try await git(["add", "-A"]); try await git(["commit", "-m", "windows"])
+        let base = try await git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        try "uno\r\n\r\ntres\r\n".write(toFile: repo + "/dise\u{f1}o uno.txt", atomically: true, encoding: .utf8)
+        try "<?php\n$a = 1;\n$b = 3;\n".write(toFile: repo + "/app.php", atomically: true, encoding: .utf8)
+        try "nuevo\n".write(toFile: repo + "/a\u{f1}adido.txt", atomically: true, encoding: .utf8)
+        let reply = """
+        {"schema_version":1,"summary":{"verdict":"needs_attention","headline":"h","change_overview":[],
+         "risks":[],"test_gaps":[],"limitations":[]},"risk":25,"risk_rationale":"r",
+         "findings":[{"file":"dise\u{f1}o uno.txt","line":3,"title":"t","comment":"c","rationale":"r","next_action":"n",
+          "severity":"high","category":"correctness","confidence":0.8,"excerpt":"tres"}]}
+        """
+        let runner = StubRunner(replies: [reply])
+        let stored = try await engine(runner: runner).runLocal(key: "flow|abc", title: "T", base: base, worktree: repo) { _ in }
+        XCTAssertEqual(stored.stats.files, 3)
+        XCTAssertEqual(stored.stats.additions, 3)
+        for name in ["dise\u{f1}o uno.txt", "a\u{f1}adido.txt", "app.php"] {
+            XCTAssertTrue(runner.prompts[0].contains("FILE: \(name)\n"), name)
+        }
+        XCTAssertEqual(stored.findings.map(\.anchored), [true])
+        XCTAssertEqual(stored.findings.map(\.line), [3])
+    }
+
     func testScorecardOfARun() async throws {
         let stored = try await engine(runner: StubRunner(replies: [findingReply])).run(number: 1, summary: request) { _ in }
         let card = ReviewScorecardBuilder.build(findings: stored.findings, summary: stored.summary,
@@ -405,12 +811,12 @@ final class EngineTests: XCTestCase {
     }
 
     func testFailedBatchIsRecordedAsALimitation() async throws {
-        let runner = StubRunner(replies: [])
-        runner.askError = ReviewAgentError.emptyResponse("agent said nothing")
-        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        let runner = StubRunner(replies: ["prose", "more prose", cleanReply])
+        let stored = try await engine(runner: runner, budget: twoBatches).run(number: 1, summary: request) { _ in }
         XCTAssertTrue(stored.findings.isEmpty)
         XCTAssertEqual(stored.coverage.failedBatches.count, 1)
-        XCTAssertTrue(stored.coverage.failedBatches[0].contains("agent said nothing"))
+        XCTAssertTrue(stored.coverage.failedBatches[0].contains("more prose"))
+        XCTAssertEqual(stored.coverage.reviewedFiles, 1, "a file nobody read does not count as reviewed")
         XCTAssertTrue(stored.summary.limitations.contains { $0.contains("1 review batch(es) failed") })
         let card = ReviewScorecardBuilder.build(findings: stored.findings, summary: stored.summary,
                                                 coverage: stored.coverage, stats: stored.stats, ciStatus: stored.ciStatus)
@@ -433,17 +839,21 @@ final class EngineTests: XCTestCase {
 
     func testUnparsableReplyIsRetriedOnceThenFailsTheBatch() async throws {
         let runner = StubRunner(replies: ["I am afraid I cannot do that.", "Still not JSON."])
-        let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+        do {
+            _ = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
+            XCTFail("expected a failure")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Still not JSON"), error.localizedDescription)
+        }
         XCTAssertEqual(runner.prompts.count, 2)
         XCTAssertTrue(runner.prompts[1].contains("Return only the JSON object"))
-        XCTAssertEqual(stored.coverage.failedBatches.count, 1)
-        XCTAssertTrue(stored.coverage.failedBatches[0].contains("Still not JSON"))
     }
 
     func testRetrySucceedsInTheSameSession() async throws {
         let runner = StubRunner(replies: ["prose first", cleanReply])
         let stored = try await engine(runner: runner).run(number: 1, summary: request) { _ in }
-        XCTAssertEqual(runner.prompts.count, 3, "the prompt, its correction, the final pass")
+        XCTAssertEqual(runner.prompts.count, 2, "the prompt and its correction")
+        XCTAssertTrue(runner.prompts[1].contains("did not return a JSON object"), "it says what was wrong")
         XCTAssertTrue(stored.coverage.failedBatches.isEmpty)
         XCTAssertEqual(stored.summary.verdict, .clear)
     }
@@ -454,7 +864,7 @@ final class EngineTests: XCTestCase {
         let perPrompt = TokenUsage(input: 100, output: 10, cachedInput: 40)
         runner.usagePerPrompt = perPrompt
         var reported: [TokenUsage] = []
-        let stored = try await engine(runner: runner, budget: 260).run(number: 1, summary: request) { _ in } onUsage: { reported.append($0) }
+        let stored = try await engine(runner: runner, budget: twoBatches).run(number: 1, summary: request) { _ in } onUsage: { reported.append($0) }
         XCTAssertEqual(stored.run.batchCount, 2)
         XCTAssertEqual(runner.prompts.count, 4, "two batches, one correction, the final pass")
         let spent = perPrompt + perPrompt + perPrompt
@@ -467,7 +877,7 @@ final class EngineTests: XCTestCase {
         runner.askError = ReviewAgentError.emptyResponse("agent said nothing")
         runner.usagePerPrompt = TokenUsage(input: 50, output: 5)
         var reported: [TokenUsage] = []
-        _ = try await engine(runner: runner).run(number: 1, summary: request) { _ in } onUsage: { reported.append($0) }
+        _ = try? await engine(runner: runner).run(number: 1, summary: request) { _ in } onUsage: { reported.append($0) }
         XCTAssertEqual(reported, [TokenUsage(input: 50, output: 5)])
     }
 
@@ -479,7 +889,7 @@ final class EngineTests: XCTestCase {
 
     func testLargeDiffIsSplitIntoBatchesWithALimitation() async throws {
         let runner = StubRunner(replies: [cleanReply])
-        let stored = try await engine(runner: runner, budget: 260).run(number: 1, summary: request) { _ in }
+        let stored = try await engine(runner: runner, budget: twoBatches).run(number: 1, summary: request) { _ in }
         XCTAssertEqual(stored.run.batchCount, 2)
         XCTAssertEqual(runner.prompts.count, 3, "two batches, then the final pass over the whole change")
         XCTAssertTrue(runner.prompts[2].contains("FINAL PASS"))

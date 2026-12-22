@@ -107,27 +107,55 @@ final class DiffTests: XCTestCase {
         XCTAssertEqual(paths.new, "my dir/new.php")
     }
 
-    func testEmptyInput() {
-        XCTAssertTrue(ReviewDiffParser.parse("").files.isEmpty)
+    /// Git keeps the "\r" of a Windows line in the patch. Swift reads "\r\n" as one character, so splitting on "\n"
+    /// characters glues those lines together and can swallow the next file's header.
+    func testWindowsLineEndingsDoNotGlueLinesOrSwallowTheNextFile() {
+        let raw = "diff --git a/a.php b/a.php\nindex 1..2 100644\n--- a/a.php\n+++ b/a.php\n@@ -1,2 +1,2 @@\n <?php\r\n-$a = 1;\r\n+$a = 2;\r\n"
+            + "diff --git a/b.php b/b.php\nindex 1..2 100644\n--- a/b.php\n+++ b/b.php\n@@ -1 +1 @@\n-x\n+y\n"
+        let diff = ReviewDiffParser.parse(raw)
+        XCTAssertEqual(diff.files.map(\.path), ["a.php", "b.php"])
+        XCTAssertEqual(diff.files[0].hunks.first?.lines.map(\.kind), [.context, .deletion, .addition])
+        XCTAssertEqual(diff.files[0].additions, 1)
+        XCTAssertEqual(diff.files[0].deletions, 1)
+        XCTAssertEqual(diff.files[0].headLine(number: 2)?.content, "$a = 2;", "the line ending is not part of the content")
     }
 
-    func testPlanGroupsWholeFilesAndSkipsWhatDoesNotFit() {
-        let diff = ReviewDiffParser.parse(sample)
-        let tight = ReviewEngine.plan(diff, budget: diff.files[0].section.count + 40)
-        XCTAssertEqual(tight.batches.count, 2)
-        XCTAssertEqual(tight.batches[0].files, ["src/a.php"])
-        XCTAssertEqual(tight.batches[1].files, ["src/b.php"])
-        XCTAssertEqual(tight.reviewedFiles, 2)
-        XCTAssertTrue(tight.skipped.isEmpty)
+    /// Git quotes and escapes names with special characters: the parser gives back the real name.
+    func testQuotedPathsAreUnescaped() {
+        let raw = """
+        diff --git "a/b/dise\\303\\261o.swift" "b/b/dise\\303\\261o.swift"
+        index 1..2 100644
+        --- "a/b/dise\\303\\261o.swift"
+        +++ "b/b/dise\\303\\261o.swift"
+        @@ -1 +1 @@
+        -a
+        +b
+        diff --git "a/q\\"uote\\tab.txt" "b/q\\"uote\\tab.txt"
+        new file mode 100644
+        index 0..2
+        Binary files /dev/null and "b/q\\"uote\\tab.txt" differ
+        """
+        let diff = ReviewDiffParser.parse(raw)
+        XCTAssertEqual(diff.files.map(\.path), ["b/diseño.swift", "q\"uote\tab.txt"])
+        XCTAssertNotNil(diff.file(path: "b/diseño.swift"))
+        XCTAssertEqual(diff.files[0].oldPath, "b/diseño.swift")
+    }
 
-        let tiny = ReviewEngine.plan(diff, budget: 10)
-        XCTAssertTrue(tiny.batches.isEmpty)
-        XCTAssertEqual(tiny.skipped.count, 2)
-        XCTAssertEqual(tiny.skipped[0].reason, "diff too large")
+    /// Git writes a tab after a name with spaces in the `---`/`+++` lines; it is not part of the name.
+    func testNameWithSpacesKeepsNoTrailingTab() {
+        let raw = "diff --git a/my file.txt b/my file.txt\nindex 1..2 100644\n--- a/my file.txt\t\n+++ b/my file.txt\t\n@@ -1 +1 @@\n-a\n+b\n"
+        XCTAssertEqual(ReviewDiffParser.parse(raw).files.map(\.path), ["my file.txt"])
+    }
 
-        let roomy = ReviewEngine.plan(diff, budget: 100_000)
-        XCTAssertEqual(roomy.batches.count, 1)
-        XCTAssertEqual(roomy.batches[0].files, ["src/a.php", "src/b.php"])
-        XCTAssertTrue(roomy.batches[0].text.contains("FILE: src/b.php"))
+    /// Only the prefix git adds is removed: a real folder called `b` stays.
+    func testRenameToAFolderCalledBKeepsIt() {
+        let raw = "diff --git a/x.txt b/b/x.txt\nsimilarity index 100%\nrename from x.txt\nrename to b/x.txt\n"
+        let file = ReviewDiffParser.parse(raw).files[0]
+        XCTAssertEqual(file.oldPath, "x.txt")
+        XCTAssertEqual(file.newPath, "b/x.txt")
+    }
+
+    func testEmptyInput() {
+        XCTAssertTrue(ReviewDiffParser.parse("").files.isEmpty)
     }
 }

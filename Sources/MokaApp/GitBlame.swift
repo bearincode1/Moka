@@ -47,9 +47,12 @@ extension ProjectWindowController {
         let path = doc.path, text = doc.text, lineCount = doc.editor.lineCount
         let generation = (blameGeneration[path] ?? 0) + 1
         blameGeneration[path] = generation
-        Task {
+        blameRuns[path]?.cancel()
+        blameRuns[path] = Task { [weak self] in
             let lines = try? await BlameController.blame(path: path, contents: text)
-            applyBlameResult(path: path, generation: generation, lines: lines, lineCount: lineCount)
+            guard let self, self.blameGeneration[path] == generation else { return }
+            self.blameRuns[path] = nil
+            self.applyBlameResult(path: path, generation: generation, lines: lines, lineCount: lineCount)
         }
     }
 
@@ -58,6 +61,7 @@ extension ProjectWindowController {
     func blameTextChanged(_ doc: Document) {
         guard blameEnabled else { return }
         blameGeneration[doc.path, default: 0] += 1
+        blameRuns.removeValue(forKey: doc.path)?.cancel()
         if blameCache[doc.path] != nil, blameLineCount[doc.path] != doc.editor.lineCount, !blameStale.contains(doc.path) {
             blameStale.insert(doc.path)
             applyBlameAnnotations(doc)
@@ -107,7 +111,7 @@ extension ProjectWindowController {
             for d in ctx.documents {
                 attachBlame(d)
                 if blameEnabled, settings.blameAnnotations || settings.inlineBlame,
-                   blameCache[d.path] == nil || d.isDirty || blameStale.contains(d.path) { loadBlame(d) }
+                   !d.checksPending, blameCache[d.path] == nil || d.isDirty || blameStale.contains(d.path) { loadBlame(d) }
             }
         }
         updateBlame()
@@ -147,6 +151,8 @@ extension ProjectWindowController {
         Task { await gitPanel?.showCommit(sha: b.fullSha, path: rel) }
     }
 
+    private static let blameAge = RelativeDateTimeFormatter()   // the caret moves often
+
     func updateBlame() {
         guard blameEnabled, settings.inlineBlame, let d = current.activeDocument, !blameStale.contains(d.path),
               let b = blameCache[d.path]?[d.editor.cursorPosition.line] else {
@@ -155,7 +161,7 @@ extension ProjectWindowController {
             return
         }
         if b.isUncommitted { statusBar.blame.stringValue = "Not committed yet"; statusBar.blame.toolTip = nil; return }
-        let ago = RelativeDateTimeFormatter().localizedString(for: b.date, relativeTo: Date())
+        let ago = Self.blameAge.localizedString(for: b.date, relativeTo: Date())
         statusBar.blame.stringValue = "\(b.author), \(ago) · \(b.summary.prefix(60))"
         statusBar.blame.toolTip = "\(b.sha) \(b.author) \(b.date)\n\(b.summary)"
     }

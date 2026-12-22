@@ -24,7 +24,7 @@ public final class FinishSessionSheet: NSObject {
     private var placedBody = ""
     private let writerSpinner = NSProgressIndicator()
     private let writerStatus = NSTextField(labelWithString: "Writing description…")
-    private let regenerateButton = NSButton(title: "Regenerate", target: nil, action: nil)
+    private let regenerateButton = LinkButton(title: "Regenerate", size: 12, target: nil, action: nil)
     private let writerNoteLabel = NSTextField(wrappingLabelWithString: "")
 
     private let manager: SessionManager
@@ -180,7 +180,7 @@ public final class FinishSessionSheet: NSObject {
         let heading = label("Finish Session", size: 21, weight: .semibold)
         headingLabel = heading
         sessionLabel.font = UI.Font.ui(UI.Font.body)
-        sessionLabel.textColor = .secondaryLabelColor
+        sessionLabel.textColor = UI.secondaryText
         sessionLabel.lineBreakMode = .byTruncatingTail
         for (r, a) in [(requestRadio, #selector(optionChanged)), (mergeRadio, #selector(optionChanged)), (discardRadio, #selector(optionChanged))] {
             r.target = self; r.action = a
@@ -191,10 +191,10 @@ public final class FinishSessionSheet: NSObject {
         bodyView.setAccessibilityLabel("Request description")
         let bodyScroll = bodyArea
         commitField.setAccessibilityLabel("Commit message")
-        commitLabel.font = UI.Font.ui(12, .medium); commitLabel.textColor = .secondaryLabelColor
-        filesLabel.font = UI.Font.ui(UI.Font.caption); filesLabel.textColor = .secondaryLabelColor; filesLabel.isHidden = true
+        commitLabel.font = UI.Font.ui(12, .medium); commitLabel.textColor = UI.secondaryText
+        filesLabel.font = UI.Font.ui(UI.Font.caption); filesLabel.textColor = UI.secondaryText; filesLabel.isHidden = true
         filesLabel.isSelectable = true
-        note.font = UI.Font.ui(UI.Font.caption); note.textColor = .secondaryLabelColor
+        note.font = UI.Font.ui(UI.Font.caption); note.textColor = UI.secondaryText
         errorLabel.font = UI.Font.ui(UI.Font.body); errorLabel.textColor = UI.Status.danger
         errorLabel.isSelectable = true
         removeCheck.target = self; removeCheck.action = #selector(removeToggled)
@@ -206,13 +206,10 @@ public final class FinishSessionSheet: NSObject {
         let titleLabel = fieldLabel("Request title")
         let descriptionLabel = fieldLabel("Request description")
         writerSpinner.style = .spinning; writerSpinner.controlSize = .small; writerSpinner.isDisplayedWhenStopped = false
-        writerStatus.font = UI.Font.ui(UI.Font.caption); writerStatus.textColor = .secondaryLabelColor; writerStatus.isHidden = true
-        regenerateButton.isBordered = false
-        regenerateButton.attributedTitle = NSAttributedString(string: "Regenerate", attributes: [.font: UI.Font.ui(12, .medium),
-                                                                                                    .foregroundColor: NSColor.controlAccentColor])
+        writerStatus.font = UI.Font.ui(UI.Font.caption); writerStatus.textColor = UI.secondaryText; writerStatus.isHidden = true
         regenerateButton.target = self; regenerateButton.action = #selector(regenerateTapped)
         regenerateButton.isHidden = true
-        writerNoteLabel.font = UI.Font.ui(UI.Font.caption); writerNoteLabel.textColor = .secondaryLabelColor; writerNoteLabel.isHidden = true
+        writerNoteLabel.font = UI.Font.ui(UI.Font.caption); writerNoteLabel.textColor = UI.secondaryText; writerNoteLabel.isHidden = true
         let descriptionRow = NSStackView(views: [descriptionLabel, NSView(), writerSpinner, writerStatus, regenerateButton])
         descriptionRow.orientation = .horizontal; descriptionRow.spacing = 6
         for m in FixMode.allCases { fixModePopup.addItem(withTitle: PullRequestSection.fixModeLabels[m] ?? m.rawValue) }
@@ -265,8 +262,7 @@ public final class FinishSessionSheet: NSObject {
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
 
-        let separator = NSBox()
-        separator.boxType = .separator
+        let separator = FolioHairline()
         let layout = NSStackView(views: [heading, sessionLabel, scroll, separator, buttons])
         layout.orientation = .vertical
         layout.alignment = .leading
@@ -299,7 +295,7 @@ public final class FinishSessionSheet: NSObject {
 
     /// A field's small label, the same as the New Session sheet's.
     private func fieldLabel(_ s: String) -> NSTextField {
-        let l = label(s, size: 12, weight: .medium); l.textColor = .secondaryLabelColor; return l
+        let l = label(s, size: 12, weight: .medium); l.textColor = UI.secondaryText; return l
     }
 
     private func label(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSTextField {
@@ -439,7 +435,7 @@ public final class FinishSessionSheet: NSObject {
                 : "The worktree, the branch \(rec.branch) and all of the session's changes will be deleted."
             if let ask = PullRequestAlerts.openRequest(rec, verb: "Discarding") {
                 ask.informativeText = consequence + "\n\n" + ask.informativeText
-                ask.beginSheetModal(for: panel) { [weak self] r in
+                ask.beginInStyle(for: panel) { [weak self] r in
                     guard let self, r != .alertThirdButtonReturn else { return }
                     self.letGoThenExecute(action, close: r == .alertFirstButtonReturn)
                 }
@@ -449,8 +445,8 @@ public final class FinishSessionSheet: NSObject {
             a.messageText = "Discard \"\(rec.title)\"?"
             a.informativeText = consequence
             a.alertStyle = .critical
-            a.addButton(withTitle: "Discard"); a.addButton(withTitle: "Cancel")
-            a.beginSheetModal(for: panel) { [weak self] r in
+            a.addButton(withTitle: "Discard").hasDestructiveAction = true; a.addButton(withTitle: "Cancel")
+            a.beginInStyle(for: panel) { [weak self] r in
                 if r == .alertFirstButtonReturn { self?.execute(action) }
             }
             return
@@ -495,7 +491,7 @@ public final class FinishSessionSheet: NSObject {
                     let a = NSAlert()
                     a.messageText = "Finished with warnings"
                     a.informativeText = warnings.joined(separator: "\n")
-                    a.beginSheetModal(for: parent) { _ in }
+                    a.beginInStyle(for: parent)
                 }
             } catch {
                 errorLabel.stringValue = error.localizedDescription
@@ -505,7 +501,7 @@ public final class FinishSessionSheet: NSObject {
         }
     }
 
-    /// Secret values were found in what would be published: the alert lists ALL of them; Cancel is the default. "Publish anyway"
+    /// Secret values were found in what would be published: the alert lists ALL of them; Cancel is the default. "Publish Anyway"
     /// confirms exactly these findings for this attempt; a different one found by a later check asks again.
     private func confirmSecretOverride(_ error: SecretValueError, _ action: FinishAction) {
         let a = NSAlert()
@@ -513,18 +509,15 @@ public final class FinishSessionSheet: NSObject {
         a.alertStyle = .critical
         if error.findings.count > 4 {
             a.informativeText = "This \(error.operation) contains \(error.findings.count) secret values from your credential files. Publish anyway?"
-            let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 130))
-            text.string = error.findingLines.joined(separator: "\n")
-            text.isEditable = false; text.font = UI.Font.ui(UI.Font.caption)
-            let scroll = NSScrollView(frame: text.frame)
-            scroll.documentView = text; scroll.hasVerticalScroller = true; scroll.borderType = .noBorder
-            a.accessoryView = scroll
+            let area = FieldTextArea(editable: false, mono: false, height: 130)
+            area.textView.string = error.findingLines.joined(separator: "\n")
+            a.accessoryView = area
         } else {
             a.informativeText = error.confirmationText
         }
         a.addButton(withTitle: "Cancel")           // first button: the default
-        a.addButton(withTitle: "Publish anyway")
-        a.beginSheetModal(for: panel) { [weak self] r in
+        a.addButton(withTitle: "Publish Anyway").hasDestructiveAction = true
+        a.beginInStyle(for: panel) { [weak self] r in
             guard let self else { return }
             if r == .alertSecondButtonReturn { self.confirmed.formUnion(error.findings); self.execute(action) }
             else { self.confirmed = [] }

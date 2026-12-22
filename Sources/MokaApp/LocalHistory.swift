@@ -16,11 +16,19 @@ enum LocalHistory {
 
     struct Version { let date: Date; let url: URL }
 
-    static func record(path: String, text: String) {
+    private static let queue = DispatchQueue(label: "moka.local-history", qos: .utility)
+
+    /// Keeps a version of a saved file, without making the save wait for it.
+    static func record(path: String, text: String) { queue.async { write(path: path, text: text) } }
+
+    /// Waits for the versions still being written (the app is quitting).
+    static func flush() { queue.sync {} }
+
+    private static func write(path: String, text: String) {
         let dir = folder(for: path)
         let fm = FileManager.default
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let versions = list(path: path)
+        let versions = stored(path: path)
         if let last = versions.first, let prev = try? String(contentsOf: last.url, encoding: .utf8), prev == text { return }
         let name = String(Int(Date().timeIntervalSince1970 * 1000)) + ".txt"
         try? text.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
@@ -31,7 +39,9 @@ enum LocalHistory {
     }
 
     /// Newest first.
-    static func list(path: String) -> [Version] {
+    static func list(path: String) -> [Version] { queue.sync { stored(path: path) } }
+
+    private static func stored(path: String) -> [Version] {
         let dir = folder(for: path)
         let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         return files.compactMap { f -> Version? in
@@ -78,8 +88,8 @@ extension ProjectWindowController {
             a.messageText = "Revert \(doc.name) to the version from \(label)?"
             a.informativeText = "The diff window shows what changes. The current content is kept in local history, so you can come back to it."
             a.addButton(withTitle: "Keep Current")
-            a.addButton(withTitle: "Revert")
-            if a.runModal() == .alertSecondButtonReturn {
+            a.addButton(withTitle: "Revert").hasDestructiveAction = true
+            if a.runInStyle() == .alertSecondButtonReturn {
                 LocalHistory.record(path: doc.path, text: doc.text)
                 let tv = doc.editor.textView
                 let all = NSRange(location: 0, length: (tv.string as NSString).length)

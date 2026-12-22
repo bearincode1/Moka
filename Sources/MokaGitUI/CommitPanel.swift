@@ -50,22 +50,17 @@ final class CommitOutlineView: OverflowOutlineView {
 }
 
 final class ChangeCell: NSTableCellView {
-    let check = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let check = FlatToggleButton(title: "", target: nil, action: nil)
     let icon = NSImageView()
     let name = NSTextField(labelWithString: "")
     let secondary = ThemedLabel("", size: 11, role: .secondary)
     static let spacing: CGFloat = 4
     static let iconWidth: CGFloat = 16
     /// Width of the small checkbox every row starts with.
-    static let checkWidth: CGFloat = {
-        let b = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-        b.controlSize = .small
-        return ceil(b.fittingSize.width)
-    }()
+    static let checkWidth: CGFloat = FlatToggleButton(title: "", target: nil, action: nil).intrinsicContentSize.width
     override init(frame: NSRect) {
         super.init(frame: frame)
         identifier = NSUserInterfaceItemIdentifier("ChangeCell")
-        check.controlSize = .small
         check.allowsMixedState = true
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: Self.iconWidth).isActive = true
@@ -107,8 +102,7 @@ final class ChangeCell: NSTableCellView {
     private var commitPushButton: RoastButton!
     private var groupButton: FolioIconButton!
     private var monoButton: FolioIconButton!
-    private let split = ThemedSplitView()
-    private var didPositionSplit = false
+    private let split = PaneSplitView(sideBySide: false, position: .second(230))
     private var entries: [StatusEntry] = []
     private var groups: [CommitNode] = []
     private var draftBeforeAmend = ""
@@ -160,7 +154,7 @@ final class ChangeCell: NSTableCellView {
             iconButton("tray.and.arrow.up", "Unstash (Pop Latest)", #selector(unstashClicked)),
         ]
         branchLabel.lineBreakMode = .byTruncatingMiddle
-        let toolbar = ToolbarRow(left: left, right: [branchLabel])
+        let toolbar = ToolbarRow(left: left, right: [branchLabel], overflows: true)
 
         // Changes tree
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("file"))
@@ -245,15 +239,11 @@ final class ChangeCell: NSTableCellView {
             rightRow.trailingAnchor.constraint(equalTo: commitArea.trailingAnchor, constant: -10),
             rightRow.leadingAnchor.constraint(greaterThanOrEqualTo: commitArea.leadingAnchor, constant: 10),
             rightRow.bottomAnchor.constraint(equalTo: commitArea.bottomAnchor, constant: -10),
-            commitArea.heightAnchor.constraint(greaterThanOrEqualToConstant: 170),
-            tree.heightAnchor.constraint(greaterThanOrEqualToConstant: 80),
         ])
 
-        split.isVertical = false
-        split.addArrangedSubview(tree)
-        split.addArrangedSubview(commitArea)
-        split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
-        split.setHoldingPriority(.defaultHigh, forSubviewAt: 1)
+        split.minimums = (80, 170)
+        split.remember(as: "git.commit")
+        split.setPanes(tree, commitArea)
 
         for v in [toolbar, split] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
@@ -264,14 +254,6 @@ final class ChangeCell: NSTableCellView {
             split.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         applyToggleStates()
-    }
-
-    override func layout() {
-        super.layout()
-        if !didPositionSplit, split.bounds.height > 300 {
-            didPositionSplit = true
-            split.setPosition(split.bounds.height - 230, ofDividerAt: 0)
-        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -502,26 +484,43 @@ final class ChangeCell: NSTableCellView {
         showDiff(n)
     }
 
-    private func showDiff(_ n: CommitNode) {
+    /// Selects and shows the file after (or before) the one at `path`; false at the end of the list.
+    private func stepFile(from path: String, forward: Bool) -> Bool {
+        func entry(_ row: Int) -> CommitNode? { (outline.item(atRow: row) as? CommitNode).flatMap { $0.isFile ? $0 : nil } }
+        let rows = (0..<outline.numberOfRows).filter { entry($0) != nil }
+        guard let here = rows.firstIndex(where: { entry($0)?.entry?.path == path }),
+              rows.indices.contains(here + (forward ? 1 : -1)) else { return false }
+        let row = rows[here + (forward ? 1 : -1)]
+        restoringSelection = true
+        outline.selectRowIndexes([row], byExtendingSelection: false)
+        restoringSelection = false
+        outline.scrollRowToVisible(row)
+        if let node = entry(row) { showDiff(node, atLastChange: !forward) }
+        return true
+    }
+
+    private func showDiff(_ n: CommitNode, atLastChange: Bool = false) {
         guard let e = n.entry else { return }
         let ops = ctx.ops
         let abs = ctx.root + "/" + e.path
         let c = ctx
         diffToken += 1
         let token = diffToken
-        Task {
-            if e.isUntracked {
-                c.showDiff(path: abs, leftTitle: "(none)", left: "", rightTitle: "Working Copy", right: GitContext.readFile(abs))
-            } else if e.isStaged && !e.hasWorktreeChanges {
-                let l = await ops.fileAt(ref: "HEAD", path: e.oldPath ?? e.path) ?? ""
-                let r = await ops.fileAt(ref: "", path: e.path) ?? ""
-                guard token == diffToken else { return }
-                c.showDiff(path: abs, leftTitle: "HEAD", left: l, rightTitle: "Staged", right: r)
-            } else {
-                let l = await ops.fileAt(ref: "HEAD", path: e.oldPath ?? e.path) ?? ""
-                guard token == diffToken else { return }
-                c.showDiff(path: abs, leftTitle: "HEAD", left: l, rightTitle: "Working Copy", right: GitContext.readFile(abs))
-            }
+        let old = e.oldPath ?? e.path, path = e.path
+        let staged = !e.isUntracked && e.isStaged && !e.hasWorktreeChanges
+        let untracked = e.isUntracked
+        let versions: GitDiffRequest.Reload = {
+            if untracked { return ("", GitContext.readFile(abs)) }
+            let head = await ops.versionAt(ref: "HEAD", path: old)
+            let now = staged ? await ops.versionAt(ref: "", path: path) : GitContext.readFile(abs)
+            return (head, now)
+        }
+        Task { [weak self] in
+            let (left, right) = await versions()
+            guard token == self?.diffToken else { return }
+            c.showDiff(path: abs, leftTitle: e.isUntracked ? "(none)" : "HEAD", left: left,
+                       rightTitle: staged ? "Staged" : "Working Copy", right: right, reload: versions,
+                       atLastChange: atLastChange, step: { [weak self] in self?.stepFile(from: path, forward: $0) ?? false })
         }
     }
 

@@ -201,17 +201,17 @@ final class WorkflowsIntegrationTests: XCTestCase {
         c.showWorkflowsTool(nil)
         XCTAssertEqual(c.visibleTool(at: .left), .workflows)
         let panel = try XCTUnwrap(c.workflowsPanel)
-        let split = try XCTUnwrap(panel.superview as? NSSplitView)
+        let split = try XCTUnwrap(panel.superview as? PaneSplitView)
         c.window?.contentView?.layoutSubtreeIfNeeded()
         XCTAssertTrue(c.mainSplit.isHidden, "a workspace tool takes the place of the main split")
-        XCTAssertEqual(split.arrangedSubviews.count, 1)
+        XCTAssertFalse(split.isDivided)
         XCTAssertEqual(panel.frame.width, c.mainSplit.frame.width, accuracy: 1)
 
         // A file opened from the panel opens in an editor beside it.
         let file = URL(fileURLWithPath: root).appendingPathComponent("notes.md")
         try "notes".write(to: file, atomically: true, encoding: .utf8)
         panel.onOpenFile?(file.path, 1)
-        XCTAssertEqual(split.arrangedSubviews.count, 2)
+        XCTAssertTrue(split.isDivided)
         XCTAssertTrue(c.current.activeDocument?.editor.isDescendant(of: split) == true)
 
         c.focusWorkflowRun(done.id)
@@ -317,7 +317,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         s.controller.alertResponder = { alert in asked.append(alert.buttons.map(\.title)); return .alertThirdButtonReturn }
         let all = WorkflowRunDeletion(anchor: s.anchor, sessions: [s.a, s.b], removeWorktree: true)
         await s.controller.deleteWorkflowRunSessions(all)?.value
-        XCTAssertEqual(asked, [["Close the PR too", "Leave it open", "Cancel"]])
+        XCTAssertEqual(asked, [["Close the PR Too", "Leave It Open", "Cancel"]])
         XCTAssertTrue(s.manager.sessions.contains { $0.id == s.anchor }, "cancel keeps the anchor and its worktree")
 
         asked = []
@@ -486,7 +486,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertEqual(s.panel.composerLock(s.a), lock, "another step's session waits for the user")
 
         let open: [RunStatus] = [.paused(nil), .stopped, .failed("x"), .needsUser(.approval), .needsUser(.questions),
-                                 .needsUser(.loopCap), .needsUser(.nothingToReview), .completed, .finished("Merged")]
+                                 .needsUser(.loopCap), .needsUser(.nothingToReview), .needsUser(.reviewIncomplete), .completed, .finished("Merged")]
         for status in open {
             s.runner.update(s.run) { $0.status = status }
             XCTAssertNil(s.panel.composerLock(s.a), "\(status)")
@@ -805,6 +805,7 @@ final class WorkflowsIntegrationTests: XCTestCase {
             (.questions, "Answer the step’s questions"),
             (.loopCap, "A loop reached its pass limit. Decide how to proceed."),
             (.nothingToReview, "No changes to review. Check the coder’s work."),
+            (.reviewIncomplete, "Some changes were not reviewed. Decide whether to go on."),
             (.sessionWaiting, "The agent is waiting for input or permission"),
         ]
         for (reason, _) in reasons {

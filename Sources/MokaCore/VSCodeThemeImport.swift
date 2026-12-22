@@ -11,7 +11,7 @@ public struct ImportResult {
     public var adjustments: [String]
 
     public var summary: String {
-        "Imported \(theme.name) — \(mappedTokens) of \(mappedTokens + derivedTokens) token colours mapped, \(derivedTokens) derived"
+        "Imported \(theme.name) — \(mappedTokens) of \(mappedTokens + derivedTokens) token colors mapped, \(derivedTokens) derived"
     }
 }
 
@@ -163,13 +163,13 @@ public enum VSCodeThemeImport {
 
         var notes: [String] = []
         var unsupported: [String] = [], flattened: [String] = [], tokenAlpha: [String] = []
-        if root["include"] != nil { notes.append("\"include\" is not followed; the colours it would supply were derived instead.") }
+        if root["include"] != nil { notes.append("\"include\" is not followed; the colors it would supply were derived instead.") }
 
         let colors = root["colors"] as? [String: Any] ?? [:]
         func rawColor(_ key: String) -> NSColor? {
             guard let s = colors[key] as? String else { return nil }
             if let c = ThemeColor.parse(s) { return c }
-            let msg = "Unsupported colour '\(s)' for \(key); derived instead."
+            let msg = "Unsupported color '\(s)' for \(key); derived instead."
             if !unsupported.contains(msg) { unsupported.append(msg) }
             return nil
         }
@@ -218,7 +218,7 @@ public enum VSCodeThemeImport {
             guard let d = item as? [String: Any], let settings = d["settings"] as? [String: Any],
                   let fg = settings["foreground"] as? String else { continue }
             guard let color = ThemeColor.parse(fg) else {
-                let msg = "Unsupported colour '\(fg)' in tokenColors; ignored."
+                let msg = "Unsupported color '\(fg)' in tokenColors; ignored."
                 if !unsupported.contains(msg) { unsupported.append(msg) }
                 continue
             }
@@ -278,7 +278,7 @@ public enum VSCodeThemeImport {
 
         notes.append(contentsOf: unsupported)
         if !flattened.isEmpty { notes.append("Flattened transparency (alpha) over the editor background: \(flattened.joined(separator: ", ")).") }
-        if !tokenAlpha.isEmpty { notes.append("Dropped alpha from token colours (alpha is not supported there): \(tokenAlpha.joined(separator: ", ")).") }
+        if !tokenAlpha.isEmpty { notes.append("Dropped alpha from token colors (alpha is not supported there): \(tokenAlpha.joined(separator: ", ")).") }
         return ImportResult(theme: theme, mappedTokens: mapped, derivedTokens: tokenScopes.count + 1 - mapped, adjustments: notes)
     }
 }

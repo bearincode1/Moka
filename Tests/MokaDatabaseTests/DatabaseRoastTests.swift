@@ -42,10 +42,9 @@ final class DatabaseRoastTests: XCTestCase {
     func testTabStripIsFolio() {
         RoastTestTheme.with(dark: true, roast: true) {
             let bar = ConsoleTabBar()
-            bar.add(.init(id: UUID(), title: "console"))
-            XCTAssertEqual(bar.tabFontForTesting(selected: true), UI.Font.ui(13, .semibold))
-            XCTAssertEqual(bar.tabFontForTesting(selected: false), UI.Font.ui(13, .regular))
-            XCTAssertEqual(bar.tabRadiusForTesting, UI.Radius.medium)
+            bar.show([.init(id: "a", title: "console")], selected: "a")
+            XCTAssertEqual(bar.tabFontForTesting, UI.Font.ui(14, .medium), "the editor's tab font")
+            XCTAssertEqual(bar.tabRadiusForTesting, 9)
             XCTAssertEqual(bar.fittingSize.height, FolioTool.tabHeaderHeight)
         }
     }

@@ -70,28 +70,27 @@ final class UITests: XCTestCase {
         super.tearDown()
     }
 
-    private func sampleGrid() -> (ResultsGridView, NSTableView, QueryResult) {
+    private func sampleGrid() -> (ResultsGridView, DataGridView, QueryResult) {
         let grid = ResultsGridView(frame: NSRect(x: 0, y: 0, width: 650, height: 300))
         let result = QueryResult(columns: ["id", "name"], rows: [["1", "a"], ["2", "b"], ["3", "c"]])
         grid.show(result)
-        let table = descendants(NSTableView.self, in: grid).first!
-        return (grid, table, result)
+        return (grid, grid.dataGridForTesting, result)
     }
 
     func testCommandCCopiesInChosenFormat() {
         CopyPreference.format = .csv
         CopyPreference.includeHeader = true
-        let (grid, table, result) = sampleGrid()
-        table.selectRowIndexes([0], byExtendingSelection: false)
+        let (grid, _, result) = sampleGrid()
+        grid.selectRowsForTesting([0])
         grid.copySelection()
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), ResultExport.csv(result, rows: [0], header: true))
     }
 
     func testCommandCWithNoSelectionCopiesAllMatchingRows() throws {
         let (grid, table, result) = sampleGrid()
-        table.deselectAll(nil)
-        let gridTable = try XCTUnwrap(table as? GridTableView)
-        XCTAssertTrue(gridTable.validateUserInterfaceItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "")))
+        XCTAssertTrue(table.selection.isEmpty)
+        let body = try XCTUnwrap(table.bodyForTesting as? NSMenuItemValidation)
+        XCTAssertTrue(body.validateMenuItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "")))
         grid.copySelection()
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), ResultExport.tsv(result, rows: [0, 1, 2], header: false))
     }
@@ -113,7 +112,7 @@ final class UITests: XCTestCase {
         let (grid, table, _) = sampleGrid()
         let transpose = try XCTUnwrap(descendants(NSButton.self, in: grid).first { $0.title == "Transpose" })
         transpose.performClick(nil)
-        table.selectRowIndexes([0, 1], byExtendingSelection: false)
+        table.select { $0.selectRows(0, 1, lastCol: 2) }
         grid.copySelection()
         let text = try XCTUnwrap(NSPasteboard.general.string(forType: .string))
         let array = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])
@@ -122,9 +121,9 @@ final class UITests: XCTestCase {
     }
 
     func testExportUsesSelectionWhenPresent() throws {
-        let (grid, table, _) = sampleGrid()
+        let (grid, _, _) = sampleGrid()
         XCTAssertEqual(String(decoding: grid.exportData(.csv), as: UTF8.self).split(separator: "\n").count, 4)
-        table.selectRowIndexes([1, 2], byExtendingSelection: false)
+        grid.selectRowsForTesting([1, 2])
         XCTAssertEqual(String(decoding: grid.exportData(.csv), as: UTF8.self).split(separator: "\n").count, 3)
     }
 
@@ -157,19 +156,20 @@ final class UITests: XCTestCase {
         let search = try XCTUnwrap(descendants(NSSearchField.self, in: grid).first)
         search.stringValue = "alice"
         search.sendAction(search.action, to: search.target)
-        let table = try XCTUnwrap(descendants(NSTableView.self, in: grid).first)
-        XCTAssertEqual(table.numberOfRows, 2)
+        let table = grid.dataGridForTesting
+        XCTAssertEqual(table.rowCount, 2)
         grid.copySelection(as: .csv, header: true)
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), "id,name\n2,Alice\n3,ALICE")
         let transpose = try XCTUnwrap(descendants(NSButton.self, in: grid).first { $0.title == "Transpose" })
         transpose.performClick(nil)
-        XCTAssertEqual(table.tableColumns.map(\.title), ["Field", "Row 2", "Row 3"])
-        table.selectRowIndexes([1], byExtendingSelection: false)
+        XCTAssertEqual(table.columns.map(\.title), ["Row 2", "Row 3"])
+        XCTAssertEqual(table.rowLabel(1).text, "name")
+        table.select { $0.selectRows(1, 1, lastCol: 1) }
         grid.copySelection(as: .tsv)
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), "name\tAlice\tALICE")
         search.stringValue = "no matches"
         search.sendAction(search.action, to: search.target)
-        XCTAssertEqual(table.tableColumns.map(\.title), ["Field"])
+        XCTAssertTrue(table.columns.isEmpty)
     }
 
     func testConsoleCreates() {
@@ -194,35 +194,38 @@ final class UITests: XCTestCase {
         let panel = DatabasePanel(store: store, projectRoot: root.path, settings: AppSettings())
         panel.frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
         panel.openConsole(connection: connection.id, sql: "SELECT 42")
-        let bars = descendants(ConsoleTabBar.self, in: panel)
-        XCTAssertEqual(bars.count, 2)
-        let source = try XCTUnwrap(bars.first)
-        let target = try XCTUnwrap(bars.last)
-        let originalID = try XCTUnwrap(source.selectedID)
-        let original = try XCTUnwrap(descendants(ConsoleView.self, in: panel).first)
-        let split = try XCTUnwrap(source.superview?.superview as? NSSplitView)
+        panel.layoutSubtreeIfNeeded()
+        let original = try XCTUnwrap(panel.consolesForTesting.first)
+        let id = try XCTUnwrap(panel.panes.current)
+        XCTAssertEqual(descendants(ConsoleTabBar.self, in: panel).count, 1, "one pane until the user splits")
 
-        let tab = try XCTUnwrap(source.subviews.first)
-        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
-                                                     timestamp: 0, windowNumber: 0, context: nil,
-                                                     eventNumber: 0, clickCount: 1, pressure: 1))
-        let menu = try XCTUnwrap(tab.menu(for: event))
-        XCTAssertEqual(menu.items.map(\.title), ["Split Right", "Split and Move Right", "Split Down", "Split and Move Down"])
-        let splitRight = try XCTUnwrap(menu.item(withTitle: "Split Right"))
-        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(splitRight.action), to: splitRight.target, from: splitRight))
-        XCTAssertTrue(split.isVertical)
-        XCTAssertEqual(source.selectedID, originalID)
-        let copy = try XCTUnwrap(descendants(ConsoleView.self, in: panel).first { $0 !== original })
+        func choose(_ title: String, tab: String) throws {
+            let menu = try XCTUnwrap(panel.menu(forTab: tab))
+            let item = try XCTUnwrap(menu.item(withTitle: title))
+            XCTAssertTrue(item.isEnabled, title)
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+            panel.layoutSubtreeIfNeeded()
+        }
+        XCTAssertEqual(try XCTUnwrap(panel.menu(forTab: id)).items.filter { $0.title.hasPrefix("Split") }.map(\.title),
+                       ["Split Right", "Split and Move Right", "Split Down", "Split and Move Down"])
+        XCTAssertFalse(try XCTUnwrap(panel.menu(forTab: id)?.item(withTitle: "Split and Move Down")).isEnabled,
+                       "moving the only tab would leave an empty pane")
+        try choose("Split Right", tab: id)
+        XCTAssertEqual(panel.panes.tree.panes.count, 2)
+        let copy = try XCTUnwrap(panel.consolesForTesting.first { $0 !== original })
         XCTAssertEqual(copy.sqlText, original.sqlText)
         XCTAssertNil(copy.consoleFile)
+        XCTAssertEqual(panel.panes.tabs(in: 0), [id])
 
-        let moveDown = try XCTUnwrap(menu.item(withTitle: "Split and Move Down"))
-        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(moveDown.action), to: moveDown.target, from: moveDown))
-        XCTAssertFalse(split.isVertical)
-        XCTAssertTrue(source.tabs.isEmpty)
-        XCTAssertEqual(target.selectedID, originalID)
-        XCTAssertTrue(original.isDescendant(of: try XCTUnwrap(target.superview)))
-        XCTAssertEqual(descendants(ConsoleView.self, in: panel).count, 2)
+        // A second tab beside the original can move away; the copy's pane keeps its own.
+        panel.areaForTesting(0)?.tabs.onSelect?(id)
+        panel.openConsole(connection: connection.id, sql: "SELECT 43")
+        XCTAssertEqual(panel.panes.tabs(in: 0).count, 2)
+        try choose("Split and Move Down", tab: id)
+        XCTAssertEqual(panel.panes.tree.panes.count, 3)
+        let pane = try XCTUnwrap(panel.panes.panes(showing: id).first)
+        XCTAssertTrue(original.isDescendant(of: try XCTUnwrap(panel.areaForTesting(pane))))
+        XCTAssertEqual(descendants(ConsoleView.self, in: panel).count, 3)
         await panel.shutdown()
     }
 

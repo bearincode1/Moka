@@ -38,6 +38,7 @@ import MokaGitUI
     private var unreadableHistory: Set<UUID> = []
     var isLoadingHistoryForTesting: Bool { !loadingHistory.isEmpty }
     static let maxFiles = 12
+    /// Its width until the user drags the divider beside it.
     public static let preferredWidth: CGFloat = 280
 
     public init(manager: SessionManager) {
@@ -45,12 +46,6 @@ import MokaGitUI
         super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 400))
         fill = { $0.editor }
         build()
-        translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
-        widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
-        let preferred = widthAnchor.constraint(equalToConstant: Self.preferredWidth)
-        preferred.priority = .init(260)   // below divider dragging, so the user can still resize it
-        preferred.isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
     @objc private func themeDidChange() { update() }
@@ -290,7 +285,7 @@ import MokaGitUI
     }
 
     private func fact(_ symbol: String, _ text: String, tip: String? = nil, dim: Bool = false, style: TranscriptStyle, mono: Bool = false) -> NSView {
-        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+        let icon = NSImageView(image: MokaCore.FolioIconButton.glyph(symbol, size: 14) ?? NSImage())
         icon.symbolConfiguration = .init(pointSize: 12, weight: .regular)
         icon.contentTintColor = style.chrome.secondaryText
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -343,11 +338,7 @@ import MokaGitUI
     }
 
     private func link(_ title: String, _ action: Selector, _ style: TranscriptStyle) -> NSButton {
-        let b = NSButton(title: title, target: self, action: action)
-        b.isBordered = false
-        let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(12.5, .medium), .foregroundColor: style.chrome.accent]
-        b.attributedTitle = NSAttributedString(string: title, attributes: attrs)
-        return b
+        LinkButton(title: title, size: 12, target: self, action: action)
     }
 
     private func latestPlan(_ id: UUID) -> [(content: String, status: String)] {

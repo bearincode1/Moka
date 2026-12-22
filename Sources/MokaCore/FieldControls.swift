@@ -4,11 +4,14 @@ import AppKit
 /// theme's quiet fill and a hairline rim, which turns the accent colour while the field has the keyboard focus.
 public enum FieldStyle {
     public static let height: CGFloat = 38
+    /// In a tool window, next to its search boxes.
+    public static let compactHeight: CGFloat = ChromeSearchField.height
     public static let radius: CGFloat = 10
     public static let paddingH: CGFloat = 12
 
     @MainActor public static func drawBox(in rect: NSRect, theme t: ChromeTheme, focused: Bool, hovering: Bool, enabled: Bool) {
         let box = rect.insetBy(dx: 0.5, dy: 0.5)
+        let radius = rect.height <= compactHeight ? ChromeSearchField.radius : radius
         let path = CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil)
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let base = t.inputFill
@@ -39,7 +42,8 @@ open class FieldPopUpButton: NSPopUpButton {
         font = UI.Font.ui(14)
         translatesAutoresizingMaskIntoConstraints = false
         focusRingType = .none
-        heightAnchor.constraint(equalToConstant: FieldStyle.height).isActive = true
+        height = heightAnchor.constraint(equalToConstant: FieldStyle.height)
+        height.isActive = true
         target = self
         action = #selector(choiceChanged)
         observer = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
@@ -47,6 +51,8 @@ open class FieldPopUpButton: NSPopUpButton {
         }
     }
     public convenience init() { self.init(frame: .zero, pullsDown: false) }
+    public convenience init(compact: Bool) { self.init(); if compact { height.constant = FieldStyle.compactHeight } }
+    private var height: NSLayoutConstraint!
     @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
@@ -57,7 +63,7 @@ open class FieldPopUpButton: NSPopUpButton {
     open override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
     private var isFocused: Bool { window?.firstResponder === self && window?.isKeyWindow == true }
 
-    open override var intrinsicContentSize: NSSize { NSSize(width: 160, height: FieldStyle.height) }
+    open override var intrinsicContentSize: NSSize { NSSize(width: 160, height: height?.constant ?? FieldStyle.height) }
     /// The box fills the bounds: no system bezel margin, so it lines up with the other fields.
     open override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
 
@@ -95,12 +101,46 @@ open class FieldPopUpButton: NSPopUpButton {
         let chevronSpace: CGFloat = 28
         (shown as NSString).draw(in: NSRect(x: x, y: (bounds.height - h) / 2, width: max(0, bounds.width - x - chevronSpace), height: h),
                                  withAttributes: [.font: f, .foregroundColor: colour, .paragraphStyle: p])
-        if let chev = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold)) {
-            let tinted = NSImage(size: chev.size, flipped: false) { r in chev.draw(in: r); t.secondaryText.setFill(); r.fill(using: .sourceIn); return true }
-            tinted.draw(in: NSRect(x: bounds.width - FieldStyle.paddingH - chev.size.width, y: (bounds.height - chev.size.height) / 2,
-                                   width: chev.size.width, height: chev.size.height))
-        }
+        FolioIcons.drawArrow(right: bounds.width - FieldStyle.paddingH + 1, midY: bounds.midY, size: 14, colour: t.secondaryText)
+    }
+}
+
+/// Fields of one line. AppKit's own single-line mode places the text as if its font had 13 pt, so at any other interface
+/// size it sits too low or too high, and jumps when editing starts.
+@MainActor public final class OneLine: NSObject {
+    private static let shared = OneLine()
+
+    public static func set(_ field: NSTextField) {
+        field.cell?.usesSingleLineMode = false
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        NotificationCenter.default.removeObserver(shared, name: NSControl.textDidChangeNotification, object: field)
+        NotificationCenter.default.addObserver(shared, selector: #selector(changed(_:)), name: NSControl.textDidChangeNotification, object: field)
+    }
+
+    @objc private func changed(_ note: Notification) { Self.flatten((note.object as? NSControl)?.currentEditor()) }
+
+    /// The caret in the text's colour, as in the editor, instead of the system's accent.
+    static func inkCaret(of field: NSTextField) {
+        (field.currentEditor() as? NSTextView)?.insertionPointColor = ChromeTheme.current(for: field).text
+    }
+
+    /// Turns pasted line breaks into spaces.
+    static func flatten(_ editor: NSText?) {
+        guard let editor = editor as? NSTextView, !editor.hasMarkedText(), editor.string.contains(where: \.isNewline) else { return }
+        let after = (editor.string as NSString).length - editor.selectedRange().location
+        let text = editor.string.split(whereSeparator: \.isNewline).joined(separator: " ")
+        editor.string = text
+        editor.setSelectedRange(NSRange(location: max(0, (text as NSString).length - after), length: 0))
+    }
+}
+
+/// A plain text field whose caret takes the text's colour.
+open class InkField: NSTextField {
+    open override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        OneLine.inkCaret(of: self)
+        return ok
     }
 }
 
@@ -119,8 +159,8 @@ public final class FieldTextBox: NSView {
 
     /// `leadingSymbol` draws a symbol before the text (a magnifier for a search box); `secure` hides what is typed.
     public init(placeholder: String, height: CGFloat = FieldStyle.height, leadingSymbol: String? = nil, secure: Bool = false) {
-        field = secure ? NSSecureTextField() : NSTextField()
-        leadingIcon = leadingSymbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }.map { NSImageView(image: $0) }
+        field = secure ? NSSecureTextField() : InkField()
+        leadingIcon = leadingSymbol.flatMap { FolioIconButton.glyph($0, size: 14) }.map { NSImageView(image: $0) }
         isSecure = secure
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -130,9 +170,7 @@ public final class FieldTextBox: NSView {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = UI.Font.ui(14)
-        field.usesSingleLineMode = true
-        field.cell?.isScrollable = true
-        field.cell?.wraps = false
+        OneLine.set(field)
         field.translatesAutoresizingMaskIntoConstraints = false
         addSubview(field)
         NSLayoutConstraint.activate([
@@ -203,7 +241,8 @@ public final class FieldTextBox: NSView {
         let t = ChromeTheme.current(for: self)
         field.textColor = t.text
         leadingIcon?.contentTintColor = t.secondaryText
-        if let p = field.placeholderString {
+        // Setting the coloured one clears the plain one.
+        if let p = field.placeholderString ?? field.placeholderAttributedString?.string {
             field.placeholderAttributedString = NSAttributedString(string: p, attributes: [.font: field.font ?? UI.Font.ui(14), .foregroundColor: t.secondaryText])
         }
         needsDisplay = true

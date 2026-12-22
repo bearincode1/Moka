@@ -176,15 +176,15 @@ extension ProjectWindowController {
     func syncReviewCompare() {
         // A Git diff the user opened from the Git tool wins until it is closed.
         if let gitDiffPreview {
-            editorArea.setOverlay(gitDiffPreview)
-            editorArea2.setOverlay(nil)
+            // It stays in the pane it opened in while the user looks at the others.
+            let home = editorAreas.first { gitDiffPreview.isDescendant(of: $0.value) }?.key
+            showOverlay(gitDiffPreview, inPane: home ?? current?.panes.focused)
             return
         }
         let inReview = codeReviewEnabled && isReviewWorktree(current?.path ?? "")
         guard inReview, reviewViewMode != .editor, let doc = current?.activeDocument, doc.reviewBaseSHA != nil,
               let panel = reviewPanel, panel.diffFile(for: relativePath(of: doc)) != nil else {
-            editorArea.setOverlay(nil)
-            editorArea2.setOverlay(nil)
+            showOverlay(nil, inPane: nil)
             return
         }
         let view = reviewCodeView ?? makeReviewCodeView()
@@ -192,8 +192,13 @@ extension ProjectWindowController {
                     findings: panel.findings(forFile: relativePath(of: doc)),
                     language: doc.language, settings: settings,
                     mode: reviewViewMode == .sideBySide ? .sideBySide : .unified)
-        editorArea.setOverlay(view)
-        editorArea2.setOverlay(nil)
+        showOverlay(view, inPane: current?.panes.focused)
+    }
+
+    /// Puts `view` over one editor pane and clears the others.
+    private func showOverlay(_ view: NSView?, inPane pane: Int?) {
+        for (p, area) in editorAreas where p != pane { area.setOverlay(nil) }
+        if let pane { editorArea(forPane: pane).setOverlay(view) }
     }
 
     /// The active document's path relative to its worktree.
@@ -238,7 +243,7 @@ extension ProjectWindowController {
         let reviewing = Self.shouldShowReviewBanner(activeWorktree: current?.path, enabled: codeReviewEnabled,
                                                     projectID: project.id)
         reviewBanner.isHidden = !reviewing
-        reviewBannerHeight.constant = reviewing ? 30 : 0
+        reviewBannerHeight.constant = reviewing ? 40 : 0
         updateReviewBannerGap()
         guard reviewing else { return }
         reviewBanner.update(title: reviewPanel?.reviewContextTitle ?? "Reviewing a request",
@@ -258,10 +263,9 @@ extension ProjectWindowController {
     var onBack: (() -> Void)?
     var onNavigate: ((ReviewNavigation) -> Void)?
     var onMode: ((ReviewViewMode) -> Void)?
-    private var modeButtons: [FlatButton] = []
-
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
+    private let mode = QuietSegmentedControl(titles: ["Unified", "Side by Side", "Editor"])
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -269,34 +273,32 @@ extension ProjectWindowController {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Built like the bar above every diff: what is shown on the left, the steps and the modes on the right.
     private func build() {
-        title.font = UI.Font.ui(12, .semibold)
-        subtitle.font = UI.Font.ui(11)
-        subtitle.textColor = .secondaryLabelColor
-        fill = { $0.hover }
+        title.font = UI.Font.ui(13, .medium)
+        title.textColor = UI.text
+        subtitle.font = UI.Font.ui(12)
+        subtitle.textColor = UI.secondaryText
+        fill = { $0.editor }
         bottomBorder = true
-        func button(_ text: String, _ action: Selector) -> NSButton {
-            let b = NSButton(title: text, target: self, action: action)
-            b.bezelStyle = .rounded
-            b.controlSize = .small
-            b.font = UI.Font.ui(11)
-            return b
+        for label in [title, subtitle] {
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.init(label === title ? 210 : 200), for: .horizontal)
         }
+        mode.onSelect = { [weak self] in self?.onMode?([.unified, .sideBySide, .editor][$0]) }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        for (index, text) in ["Unified", "Side by side", "Editor"].enumerated() {
-            let b = FlatButton(title: text, style: .secondary, target: self, action: #selector(modeTapped(_:)))
-            b.tag = index
-            modeButtons.append(b)
-        }
-        let row = NSStackView(views: [title, subtitle, spacer,
-                                      button("◀ Prev change", #selector(previousChange)),
-                                      button("Next change ▶", #selector(nextChange)),
-                                      button("Next finding", #selector(nextFinding))]
-            + modeButtons + [button("Back", #selector(back))])
+        let steps = NSStackView(views: [
+            FolioIconButton(symbol: "arrow.up", tip: "Previous Change", target: self, action: #selector(previousChange)),
+            FolioIconButton(symbol: "arrow.down", tip: "Next Change", target: self, action: #selector(nextChange)),
+        ])
+        steps.spacing = 2
+        let row = NSStackView(views: [title, subtitle, spacer, steps,
+                                      RoastButton.folio("Next Finding", .secondary, compact: true, target: self, action: #selector(nextFinding)), mode,
+                                      RoastButton.folio("Back", .secondary, compact: true, target: self, action: #selector(back))])
         row.orientation = .horizontal
-        row.spacing = 6
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        row.spacing = UI.Space.s
+        row.edgeInsets = NSEdgeInsets(top: 0, left: UI.Space.m, bottom: 0, right: UI.Space.s)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
@@ -306,18 +308,14 @@ extension ProjectWindowController {
         ])
     }
 
-    func update(title text: String, subtitle sub: String, mode: ReviewViewMode) {
+    func update(title text: String, subtitle sub: String, mode shown: ReviewViewMode) {
         title.stringValue = text
         subtitle.stringValue = sub
-        let active = mode == .unified ? 0 : (mode == .sideBySide ? 1 : 2)
-        for (index, b) in modeButtons.enumerated() { b.style = index == active ? .primary : .secondary }
+        mode.select(shown == .unified ? 0 : shown == .sideBySide ? 1 : 2, notify: false)
     }
 
     @objc private func previousChange() { onNavigate?(.previousChange) }
     @objc private func nextChange() { onNavigate?(.nextChange) }
     @objc private func nextFinding() { onNavigate?(.nextFinding) }
-    @objc private func modeTapped(_ sender: NSButton) {
-        onMode?([.unified, .sideBySide, .editor][max(0, min(2, sender.tag))])
-    }
     @objc private func back() { onBack?() }
 }

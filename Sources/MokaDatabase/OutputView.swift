@@ -137,7 +137,7 @@ final class OutputView: ThemedView {
             att.bounds = NSRect(x: 0, y: -2, width: 13, height: 13)
         }
         out.append(NSAttributedString(attachment: att))
-        let textColour: NSColor = e.severity == .info ? ChromeTheme.current(for: self).text : colour
+        let textColour: NSColor = e.severity == .info ? UI.text : colour
         out.append(NSAttributedString(string: "  " + e.text + "\n", attributes: [.font: font, .foregroundColor: textColour]))
         return out
     }

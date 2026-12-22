@@ -186,7 +186,7 @@ final class EditorTextView: NSTextView {
         }
         owner?.drawExtraSelectionBackgrounds(in: rect)
         if let o = owner, let line = o.executionLine, let r = lineRect(line) {
-            NSColor.systemBlue.withAlphaComponent(o.theme.isDark ? 0.35 : 0.22).setFill()
+            UI.Status.info.withAlphaComponent(o.theme.isDark ? 0.35 : 0.22).setFill()
             r.intersection(rect).fill()
         }
     }
@@ -309,9 +309,12 @@ extension CodeEditorView {
         guard !diagItems.isEmpty, let lm = editorTextView.layoutManager, let tc = editorTextView.textContainer else { return }
         let origin = editorTextView.textContainerOrigin
         let len = storage.length
+        // Only what is being drawn: asking where a far diagnostic is lays out the text up to it.
+        let shown = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: dirty.offsetBy(dx: -origin.x, dy: -origin.y), in: tc),
+                                      actualGlyphRange: nil)
         for item in diagItems {
             let cr = NSIntersectionRange(item.range, NSRange(location: 0, length: len))
-            guard cr.length > 0 else { continue }
+            guard cr.length > 0, NSIntersectionRange(cr, shown).length > 0 else { continue }
             let gr = lm.glyphRange(forCharacterRange: cr, actualCharacterRange: nil)
             let color: NSColor
             switch item.diag.severity {

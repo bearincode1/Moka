@@ -98,16 +98,11 @@ final class TaskManagerPanel: ThemedView {
 
     func showMoveOptions(for task: TaskRecord, statuses: [TaskStatus]) {
         guard let window else { return }
-        let alert = NSAlert()
-        alert.messageText = "Move \(task.key)"
-        alert.informativeText = "Choose an available status transition."
-        for status in statuses { alert.addButton(withTitle: status.title) }
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-            guard statuses.indices.contains(index) else { return }
-            self?.onMove?(task, statuses[index])
-        }
+        FormPanel(title: "Move \(task.key)", fields: [.choice("Status", items: statuses.map(\.title))], confirm: "Move")
+            .begin(for: window) { [weak self] result in
+                guard let index = result?.index(0), statuses.indices.contains(index) else { return }
+                self?.onMove?(task, statuses[index])
+            }
     }
 }
 
@@ -189,8 +184,7 @@ private struct EnamelBadge: View {
     let symbol: String
     var size: CGFloat = 26
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.42, weight: .semibold))
+        FolioGlyph(symbol, size: size * 0.5)
             .foregroundStyle(look.ink(stripe))
             .frame(width: size, height: size)
             .background(look.disc(stripe), in: Circle())
@@ -205,7 +199,6 @@ private struct TaskWorkspace: View {
     @State private var dropTarget: TaskStatus?
     @State private var query = ""
     @State private var themeTick = 0
-    @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
 
     private var look: TaskBoardLook { _ = themeTick; return TaskBoardLook(dark: scheme == .dark) }
@@ -233,11 +226,11 @@ private struct TaskWorkspace: View {
             let people = people
             if people.contains(where: { !$0.isUnassigned }) { peopleFilter(people, look: look) }
             if !model.message.isEmpty {
-                Label(model.message, systemImage: "info.circle")
+                Label { Text(model.message) } icon: { FolioGlyph("info.circle") }
                     .font(look.ui(12)).foregroundStyle(look.ink(.marigold))
                     .padding(.horizontal, 12).padding(.vertical, 7)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(look.disc(.marigold).opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(look.disc(.marigold).opacity(0.45), in: RoundedRectangle(cornerRadius: UI.Radius.medium, style: .continuous))
                     .padding(.horizontal, 16).padding(.bottom, 6)
             }
             GeometryReader { geometry in
@@ -265,58 +258,37 @@ private struct TaskWorkspace: View {
     private func header(_ look: TaskBoardLook) -> some View {
         HStack(alignment: .center, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(model.source == .jira ? "Sprint" : "Tasks").font(look.heading(22)).foregroundStyle(look.text)
+                Text(model.source == .jira ? "Sprint" : "Tasks").font(look.heading(19)).foregroundStyle(look.text)
                 Text(Self.counts(model.selectedPeople.isEmpty ? model.tasks : TaskPerson.filter(model.tasks, by: model.selectedPeople))).font(look.mono(11)).foregroundStyle(look.secondary).lineLimit(1)
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            sourceSwitch(look)
-            searchBox(look)
-            Button { model.panel?.onRefresh?() } label: {
-                Image(nsImage: FolioIcons.image("refresh", size: 18) ?? NSImage()).renderingMode(.template).foregroundStyle(look.secondary)
-                    .frame(width: 30, height: 30).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Refresh tasks").accessibilityLabel("Refresh tasks")
+            sourceSwitch()
+            ChromeSearch("Find tasks", text: $query).frame(width: 190)
+            FolioIconAction("arrow.clockwise", tip: "Refresh tasks") { model.panel?.onRefresh?() }.fixedSize()
             if model.source == .local {
-                Button { model.panel?.onCreate?() } label: { Label { Text("New task") } icon: { Image(nsImage: FolioIcons.image("plus", size: 16) ?? NSImage()).renderingMode(.template) } }
+                Button { model.panel?.onCreate?() } label: { Label { Text("New Task") } icon: { FolioGlyph("plus") } }
                     .buttonStyle(BoardButtonStyle(look: look, primary: true))
             }
         }
         .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 10)
     }
 
-    /// Local / Jira as a quiet segmented track.
-    private func sourceSwitch(_ look: TaskBoardLook) -> some View {
-        HStack(spacing: 2) {
-            ForEach([TaskSource.local, .jira], id: \.self) { source in
-                let on = model.source == source
-                let enabled = source == .local || model.jiraEnabled
-                Button {
-                    guard enabled, !on else { return }
-                    model.panel?.onSourceChange?(source)
-                    model.panel?.onRefresh?()
-                    query = ""
-                    selection = nil
-                    model.selectedPeople = []
-                } label: {
-                    Text(source == .local ? "Local" : "Jira")
-                        .font(look.ui(12, on ? .semibold : .medium))
-                        .foregroundStyle(on ? look.text : look.secondary)
-                        .padding(.horizontal, 12).frame(height: 24)
-                        .background(on ? look.card : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!enabled)
-                .opacity(enabled ? 1 : 0.45)
-                .help(enabled ? "" : "Set up Jira in Settings › Tasks & Jira")
-                .accessibilityAddTraits(on ? .isSelected : [])
+    private func sourceSwitch() -> some View {
+        FieldSegments(titles: ["Local", "Jira"], selection: model.source == .jira ? 1 : 0) { index in
+            let source: TaskSource = index == 1 ? .jira : .local
+            guard source != model.source else { return }
+            guard source == .local || model.jiraEnabled else {
+                model.message = "Set up Jira in Settings › Tasks & Jira."   // the switch goes back to Local with it
+                return
             }
+            model.panel?.onSourceChange?(source)
+            model.panel?.onRefresh?()
+            query = ""
+            selection = nil
+            model.selectedPeople = []
         }
-        .padding(3)
-        .background(look.quietFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .accessibilityElement(children: .contain)
+        .fixedSize()
         .accessibilityLabel("Source")
     }
 
@@ -357,7 +329,7 @@ private struct TaskWorkspace: View {
                         .font(look.ui(12, mine ? .semibold : .medium))
                         .foregroundStyle(mine ? look.primaryText : look.text)
                         .padding(.horizontal, 10).frame(height: 26)
-                        .background(mine ? look.primaryFill : look.quietFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(mine ? look.primaryFill : look.quietFill, in: RoundedRectangle(cornerRadius: UI.Radius.medium, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -365,7 +337,7 @@ private struct TaskWorkspace: View {
             }
             if !model.selectedPeople.isEmpty {
                 Button { model.selectedPeople = []; selection = nil } label: {
-                    Label("Clear filter (\(model.selectedPeople.count))", systemImage: "xmark.circle.fill")
+                    Label { Text("Clear Filter (\(model.selectedPeople.count))") } icon: { FolioGlyph("xmark", size: 12) }
                         .font(look.ui(12, .medium)).foregroundStyle(look.secondary)
                         .frame(height: 26).contentShape(Rectangle())
                 }
@@ -374,21 +346,6 @@ private struct TaskWorkspace: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 18).padding(.bottom, 8)
-    }
-
-    private func searchBox(_ look: TaskBoardLook) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium)).foregroundStyle(look.secondary)
-            TextField("Find tasks", text: $query)
-                .textFieldStyle(.plain).font(look.ui(13)).foregroundStyle(look.text)
-                .focused($searchFocused)
-        }
-        .padding(.horizontal, 10).frame(width: 190, height: 30)
-        .background(look.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(searchFocused ? look.color(look.chrome.accent) : look.rim, lineWidth: searchFocused ? 1.5 : 1)
-        }
     }
 
     // MARK: Lanes
@@ -415,7 +372,7 @@ private struct TaskWorkspace: View {
                     }
                     if members.isEmpty {
                         VStack(spacing: 6) {
-                            Image(systemName: symbol(status)).font(.system(size: 18, weight: .light))
+                            FolioGlyph(symbol(status), size: 20).frame(height: 20)
                             Text(query.isEmpty && model.selectedPeople.isEmpty ? "No tasks" : "No matches").font(look.ui(12))
                         }
                         .foregroundStyle(look.secondary.opacity(0.7))
@@ -425,14 +382,14 @@ private struct TaskWorkspace: View {
             }
         }
         .background(look.enamel(stripe).opacity(targeted ? 0.14 : (look.dark ? 0.07 : 0.06)),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: UITokens.current.radiusIsland, style: .continuous))
         .overlay(alignment: .top) {
             // A short enamel stroke on top of each lane: the board reads as a quiet rainbow from left to right.
             Capsule().fill(look.enamel(stripe).opacity(0.75)).frame(width: 36, height: 3).padding(.top, 4)
                 .allowsHitTesting(false)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: UITokens.current.radiusIsland, style: .continuous)
                 .strokeBorder(targeted ? look.enamel(stripe) : look.rim.opacity(0.6), lineWidth: targeted ? 1.5 : 1)
                 .allowsHitTesting(false)
         }
@@ -461,7 +418,7 @@ private struct TaskWorkspace: View {
             Text(task.title).font(look.ui(14, .semibold)).foregroundStyle(look.text).lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
             if task.statusMappingMissing {
-                Label(task.sourceStatusName ?? "Unmapped status", systemImage: "exclamationmark.triangle")
+                FolioLabel(task.sourceStatusName ?? "Unmapped status", "exclamationmark.triangle")
                     .font(look.ui(12)).foregroundStyle(look.enamel(.marigold)).help("Unmapped Jira status")
             } else if !task.description.isEmpty {
                 Text(task.description).font(look.ui(12)).foregroundStyle(look.secondary).lineLimit(2)
@@ -475,7 +432,7 @@ private struct TaskWorkspace: View {
                         }
                         .help("Assigned to \(owner)")
                     }
-                    if let sprint = task.sprint { Label(sprint, systemImage: "flag") }
+                    if let sprint = task.sprint { Label { Text(sprint) } icon: { FolioGlyph("flag", size: 12) } }
                     Spacer(minLength: 0)
                 }.lineLimit(1).font(look.ui(11)).foregroundStyle(look.secondary)
             }
@@ -486,7 +443,7 @@ private struct TaskWorkspace: View {
                         Button {
                             model.panel?.openActivity(activity)
                         } label: {
-                            Label(activity.label, systemImage: activity.needsUser ? "exclamationmark.circle.fill" : "play.circle.fill")
+                            FolioLabel(activity.label, activity.needsUser ? "bell" : "cup", size: 12)
                                 .font(look.ui(11, .medium)).foregroundStyle(look.ink(chip))
                                 .padding(.horizontal, 8).frame(height: 22)
                                 .background(look.disc(chip).opacity(0.7), in: Capsule())
@@ -499,12 +456,11 @@ private struct TaskWorkspace: View {
             }
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .background(look.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(look.card, in: RoundedRectangle(cornerRadius: UI.Radius.large, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: UI.Radius.large, style: .continuous)
                 .strokeBorder(selected ? look.enamel(stripe) : look.rim.opacity(0.8), lineWidth: selected ? 1.5 : 1)
         }
-        .shadow(color: .black.opacity(look.dark ? 0.25 : 0.06), radius: 6, y: 2)
         .contentShape(Rectangle())
         .onTapGesture { selection = task.id }
         .accessibilityAddTraits(.isButton)
@@ -548,21 +504,17 @@ private struct TaskWorkspace: View {
                 }
                 Spacer()
                 if let priority = task.priority { PriorityBadge(priority: priority, look: look) }
-                Button { selection = nil } label: {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(look.secondary)
-                        .frame(width: 24, height: 24).background(look.quietFill, in: Circle())
-                }
-                .buttonStyle(.plain).accessibilityLabel("Close details")
+                FolioIconAction("xmark", tip: "Close Details") { selection = nil }.fixedSize()
             }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(task.title).font(look.heading(21)).foregroundStyle(look.text).textSelection(.enabled)
+                    Text(task.title).font(look.heading(19)).foregroundStyle(look.text).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     Button { model.panel?.onRequestMoves?(task) } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: symbol(task.status))
+                            FolioGlyph(symbol(task.status), size: 13)
                             Text(task.sourceStatusName ?? task.status.title)
-                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                            FolioGlyph("chevron.down", size: 11)
                         }
                         .font(look.ui(12, .semibold)).foregroundStyle(look.ink(stripe))
                         .padding(.horizontal, 10).frame(height: 24)
@@ -590,7 +542,7 @@ private struct TaskWorkspace: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
-                        .background(look.quietFill.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(look.quietFill.opacity(0.7), in: RoundedRectangle(cornerRadius: UI.Radius.large, style: .continuous))
                     if task.source == .local, !task.images.isEmpty { images(task, look: look) }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 16)
             }.frame(maxHeight: 360).fixedSize(horizontal: false, vertical: true)
@@ -600,14 +552,14 @@ private struct TaskWorkspace: View {
                     Button("Edit…") { model.panel?.onEdit?(task) }.buttonStyle(BoardButtonStyle(look: look))
                     Menu {
                         Button("Delete Task…", role: .destructive) { model.panel?.onDelete?(task) }
-                    } label: { Image(systemName: "ellipsis") }
+                    } label: { FolioGlyph("ellipsis") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden)
                     .fixedSize().accessibilityLabel("More task actions")
                 } else if let url = task.sourceURL { Link("Open in Jira", destination: url).font(look.ui(13, .medium)) }
                 Spacer()
                 if model.workflowsAvailable {
                     Button { model.panel?.startWorkflow(task) } label: {
-                        Label("Run Recipe…", systemImage: "point.3.connected.trianglepath.dotted")
+                        FolioLabel("Run Recipe…", "recipes")
                     }
                     .buttonStyle(BoardButtonStyle(look: look))
                 }
@@ -615,7 +567,7 @@ private struct TaskWorkspace: View {
                     if let id = task.linkedSessionID { model.panel?.onOpenSession?(id) }
                     else { model.panel?.onStartSession?(task) }
                 } label: {
-                    Label(task.linkedSessionID == nil ? "Start Agent Session…" : "Open Agent Session", systemImage: "sparkles")
+                    FolioLabel(task.linkedSessionID == nil ? "Start Agent Session…" : "Open Agent Session", "agents")
                 }
                 .buttonStyle(BoardButtonStyle(look: look, primary: true))
             }.padding(14)
@@ -634,9 +586,9 @@ private struct TaskWorkspace: View {
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 120, height: 120)
-                            .background(look.quietFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(look.quietFill, in: RoundedRectangle(cornerRadius: UI.Radius.medium, style: .continuous))
                             .overlay {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                RoundedRectangle(cornerRadius: UI.Radius.medium, style: .continuous)
                                     .strokeBorder(look.rim.opacity(0.6), lineWidth: 1)
                             }
                             .accessibilityLabel(image.filename)
@@ -787,7 +739,7 @@ struct PriorityBadge: View {
 
     var body: some View {
         let stripe = TaskBoardLook.stripe(priority)
-        Label(priority.rawValue, systemImage: icon)
+        FolioLabel(priority.rawValue, icon, size: 11)
             .font(look.ui(11, .semibold))
             .foregroundStyle(look.ink(stripe))
             .padding(.horizontal, 8).frame(height: 20)

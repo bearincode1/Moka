@@ -81,10 +81,7 @@ final class HoverController {
         if panel == nil {
             let p = HoverPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 40), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
             p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true; p.ignoresMouseEvents = true; p.level = .floating
-            let box = NSView()
-            box.wantsLayer = true
-            box.layer?.cornerRadius = 5
-            box.layer?.borderWidth = 0.5
+            let box = FloatingCard()
             box.addSubview(label)
             p.contentView = box
             label.isSelectable = false
@@ -92,15 +89,13 @@ final class HoverController {
             label.lineBreakMode = .byWordWrapping
             panel = p
         }
-        guard let panel, let box = panel.contentView else { return }
-        box.layer?.backgroundColor = (theme.isDark ? NSColor(srgbRed: 0.24, green: 0.25, blue: 0.26, alpha: 1) : NSColor(srgbRed: 0.97, green: 0.97, blue: 0.97, alpha: 1)).cgColor
-        box.layer?.borderColor = NSColor.separatorColor.cgColor
+        guard let panel else { return }
         label.attributedStringValue = out
         label.preferredMaxLayoutWidth = 520
         var size = label.sizeThatFits(NSSize(width: 520, height: 10000))
         size.width = min(520, ceil(size.width)); size.height = ceil(size.height)
-        label.frame = NSRect(x: 8, y: 6, width: size.width, height: size.height)
-        let total = NSSize(width: size.width + 16, height: size.height + 12)
+        label.frame = NSRect(x: 12, y: 9, width: size.width, height: size.height)
+        let total = NSSize(width: size.width + 24, height: size.height + 18)
         let screenPt = win.convertPoint(toScreen: view.convert(pt, to: nil))
         var origin = NSPoint(x: screenPt.x + 8, y: screenPt.y - total.height - 18)
         let vf = win.screen?.visibleFrame ?? .zero

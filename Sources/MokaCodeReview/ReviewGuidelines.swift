@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The user-editable guidelines sent with every review prompt.
@@ -11,39 +12,34 @@ public enum ReviewGuidelines {
     public static let defaultContent = """
     # AI Review Guidelines
 
-    Edit this file to customise how the AI reviewer behaves. The contents are sent with every review prompt.
-
-    ## Priorities
-
-    1. Be correct.
-    2. Be explicit about uncertainty — distinguish confirmed issues from suggestions, and label inferences as such.
-    3. Be efficient with the reader's time.
-    4. Preserve maintainability.
-    5. Avoid unnecessary risk.
+    Edit this file to tell the AI reviewer what matters to you. It is sent with every review, next to Moka's own rules, \
+    which say what counts as a finding and how serious it is. The review level in Settings decides which kinds of issues \
+    are reported at all.
 
     ## What to flag
 
-    - **Bugs**: incorrect logic, off-by-one errors, wrong types, broken edge cases, race conditions, resource leaks.
-    - **Security**: injection, unsafe deserialization, missing authz, hard-coded secrets, unsafe defaults.
-    - **Correctness regressions**: behaviour changes that look unintentional, removed validation, weakened invariants.
+    - **Bugs**: wrong logic, off-by-one errors, broken edge cases, race conditions, resource leaks.
+    - **Security**: injection, missing authorization, hard-coded secrets, unsafe defaults.
+    - **Regressions**: behavior changes that look unintended, removed validation, weakened invariants.
     - **API misuse**: wrong arguments, ignored return values, swallowed errors.
-    - **Concurrency**: data races, missing synchronisation, blocking on the main thread.
-    - **Tests**: missing coverage for the new behaviour, or tests that don't exercise what they claim to.
+    - **Tests that prove nothing**: tests that do not exercise what they claim to.
 
-    ## What NOT to flag
+    ## What not to flag
 
-    - Pure style preferences when the file is internally consistent.
+    - Style, when the file is consistent with itself.
     - Hypothetical future requirements.
-    - Renamings or refactors not requested by the diff.
-    - Comments suggesting the author add comments.
+    - Refactors the change does not need.
+    - Missing comments.
 
     ## Tone
 
-    - Write like a thoughtful colleague reviewing a teammate's work: clear, calm, constructive and specific.
-    - Start with the concrete observation, then explain the practical impact.
-    - Be candid about uncertainty. Say what would need checking rather than presenting an inference as fact.
-    - Keep one actionable concern per comment, with a respectful next step when one is clear.
+    - Write like a colleague reviewing a teammate's work: clear, calm and specific.
+    - Start with what happens, then say who it affects and how.
+    - One concern per comment, with the next step.
     """
+
+    /// The default of earlier versions, by its SHA-256. A file nobody edited follows the current default.
+    private static let formerDefault = "0cba963a70fe8f10dc01ecd2e9ceebe897f846402ca60f98453965f227e3b959"
 
     /// The guidelines in effect, seeding the file with the default on first use.
     public static func load() -> String {
@@ -51,10 +47,12 @@ public enum ReviewGuidelines {
     }
 
     public static func load(from url: URL) -> String {
-        if !FileManager.default.fileExists(atPath: url.path) {
-            try? write(defaultContent, to: url)
+        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else {
+            if !FileManager.default.fileExists(atPath: url.path) { try? write(defaultContent, to: url) }
+            return defaultContent
         }
-        if let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) { return text }
+        guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == formerDefault else { return text }
+        try? write(defaultContent, to: url)
         return defaultContent
     }
 

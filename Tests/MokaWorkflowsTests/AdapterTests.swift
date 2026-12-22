@@ -317,6 +317,24 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(versions.new, "changed\nmore\n")
     }
 
+    func testChangedFilesKnowRenamesBinariesAndLinks() async throws {
+        let git = GitWorkflowWorkspace(projectRoot: repo)
+        let base = try await git.headCommit()
+        _ = try await Shell.output("git", ["mv", "README.md", "GUIDE.md"], cwd: repo)
+        try Data([0, 1, 2]).write(to: URL(fileURLWithPath: repo + "/logo.png"))
+        try Data([0x63, 0x61, 0x66, 0xE9, 0x0A]).write(to: URL(fileURLWithPath: repo + "/latin.txt"))
+        try FileManager.default.createSymbolicLink(atPath: repo + "/link", withDestinationPath: "/etc/hosts")
+        let files = await git.changedFiles(base: base, worktree: repo)
+        XCTAssertEqual(files, [WorkflowChangedFile(status: "R", path: "GUIDE.md", oldPath: "README.md", additions: 0, deletions: 0),
+                               WorkflowChangedFile(status: "A", path: "latin.txt", additions: 1, deletions: 0),
+                               WorkflowChangedFile(status: "A", path: "link", additions: 1, deletions: 0),
+                               WorkflowChangedFile(status: "A", path: "logo.png", additions: 0, deletions: 0, isBinary: true)])
+        let link = await git.fileVersions(base: base, worktree: repo, path: "link")
+        XCTAssertEqual(link.new, "/etc/hosts", "a link is where it points to, not what is there")
+        let latin = await git.fileVersions(base: base, worktree: repo, path: "latin.txt")
+        XCTAssertTrue(latin.new.hasPrefix("caf"), "another encoding is not an empty file")
+    }
+
     // MARK: Review
 
     private struct Tickets: ReviewTicketSource {
@@ -356,7 +374,7 @@ final class AdapterTests: XCTestCase {
                                                excludedPaths: ["spec.md"], brief: ReviewBrief(goal: "W"), level: .balanced,
                                                onUsage: { reported.append($0) }, onProgress: { _ in })
         for _ in 0..<20 where reported.isEmpty { await Task.yield() }
-        XCTAssertEqual(reported.last?.input, 1000, "the review agent's tokens reach the run: the batch and the final pass")
+        XCTAssertEqual(reported.last?.input, 500, "the review agent's tokens reach the run: one batch, with nothing to check")
         XCTAssertEqual(result.key, key)
         XCTAssertEqual(result.stats.files, 1, "spec.md is left out")
         XCTAssertNotNil(store.review(key: key))

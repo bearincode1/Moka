@@ -63,8 +63,8 @@ public struct LaunchCarry: Equatable, Sendable {
     /// On by default when a gate of the recipe says `reviewIn: draftPR`.
     private let specReviewSwitch = WorkflowSwitch(title: "Review the spec in a draft PR", target: nil, action: nil)
     /// How review feedback on the run's request will be fixed; the anchor gets it when the run enters review.
-    private let fixModePopup: NSPopUpButton = {
-        let p = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let fixModePopup: FieldPopUpButton = {
+        let p = FieldPopUpButton()
         for m in FixMode.allCases { p.addItem(withTitle: m.title) }
         p.selectItem(at: FixMode.allCases.firstIndex(of: .prepare) ?? 0)
         p.toolTip = FixMode.tip

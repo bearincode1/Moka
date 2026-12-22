@@ -51,7 +51,7 @@ struct OutlineRowContent: Equatable {
         case .done: return "Done"
         case .failed: return "Failed"
         case .skipped: return "Skipped"
-        case .cancelled: return "Cancelled"
+        case .cancelled: return "Canceled"
         case .interrupted: return "Interrupted"
         }
     }

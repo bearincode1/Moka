@@ -174,17 +174,14 @@ final class FileRowCell: NSTableCellView {
             filesScroll.bottomAnchor.constraint(equalTo: detailPane.bottomAnchor),
             emptyDetail.centerXAnchor.constraint(equalTo: detailPane.centerXAnchor),
             emptyDetail.centerYAnchor.constraint(equalTo: detailPane.centerYAnchor),
-            detailPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
         ])
 
         let listPane = ThemedView()
         GitKit.fill(GitKit.scroll(table), in: listPane)
-        let main = ThemedSplitView()
-        main.isVertical = true
-        main.addArrangedSubview(listPane)
-        main.addArrangedSubview(detailPane)
-        main.setHoldingPriority(.defaultLow, forSubviewAt: 0)
-        main.setHoldingPriority(.defaultHigh, forSubviewAt: 1)
+        let main = PaneSplitView(sideBySide: true, position: .second(320))
+        main.minimums = (240, 240)
+        main.remember(as: "git.log")
+        main.setPanes(listPane, detailPane)
 
         for v in [bar, main] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
@@ -402,18 +399,31 @@ final class FileRowCell: NSTableCellView {
         NSPasteboard.general.setString(shown[table.selectedRow].sha, forType: .string)
     }
 
-    @objc private func fileDoubleClicked() {
-        let row = filesTable.clickedRow
-        guard row >= 0, row < files.count, table.selectedRow >= 0, table.selectedRow < shown.count else { return }
+    @objc private func fileDoubleClicked() { showFile(filesTable.clickedRow) }
+    /// Shows a file of the chosen commit as a double-click does, for tests.
+    func showFileForTesting(_ row: Int) -> Bool { showFile(row) }
+
+    /// Selects the file of the chosen commit and shows its diff; false when there is none at `row`.
+    @discardableResult
+    private func showFile(_ row: Int, atLastChange: Bool = false) -> Bool {
+        guard files.indices.contains(row), table.selectedRow >= 0, table.selectedRow < shown.count else { return false }
+        filesTable.selectRowIndexes([row], byExtendingSelection: false)
+        filesTable.scrollRowToVisible(row)
         let f = files[row], c = shown[table.selectedRow], ops = ctx.ops, root = ctx.root
+        let all = files.map(\.path)
         let ctx = self.ctx
-        Task {
+        Task { [weak self] in
             let parent = await ops.parent(of: c.sha)
-            var left = ""
-            if let parent { left = await ops.fileAt(ref: parent, path: f.oldPath ?? f.path) ?? "" }
-            let right = await ops.fileAt(ref: c.sha, path: f.path) ?? ""
+            var left: String? = ""
+            if let parent { left = await ops.versionAt(ref: parent, path: f.oldPath ?? f.path) }
+            let right = await ops.versionAt(ref: c.sha, path: f.path)
             ctx.showDiff(path: root + "/" + f.path, leftTitle: parent.map { String($0.prefix(7)) } ?? "(none)",
-                         left: left, rightTitle: c.shortSha, right: right)
+                         left: left, rightTitle: c.shortSha, right: right, atLastChange: atLastChange, step: { [weak self] forward in
+                // Not once another commit was chosen: its files are other files.
+                guard let self, self.files.map(\.path) == all else { return false }
+                return self.showFile(row + (forward ? 1 : -1), atLastChange: !forward)
+            })
         }
+        return true
     }
 }

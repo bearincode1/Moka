@@ -26,11 +26,37 @@ extension ProjectWindowController {
         doc.editor.contextMenuExtender = { [weak self] menu in self?.extendEditorMenu(menu) }
         attachBreakpoints(doc)
         attachBlame(doc)
-        loadBlame(doc)
         Task { await self.lspOpen(doc, in: ctx) }
-        refreshLineChanges(doc)
-        scheduleLint(doc)
-        runStaticAnalysis(doc)
+    }
+
+    /// The files on screen: the selected tab of each pane, and the active one.
+    var shownDocuments: [Document] {
+        guard let current else { return [] }
+        let paths = Set(current.panes.tree.panes.compactMap { current.panes.selected(in: $0) })
+        return current.documents.filter { paths.contains($0.path) || $0 === current.activeDocument }
+    }
+
+    /// Runs, for the files on screen, the checks that were left for when they are shown.
+    func checkShownDocuments() {
+        for doc in shownDocuments {
+            if doc.checksPending {
+                doc.checksPending = false
+                doc.lineChangesPending = false
+                loadBlame(doc)
+                refreshLineChanges(doc)
+                scheduleLint(doc)
+                runStaticAnalysis(doc)
+            } else if doc.lineChangesPending {
+                doc.lineChangesPending = false
+                refreshLineChanges(doc)
+            }
+        }
+    }
+
+    /// HEAD moved: gutters compare with the new one, at once for the files on screen.
+    func reloadLineChanges() {
+        for d in current.documents { d.headLoaded = false; d.lineChangesPending = true }
+        checkShownDocuments()
     }
 
     func lspOpen(_ doc: Document, in ctx: WorktreeContext) async {
@@ -55,7 +81,7 @@ extension ProjectWindowController {
             if doc.lspOpened, let c = await ctx.lsp.client(for: doc.language) { await c.didSave(path: doc.path, text: text) }
             if doc.language == .php, let index = ctx.index { await index.update(path: doc.path, text: text) }
         }
-        if [.php, .yaml, .twig, .blade].contains(doc.language) || doc.name.hasPrefix(".env") { ctx.navigator?.refresh() }
+        ctx.navigator?.refresh(changed: [doc.path])
         refreshLineChanges(doc)
         scheduleLint(doc, delay: 0)
         runStaticAnalysis(doc)
@@ -106,13 +132,13 @@ extension ProjectWindowController {
     // MARK: php -l (works without any language server)
 
     func scheduleLint(_ doc: Document, delay: Double = 0.8) {
-        guard doc.language == .php, settings.isEnabled(.diagnostics), Shell.which("php") != nil else { return }
+        guard doc.language == .php, settings.isEnabled(.diagnostics) else { return }
         lintTasks[doc.path]?.cancel()
         lintTasks[doc.path] = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1e9))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, Shell.which("php") != nil else { return }
             let text = doc.text
-            guard let r = try? await Shell.run("php", ["-l", "-d", "display_errors=stderr", "-d", "error_reporting=E_ALL"], stdin: text),
+            guard let r = try? await Shell.run("php", ["-l", "-d", "display_errors=stderr", "-d", "error_reporting=E_ALL"], stdin: text, stopsOnCancel: true),
                   !Task.isCancelled else { return }
             doc.lintDiagnostics = PHPLint.parse(r.stdout + "\n" + r.stderr, text: text)
             doc.mergeDiagnostics()
@@ -145,15 +171,14 @@ extension ProjectWindowController {
     func refreshProblemsPanel() {
         var lines: [ResultLine] = []
         for d in current.documents {
-            let ns = d.text as NSString
             for diag in d.diagnostics.sorted(by: { $0.range.start < $1.range.start }) {
-                let icon = diag.severity == .error ? "⛔" : (diag.severity == .warning ? "⚠︎" : "ℹ︎")
-                _ = ns
+                let mark = diag.severity == .error ? UI.Status.danger : (diag.severity == .warning ? UI.Status.warning : UI.Status.info)
                 lines.append(ResultLine(path: d.path, line: diag.range.start.line, column: diag.range.start.character, length: 0,
-                                        text: "\(icon) \(diag.message)\(diag.source.map { "  [\($0)]" } ?? "")"))
+                                        text: "\(diag.message)\(diag.source.map { "  [\($0)]" } ?? "")", mark: mark))
             }
         }
-        problemsPanel.show(title: "PROBLEMS · \(lines.count) in open files", root: current.path, results: lines)
+        problemsPanel.show(title: lines.isEmpty ? "" : ResultsPanel.count(lines.count, "problem") + " in open files",
+                           root: current.path, results: lines, empty: "No problems in the open files")
     }
 }
 
@@ -162,7 +187,7 @@ extension ProjectWindowController {
 extension ProjectWindowController: @MainActor CodeEditorDelegate {
     func document(for editor: CodeEditorView) -> (Document, WorktreeContext)? {
         for ctx in contexts.values {
-            if let d = ctx.documents.first(where: { $0.editor === editor || $0.clone === editor }) { return (d, ctx) }
+            if let d = ctx.documents.first(where: { $0.pane(of: editor) != nil }) { return (d, ctx) }
         }
         return nil
     }
@@ -188,12 +213,14 @@ extension ProjectWindowController: @MainActor CodeEditorDelegate {
     func editor(_ editor: CodeEditorView, completionsAt offset: Int, explicit: Bool, completion: @escaping ([CompletionItem]) -> Void) {
         guard let (doc, ctx) = document(for: editor) else { completion([]); return }
         let text = doc.text
-        let path = doc.path
+        let path = doc.path, language = doc.language
         let pos = text.position(ofUTF16Offset: offset)
         Task {
-            // 1. Framework strings: route('…'), config('…'), view('…'), twig templates …
-            if let nav = ctx.navigator, [.php, .blade, .twig, .yaml].contains(doc.language) {
-                let items = nav.completions(in: text, path: path, language: doc.language, offset: offset)
+            // 1. Framework strings: route('…'), config('…'), view('…'), twig templates … (may read the project's files)
+            if let nav = ctx.navigator, [.php, .blade, .twig, .yaml].contains(language) {
+                let items = await Task.detached(priority: .userInitiated) {
+                    nav.completions(in: text, path: path, language: language, offset: offset)
+                }.value
                 if !items.isEmpty { completion(items); return }
             }
             // 1b. Eloquent / Doctrine model members ($user->email, User::where, scopes, relations)
@@ -228,7 +255,10 @@ extension ProjectWindowController: @MainActor CodeEditorDelegate {
         Task {
             var results: [SourceLocation] = []
             if let nav = ctx.navigator, [.php, .blade, .twig, .yaml].contains(doc.language) {
-                results = nav.definitions(in: text, path: doc.path, language: doc.language, offset: offset)
+                let path = doc.path, language = doc.language
+                results = await Task.detached(priority: .userInitiated) {
+                    nav.definitions(in: text, path: path, language: language, offset: offset)
+                }.value
             }
             if results.isEmpty, doc.language == .php, let nav = ctx.navigator, let index = ctx.index {
                 results = await nav.modelDefinitions(in: text, path: doc.path, offset: offset, index: index)
@@ -284,6 +314,28 @@ extension ProjectWindowController: @MainActor CodeEditorDelegate {
         return e > s ? ns.substring(with: NSRange(location: s, length: e - s)) : nil
     }
 
+    /// The words of `text` longer than `prefix` that start with it, whatever the case; in the order they appear.
+    nonisolated static func words(in text: String, startingWith prefix: String) -> [String] {
+        func isWord(_ c: UInt16) -> Bool {
+            if c < 128 { return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36 }
+            guard let s = Unicode.Scalar(c) else { return true }   // half of a pair: a letter outside the basic plane
+            return s.properties.isAlphabetic || s.properties.numericType != nil
+        }
+        func lowered(_ c: UInt16) -> UInt16 { c >= 65 && c <= 90 ? c + 32 : c }
+        let u = Array(text.utf16), p = prefix.utf16.map(lowered)
+        var out: [String] = [], seen = Set<String>()
+        var i = 0
+        while i < u.count {
+            guard isWord(u[i]) else { i += 1; continue }
+            let start = i
+            while i < u.count, isWord(u[i]) { i += 1 }
+            guard i - start > p.count, p.indices.allSatisfy({ lowered(u[start + $0]) == p[$0] }) else { continue }
+            let word = String(decoding: u[start..<i], as: UTF16.self)
+            if seen.insert(word).inserted { out.append(word) }
+        }
+        return out
+    }
+
     func fallbackCompletions(text: String, offset: Int, ctx: WorktreeContext, language: Language) async -> [CompletionItem] {
         let ns = text as NSString
         var s = offset
@@ -313,9 +365,8 @@ extension ProjectWindowController: @MainActor CodeEditorDelegate {
             }
         }
         // Words already in the buffer (cheap and surprisingly useful).
-        let words = Set(text.split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == "$") }).map(String.init))
-        let lp = prefix.lowercased()
-        for w in words where w.count > prefix.count && w.lowercased().hasPrefix(lp) && !seen.contains(w) {
+        let words = await Task.detached(priority: .userInitiated) { Self.words(in: text, startingWith: prefix) }.value
+        for w in words where !seen.contains(w) {
             items.append(CompletionItem(label: w, kind: w.hasPrefix("$") ? .variable : .text, sortText: "z" + w))
             if items.count > 80 { break }
         }
@@ -360,7 +411,7 @@ extension ProjectWindowController {
                                                   excluded: self.settings.excludedFolders + self.projectSettings.excludedFolders + ["vendor"])
             }
             self.setBottomTool(.find)
-            self.findPanel.show(title: "USAGES OF \(word) · \(results.count)\(locs.isEmpty ? " (text search)" : "")", root: ctx.path, results: results)
+            self.findPanel.show(title: "Usages of \(word)  ·  \(results.count)\(locs.isEmpty ? " (text search)" : "")", root: ctx.path, results: results, empty: "No usages of “\(word)”")
         }
     }
 
@@ -392,7 +443,7 @@ extension ProjectWindowController {
         palette.show(over: window, title: "Go to File", placeholder: "File name (e.g. UserCon, ctrl/user, .env)") { [weak self] q in
             guard let self else { return [] }
             let files = await ctx.fileList(excluded: excluded)
-            return Self.rankFiles(q, files: files, recent: Array(recent), root: ctx.path).map { rel in
+            return await Self.rankedFiles(q, files: files, recent: Array(recent), root: ctx.path).map { rel in
                 PaletteItem(title: (rel as NSString).lastPathComponent, subtitle: (rel as NSString).deletingLastPathComponent, icon: "doc") {
                     self.openFile(ctx.path + "/" + rel)
                 }
@@ -400,22 +451,29 @@ extension ProjectWindowController {
         }
     }
 
-    static func rankFiles(_ q: String, files: [String], recent: [String], root: String) -> [String] {
+    /// `rankFiles` off the main thread; the next keystroke cancels it.
+    static func rankedFiles(_ q: String, files: Set<String>, recent: [String], root: String) async -> [String] {
+        let work = Task.detached(priority: .userInitiated) { rankFiles(q, files: files, recent: recent, root: root) }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+    }
+
+    nonisolated static func rankFiles(_ q: String, files: some Sequence<String>, recent: [String], root: String) -> [String] {
         if q.isEmpty { return recent.map { $0.hasPrefix(root + "/") ? String($0.dropFirst(root.count + 1)) : $0 } }
-        let query = q.replacingOccurrences(of: " ", with: "")
-        let hasSlash = query.contains("/")
-        var scored: [(String, Int)] = []
+        let query = Fuzzy.Query(q.replacingOccurrences(of: " ", with: ""))
+        var scored: [(path: String, score: Int)] = []
         scored.reserveCapacity(256)
-        for f in files {
-            let name = (f as NSString).lastPathComponent
-            var best: Int?
-            if let s = Fuzzy.score(query, name) { best = s * 3 + (name.lowercased().hasPrefix(query.lowercased()) ? 500 : 0) }
-            if hasSlash || best == nil, let s = Fuzzy.score(query, f) { best = max(best ?? 0, s) }
-            guard var score = best else { continue }
+        for (i, f) in files.enumerated() {
+            if i % 1024 == 0, Task.isCancelled { return [] }
+            guard var score = query.scoreFile(f) else { continue }
             if f.hasPrefix("vendor/") || f.hasPrefix("node_modules/") { score -= 200 }
             scored.append((f, score))
         }
-        return scored.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.count < $1.0.count }.prefix(100).map(\.0)
+        // Best first, then the shortest; the path itself settles the rest, so equal files never swap places.
+        return scored.sorted {
+            if $0.score != $1.score { return $0.score > $1.score }
+            let a = $0.path.utf8.count, b = $1.path.utf8.count
+            return a != b ? a < b : $0.path < $1.path
+        }.prefix(100).map(\.path)
     }
 
     @objc func quickOpenClass(_ sender: Any?) { symbolPalette(title: "Go to Class", kinds: [.class, .interface, .trait, .enum]) }
@@ -470,7 +528,7 @@ extension ProjectWindowController {
             guard let self else { return [] }
             var items: [PaletteItem] = []
             let files = await ctx.fileList(excluded: excluded)
-            items += Self.rankFiles(q, files: files, recent: Array(recent), root: ctx.path).prefix(q.isEmpty ? 30 : 12).map { rel in
+            items += await Self.rankedFiles(q, files: files, recent: Array(recent), root: ctx.path).prefix(q.isEmpty ? 30 : 12).map { rel in
                 PaletteItem(title: (rel as NSString).lastPathComponent, subtitle: (rel as NSString).deletingLastPathComponent, icon: "doc") {
                     self.openFile(ctx.path + "/" + rel)
                 }

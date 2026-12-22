@@ -63,6 +63,6 @@ extension ProjectWindowController {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Open Shell")
         alert.buttons[1].hasDestructiveAction = true
-        return alert.runModal() == .alertSecondButtonReturn
+        return alert.runInStyle() == .alertSecondButtonReturn
     }
 }

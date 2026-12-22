@@ -128,7 +128,7 @@ final class SessionHistoryUITests: SessionGitTestCase {
         XCTAssertEqual(history, ["Sources/f0.swift"])
         XCTAssertEqual(opened, [])
         let all = c.reviewButtonForTesting
-        XCTAssertEqual(all.title, "Review changes")
+        XCTAssertEqual(all.title, "Review Changes")
         XCTAssertFalse(all.isHidden)
         all.performClick(nil)
         XCTAssertEqual(reviewed, 1)

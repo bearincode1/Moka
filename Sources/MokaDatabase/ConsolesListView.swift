@@ -11,7 +11,7 @@ final class ConsolesListView: NSView, NSTableViewDataSource, NSTableViewDelegate
     private let connections: () -> [(id: UUID, name: String)]
     private let table = NSTableView()
     private let scroll = NSScrollView()
-    private let emptyLabel = NSTextField(labelWithString: "No consoles yet.")
+    private let empty = EmptyState(symbol: "terminal", title: "No consoles yet")
     private var rows: [Row] = []
 
     var onOpen: ((ConsoleFile) -> Void)?
@@ -45,14 +45,10 @@ final class ConsolesListView: NSView, NSTableViewDataSource, NSTableViewDelegate
         scroll.autohidesScrollers = true
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
-        emptyLabel.font = UI.Font.ui(UI.Font.base)
-        emptyLabel.textColor = DBChrome.secondary
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(emptyLabel)
+        empty.center(in: self, of: self)
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            emptyLabel.centerXAnchor.constraint(equalTo: centerXAnchor), emptyLabel.topAnchor.constraint(equalTo: topAnchor, constant: 16),
         ])
         reload()
     }
@@ -70,8 +66,8 @@ final class ConsolesListView: NSView, NSTableViewDataSource, NSTableViewDelegate
             out.append(contentsOf: matching.map { .console($0) })
         }
         rows = out
-        emptyLabel.stringValue = filterText.trimmingCharacters(in: .whitespaces).isEmpty ? "No consoles yet." : "No matching consoles."
-        emptyLabel.isHidden = !rows.isEmpty
+        empty.set(title: filterText.trimmingCharacters(in: .whitespaces).isEmpty ? "No consoles yet" : "No matching consoles")
+        empty.isHidden = !rows.isEmpty
         table.reloadData()
     }
 
@@ -88,13 +84,13 @@ final class ConsolesListView: NSView, NSTableViewDataSource, NSTableViewDelegate
     // MARK: Table
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { if case .header = rows[row] { return true }; return false }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FlatRowView() }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { file(at: row) != nil }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch rows[row] {
         case .header(let name):
-            let l = NSTextField(labelWithString: name.uppercased())
-            l.font = UI.Font.ui(UI.Font.base - 2, .semibold)
+            let l = NSTextField(labelWithString: name)
+            l.font = UI.Font.ui(UI.Font.body, .medium)
             l.textColor = DBChrome.secondary
             l.lineBreakMode = .byTruncatingTail
             return l

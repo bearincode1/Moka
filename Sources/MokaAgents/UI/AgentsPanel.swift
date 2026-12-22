@@ -5,7 +5,7 @@ import MokaGit
 /// The Agents tool window: a flat session list, newest first, plus the selected session's transcript. Hosted in the
 /// dock, the panel is the list alone and the host shows `detailPane` in the centre; detached, the two sit side by side
 /// when wide and the list above the detail when narrow.
-@MainActor public final class AgentsPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, NSMenuDelegate,
+@MainActor public final class AgentsPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate,
                                               NSMenuItemValidation {
     public var onOpenFile: ((String, Int) -> Void)? { didSet { detail.onOpenFile = onOpenFile } }
     /// Switch to Worktree: makes this path Moka's active worktree.
@@ -97,7 +97,7 @@ import MokaGit
     private var settings: AppSettings
     let headerBox = ThemedView()
     let titleLabel = oneLineLabel(size: 13, weight: .semibold)
-    let countsLabel = oneLineLabel(size: 11, color: .secondaryLabelColor)
+    let countsLabel = oneLineLabel(size: 11, color: UI.secondaryText)
     private var countsAfterTitle: NSLayoutConstraint!
     private var countsAtEdge: NSLayoutConstraint!
     /// The sources filter: today's flat button, or a roast text button (see `AgentsPanel+Roast.swift`).
@@ -111,12 +111,10 @@ import MokaGit
     /// Recent / History, beside the search field.
     let listModeControl = QuietSegmentedControl(titles: ["Recent", "History"])
     private var expandedIDs: Set<UUID> = []
-    private let split = ThemedSplitView()
+    /// The list beside the conversation in a wide detached panel, above it in a narrow one.
+    let split = PaneSplitView(sideBySide: true, position: .first(320))
     let leftPane = ThemedView()
     private let rightPane = ThemedView()
-    private var listWidthPref: NSLayoutConstraint!
-    private var listHeightPref: NSLayoutConstraint!
-    private var didPositionSplit = false
     private var rows: [Row] = []
     /// A session's place among the listed idle sessions (most recent first); the roast card fades with it.
     private var idleIndex: [UUID: Int] = [:]
@@ -183,7 +181,7 @@ import MokaGit
     public var contextSessionID: UUID? { draftActive ? nil : selectedID }
     public var listPane: NSView { leftPane }
     public var detailPane: NSView { rightPane }
-    var isSideBySide: Bool { split.isVertical }
+    var isSideBySide: Bool { split.sideBySide }
     var listModeControlForTesting: QuietSegmentedControl { listModeControl }
     var headerText: String { countsLabel.stringValue }
     /// The section headers in display order (only the outside sessions have one).
@@ -235,7 +233,7 @@ import MokaGit
     static func sourcesTitle(_ s: SessionSources) -> String {
         let named: [(SessionSources, String)] = [(.mine, mineTitle), (.workflows, "Recipes"), (.outside, outsideTitle)]
         let on = named.filter { s.contains($0.0) }
-        return (on.count == 1 ? on[0].1 : "Blend") + " ▾"
+        return on.count == 1 ? on[0].1 : "Blend"
     }
 
     func applySourcesTitle() {
@@ -319,7 +317,7 @@ import MokaGit
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
         emptyLabel.stringValue = "No agent sessions yet.\nClick + to start one."
         emptyLabel.alignment = .center
-        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.textColor = UI.secondaryText
         emptyLabel.font = UI.Font.ui(UI.Font.body)
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -376,47 +374,15 @@ import MokaGit
             ])
             return
         }
-        split.isVertical = true
-        split.delegate = self
+        split.arrange(from: 760, beside: .init(.first(320), minimums: (220, 320), name: "agents.list"),
+                      stacked: .init(.first(260), minimums: (120, 260), name: "agents.list.stacked"))
+        split.setPanes(leftPane, rightPane)
         split.translatesAutoresizingMaskIntoConstraints = false
-        split.addArrangedSubview(leftPane)
-        split.addArrangedSubview(rightPane)
-        split.setHoldingPriority(.init(260), forSubviewAt: 0)
-        split.setHoldingPriority(.init(240), forSubviewAt: 1)
         addSubview(split)
-        listWidthPref = leftPane.widthAnchor.constraint(equalToConstant: 320); listWidthPref.priority = .init(400)
-        listHeightPref = leftPane.heightAnchor.constraint(equalToConstant: 260); listHeightPref.priority = .init(400)
         NSLayoutConstraint.activate([
             split.leadingAnchor.constraint(equalTo: leadingAnchor), split.trailingAnchor.constraint(equalTo: trailingAnchor),
             split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
-            listWidthPref,
         ])
-    }
-
-    public override func layout() {
-        super.layout()
-        // A wide detached panel puts the list beside the conversation, a narrow one above it.
-        guard !hosted else { return }
-        let wantVertical = bounds.width >= 760
-        guard bounds.width > 0, bounds.height > 0, split.isVertical != wantVertical || !didPositionSplit else { return }
-        didPositionSplit = true
-        split.isVertical = wantVertical
-        listWidthPref.isActive = wantVertical
-        listHeightPref.constant = max(160, min(300, bounds.height * 0.35))
-        listHeightPref.isActive = !wantVertical
-        split.adjustSubviews()
-        let target = wantVertical ? listWidthPref.constant : listHeightPref.constant
-        DispatchQueue.main.async { [weak self] in self?.split.setPosition(target, ofDividerAt: 0) }
-    }
-
-    public func splitViewDidResizeSubviews(_ notification: Notification) {
-        guard NSEvent.pressedMouseButtons != 0 else { return }
-        if split.isVertical, leftPane.frame.width > 150 { listWidthPref.constant = leftPane.frame.width }
-        if !split.isVertical, leftPane.frame.height > 100 { listHeightPref.constant = leftPane.frame.height }
-    }
-    public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { splitView.isVertical ? 220 : 120 }
-    public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-        splitView.isVertical ? splitView.bounds.width - 320 : splitView.bounds.height - 260
     }
 
     // MARK: Selection
@@ -576,7 +542,7 @@ import MokaGit
 
     private func draftCell() -> NSView {
         let icon = NSImageView(image: SessionFormat.symbol("square.and.pencil") ?? NSImage())
-        icon.contentTintColor = .secondaryLabelColor
+        icon.contentTintColor = UI.secondaryText
         icon.translatesAutoresizingMaskIntoConstraints = false
         let title = oneLineLabel(size: 13)
         title.font = NSFontManager.shared.convert(UI.Font.ui(13), toHaveTrait: .italicFontMask)
@@ -647,14 +613,30 @@ import MokaGit
     // MARK: Updates (throttled to 20 Hz per session)
 
     private func fire(_ id: UUID) {
-        if !manager.sessions.contains(where: { $0.id == id }) { changeThrottle.cancel(id) }
-        if id == selectedID { manager.markRead(id) }   // activity while visible is not "unread"
-        refreshRows(force: false)
-        if id == selectedID {
-            if manager.sessions.contains(where: { $0.id == id }) { detail.refresh() } else { selectedID = nil; detail.show(nil) }
-        }
+        let exists = manager.sessions.contains { $0.id == id }
+        if !exists { changeThrottle.cancel(id) }
         for d in detachedWindows where d.view.sessionID == id { d.view.refresh() }
+        if exists {
+            // An agent streams many times a second: nothing to render, and nothing read, while another tool is shown.
+            // Back on screen, the selected session may be the one that moved.
+            if onScreen.isOffScreen { onScreen.run { [weak self] in self?.refreshShown(detail: true) } }
+            else { refreshShown(detail: id == selectedID) }
+        } else {
+            refreshRows(force: false)
+            if id == selectedID { selectedID = nil; detail.show(nil) }
+        }
     }
+
+    private func refreshShown(detail showsDetail: Bool) {
+        refreshRows(force: false)
+        guard showsDetail, let id = selectedID, manager.sessions.contains(where: { $0.id == id }) else { return }
+        manager.markRead(id)   // activity while visible is not "unread"
+        detail.refresh()
+    }
+
+    private lazy var onScreen = OnScreenWork(self)
+    public override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); onScreen.viewChanged() }
+    public override func viewDidUnhide() { super.viewDidUnhide(); onScreen.viewChanged() }
 
     private func pending(_ r: AgentSessionRecord) -> PendingPermission? {
         guard r.status == .needsApproval else { return nil }
@@ -898,7 +880,7 @@ import MokaGit
 
     private func externalCell(_ e: ExternalSession) -> NSView {
         let icon = NSImageView(image: SessionFormat.symbol("terminal") ?? NSImage())
-        icon.contentTintColor = .secondaryLabelColor
+        icon.contentTintColor = UI.secondaryText
         icon.translatesAutoresizingMaskIntoConstraints = false
         let title = oneLineLabel(size: 13)
         title.stringValue = e.title
@@ -1040,7 +1022,7 @@ import MokaGit
 
     func rename(_ id: UUID) {
         guard let r = manager.sessions.first(where: { $0.id == id }) else { return }
-        let form = FormPanel(title: "Rename session", fields: [.text("Name", initial: r.title)], confirm: "Rename")
+        let form = FormPanel(title: "Rename Session", fields: [.text("Name", initial: r.title)], confirm: "Rename")
         form.begin(for: window) { [weak self] result in
             if let result { self?.manager.rename(r.id, to: result[0]) }
         }
@@ -1078,7 +1060,7 @@ import MokaGit
         alert.messageText = "Delete session “\(r.title)”?"
         alert.informativeText = conversationsOnly ? "The conversation and its transcript are removed."
             : Self.deleteMessage(branch: r.branch, inPlace: manager.isInPlace(r))
-        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         present(alert) { [weak self] resp in
             guard resp == .alertFirstButtonReturn, let self else { return }
@@ -1105,9 +1087,9 @@ import MokaGit
         if let presentAlert { presentAlert(alert, completion); return }
         presented = alert
         if let w = window {
-            alert.beginSheetModal(for: w) { [weak self] r in self?.presented = nil; completion(r) }
+            alert.beginInStyle(for: w) { [weak self] r in self?.presented = nil; completion(r) }
         } else {
-            let r = alert.runModal(); presented = nil; completion(r)
+            let r = alert.runInStyle(); presented = nil; completion(r)
         }
     }
 

@@ -111,6 +111,16 @@ final class TranscriptRoastTests: XCTestCase {
         }
     }
 
+    func testAnEditShowsOnlyItsChangedLines() {
+        func lines(_ old: String?, _ new: String) -> [String] { ToolItemView.diffLines(old: old, new: new, font: UI.Font.monoUI(12)).map(\.string) }
+        XCTAssertEqual(lines("a\nb\nc\nd\ne\n", "A\nb\nc\nd\nE\n"), ["− a", "+ A", "⋯", "− e", "+ E"])
+        XCTAssertEqual(lines("a\r\nb\r\n", "a\r\nB\r\n"), ["− b", "+ B"], "Windows line endings")
+        XCTAssertEqual(lines("a\nb", "a\nb\n"), [])
+        XCTAssertEqual(lines(nil, "a\nb\n"), ["+ a", "+ b"])
+        let counts = ToolItemView.counts(old: "a\nb\nc\nd\ne\n", new: "A\nb\nc\nd\n")
+        XCTAssertEqual([counts.added, counts.removed], [1, 2])
+    }
+
     /// Every theme renders the same Folio transcript; only the colours change.
     func testEveryThemeSharesTheFolioStyle() {
         for roast in [true, false] {

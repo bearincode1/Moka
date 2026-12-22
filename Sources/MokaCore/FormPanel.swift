@@ -95,7 +95,7 @@ public struct FormResult: Equatable {
         heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         messageLabel.stringValue = message
         messageLabel.font = UI.Font.ui(13)
-        messageLabel.textColor = .secondaryLabelColor
+        messageLabel.textColor = UI.secondaryText
         messageLabel.isHidden = message.isEmpty
         messageLabel.isSelectable = true
 
@@ -106,7 +106,7 @@ public struct FormResult: Equatable {
             if let label = f.label {
                 let l = NSTextField(labelWithString: label)
                 l.font = UI.Font.ui(12, .medium)
-                l.textColor = .secondaryLabelColor
+                l.textColor = UI.secondaryText
                 labels.append(l)
                 let col = NSStackView(views: [l, view])
                 col.orientation = .vertical; col.alignment = .leading; col.spacing = 6
@@ -291,16 +291,15 @@ public final class FieldSuggestBox: NSView {
     /// Called with the value the user picked from the suggestions.
     public var onPick: ((String) -> Void)?
 
-    public init(placeholder: String, suggestions: [String]) {
-        box = FieldTextBox(placeholder: placeholder)
+    public init(placeholder: String, suggestions: [String], compact: Bool = false) {
+        box = FieldTextBox(placeholder: placeholder, height: compact ? FieldStyle.compactHeight : FieldStyle.height)
         self.suggestions = suggestions
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         addSubview(box)
         chevron.isBordered = false
-        chevron.image = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: "Suggestions")?
-            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
-        chevron.contentTintColor = .secondaryLabelColor
+        chevron.image = FolioIconButton.glyph("chevron.up.chevron.down", size: 13, label: "Suggestions")
+        chevron.contentTintColor = UI.secondaryText
         chevron.target = self; chevron.action = #selector(showSuggestions)
         chevron.translatesAutoresizingMaskIntoConstraints = false
         chevron.isHidden = suggestions.isEmpty

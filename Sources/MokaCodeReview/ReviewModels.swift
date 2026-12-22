@@ -7,8 +7,14 @@ public enum FindingSeverity: String, Codable, Sendable, CaseIterable {
 
     public init(rawAIValue: String?) {
         let normalized = rawAIValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        self = normalized.flatMap { FindingSeverity(rawValue: $0) } ?? .unknown
+        self = normalized.flatMap { FindingSeverity(rawValue: $0) ?? Self.otherNames[$0] } ?? .unknown
     }
+
+    /// What agents call the severities when they use another scale's words.
+    private static let otherNames: [String: FindingSeverity] = [
+        "blocker": .critical, "major": .high, "severe": .high, "error": .high, "moderate": .medium, "warning": .medium,
+        "minor": .low, "trivial": .low, "nit": .info, "note": .info, "suggestion": .info, "informational": .info,
+    ]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
@@ -32,6 +38,17 @@ public enum FindingSeverity: String, Codable, Sendable, CaseIterable {
     }
 
     public var isHigh: Bool { self == .critical || self == .high }
+
+    /// Higher is more serious. A severity nobody understood counts like a low one.
+    var rank: Int {
+        switch self {
+        case .critical: return 4
+        case .high: return 3
+        case .medium: return 2
+        case .low, .unknown: return 1
+        case .info: return 0
+        }
+    }
 }
 
 public enum FindingCategory: String, Codable, Sendable, CaseIterable {
@@ -42,8 +59,14 @@ public enum FindingCategory: String, Codable, Sendable, CaseIterable {
 
     public init(rawAIValue: String?) {
         let normalized = rawAIValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        self = normalized.flatMap { FindingCategory(rawValue: $0) } ?? .unknown
+        self = normalized.flatMap { FindingCategory(rawValue: $0) ?? Self.otherNames[$0] } ?? .unknown
     }
+
+    private static let otherNames: [String: FindingCategory] = [
+        "bug": .correctness, "logic": .correctness, "regression": .correctness, "concurrency": .correctness, "reliability": .correctness,
+        "vulnerability": .security, "style": .maintainability, "readability": .maintainability, "design": .maintainability,
+        "test": .testing, "tests": .testing, "docs": .documentation, "ux": .usability, "accessibility": .usability,
+    ]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
@@ -75,7 +98,7 @@ public enum ReviewVerdict: String, Codable, Sendable {
 
     public init(rawAIValue: String?) {
         let normalized = rawAIValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            .replacingOccurrences(of: "-", with: "_")
+            .replacingOccurrences(of: #"[-\s]+"#, with: "_", options: .regularExpression)
         self = normalized.flatMap { ReviewVerdict(rawValue: $0) } ?? .unknown
     }
 
@@ -126,13 +149,30 @@ public enum FindingStatus: String, Codable, Sendable {
     }
 }
 
-/// One finding from the agent, after validation. `anchored` findings point at a head-side line that exists in the diff.
+/// What the second check of a finding came to. Refuted findings are dropped, so they need no word here.
+public enum FindingCheck: String, Codable, Sendable {
+    /// The check quoted the code that proves the finding.
+    case confirmed
+    /// The repository neither proves nor disproves it; its severity was lowered.
+    case unproven
+}
+
+/// How a finding relates to the last review of the same request.
+public enum FindingHistory: String, Codable, Sendable {
+    case new, stillPresent = "still_present"
+}
+
+/// One finding from the agent, after validation. `anchored` findings point at a line of the diff: a head-side line, and
+/// for removed code also the base-side one.
 public struct ReviewFinding: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var file: String
     public var line: Int
     /// First line of the range the finding covers, when it covers more than one.
     public var startLine: Int?
+    /// The base version's line, for a finding about removed code. `line` is then the head-side line next to the removal,
+    /// where the finding is shown; a comment is posted on the removed line itself.
+    public var oldLine: Int?
     public var title: String
     public var comment: String
     public var rationale: String
@@ -144,6 +184,15 @@ public struct ReviewFinding: Codable, Hashable, Identifiable, Sendable {
     public var anchored: Bool
     public var status: FindingStatus
     public var postError: String?
+    /// The code on `line` when the finding was made. It recognises the finding after the lines move. Nil for findings
+    /// stored before this was recorded and for unanchored ones.
+    public var lineText: String?
+    /// What a second look at the finding came to; nil when it had none or gave no answer.
+    public var check: FindingCheck?
+    /// The code the check quotes, as "path:line  code".
+    public var evidence: String?
+    /// Nil in a request's first review.
+    public var history: FindingHistory?
 
     public init(id: String, file: String, line: Int, startLine: Int? = nil, title: String, comment: String,
                 rationale: String, nextAction: String, severity: FindingSeverity, category: FindingCategory,
@@ -158,53 +207,11 @@ public struct ReviewFinding: Codable, Hashable, Identifiable, Sendable {
 
     public var isPostable: Bool { anchored && (status == .accepted || status == .edited) }
     public var locationLabel: String {
+        if let oldLine { return "\(file):\(oldLine) (removed)" }
         if let start = startLine, start < line { return "\(file):\(start)–\(line)" }
         return "\(file):\(line)"
     }
     public var heading: String { title.isEmpty ? comment : title }
-}
-
-/// Colours shared by the review surfaces, so the tool window and the editor cards agree.
-public enum ReviewColors {
-    public static func severity(_ s: FindingSeverity) -> NSColor {
-        switch s {
-        case .critical, .high: return .systemRed
-        case .medium: return .systemOrange
-        case .low: return .systemYellow
-        case .info: return .secondaryLabelColor
-        case .unknown: return .tertiaryLabelColor
-        }
-    }
-
-    public static func readiness(_ r: ScorecardReadiness) -> NSColor {
-        switch r {
-        case .ready: return .systemGreen
-        case .waiting: return .systemYellow
-        case .warnings, .needsAttention: return .systemOrange
-        case .needsChanges: return .systemRed
-        case .unavailable: return .secondaryLabelColor
-        }
-    }
-
-    public static func level(_ l: MonitorLevel) -> NSColor {
-        switch l {
-        case .low: return .systemGreen
-        case .medium: return .systemOrange
-        case .high: return .systemRed
-        case .waiting: return .systemYellow
-        case .unavailable: return .secondaryLabelColor
-        }
-    }
-
-    public static func risk(_ value: Int) -> NSColor {
-        switch value {
-        case ..<13: return .systemGreen
-        case ..<38: return .systemYellow
-        case ..<63: return .systemOrange
-        case ..<88: return .systemRed
-        default: return .systemPurple
-        }
-    }
 }
 
 public struct ReviewSummary: Codable, Hashable, Sendable {
@@ -235,6 +242,29 @@ public struct ReviewCoverage: Codable, Hashable, Sendable {
     public var failedBatches: [String]
     public var additions: Int
     public var deletions: Int
+
+    // Why a file was skipped.
+    static let binary = "binary file"
+    static let noTextualChanges = "no textual changes"
+    static let tooLarge = "diff too large"
+    static let lockFile = "lock file"
+    static let generated = "generated file"
+    static let vendored = "third-party code"
+    /// Files with nothing to read, or that nobody wrote by hand: leaving them out is no gap in the review.
+    private static let expected: Set<String> = [noTextualChanges, lockFile, generated, vendored]
+
+    /// "big.swift (diff too large), logo.png (binary file) and 2 more": the files with why, for one sentence.
+    public static func list(_ skipped: [Skipped], limit: Int = 3) -> String {
+        let named = skipped.prefix(limit).map { "\($0.path) (\($0.reason))" }.joined(separator: ", ")
+        return skipped.count > limit ? named + " and \(skipped.count - limit) more" : named
+    }
+
+    /// The skipped files that have changes somebody should have read. A changed file mode or a plain rename has none, and
+    /// lock files, generated files and third-party code are left out on purpose.
+    public var unread: [Skipped] { skipped.filter { !Self.expected.contains($0.reason) } }
+    /// Whether the reviewer saw every change: no failed batch, no unread file. Only then does "no findings" mean that
+    /// there was nothing to find.
+    public var isComplete: Bool { failedBatches.isEmpty && unread.isEmpty }
 
     public init(totalFiles: Int, reviewedFiles: Int, skipped: [Skipped] = [], failedBatches: [String] = [],
                 additions: Int = 0, deletions: Int = 0) {
@@ -272,6 +302,10 @@ public struct ReviewRunMetadata: Codable, Hashable, Sendable {
     /// Whether the reviewer read anything in the repository beyond the diff. Nil for reviews stored before this
     /// was recorded.
     public var repositoryAccess: Bool?
+    /// How picky the review was (`ReviewLevel`). Nil for reviews stored before this was recorded.
+    public var level: String?
+    /// The revision the review before this one read, when this one read only what changed since.
+    public var since: String?
 
     public init(runID: String, profileID: String, profileName: String, startedAt: Date, completedAt: Date,
                 batchCount: Int, contextMode: String, inputCharacters: Int, model: String? = nil,
@@ -301,6 +335,11 @@ public struct StoredReview: Codable, Hashable, Sendable {
     public var stats: ReviewDiffStats
     public var run: ReviewRunMetadata
     public var ciStatus: String?
+    /// Findings of earlier reviews the user dismissed or posted and this one does not report: remembered so they keep
+    /// their state if the agent brings them up again.
+    public var settled: [ReviewFinding]?
+    /// Findings of the last review that this one found fixed.
+    public var fixed: [ReviewFinding]?
 
     /// The reviewer read nothing beyond the diff: its findings rest on the changed lines alone.
     public var isDiffOnly: Bool { run.repositoryAccess == false }
@@ -314,6 +353,15 @@ public struct StoredReview: Codable, Hashable, Sendable {
     }
 
     public static func key(provider: String, number: Int) -> String { "\(provider)|\(number)" }
+
+    /// The verdict the findings support now. The agent gave its own before findings were checked, filtered and dismissed,
+    /// so it only counts when it says that the review could not be completed.
+    public var verdict: ReviewVerdict {
+        let open = findings.filter { $0.status != .rejected && !$0.isManual && $0.severity != .info }
+        if open.contains(where: \.severity.isHigh) { return .needsChanges }
+        if !open.isEmpty { return .needsAttention }
+        return coverage.isComplete && summary.verdict != .incomplete ? .clear : .incomplete
+    }
 
     /// The agent's risk band as a word.
     public var riskLabel: String {

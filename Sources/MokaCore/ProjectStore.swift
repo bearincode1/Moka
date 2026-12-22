@@ -18,6 +18,8 @@ public struct WorktreeState: Codable, Equatable, Sendable {
     public var cursorOffsets: [String: Int] = [:] // path -> utf16 offset
     public var expandedFolders: [String] = []
     public var terminalCount: Int = 1
+    /// How the editor was divided; nil in states saved before splits were kept.
+    public var editorPanes: PaneTabs? = nil
     public init() {}
 }
 
@@ -28,6 +30,8 @@ public struct ProjectState: Codable, Equatable, Sendable {
     public var structureExpanded: Bool?
     public var sidebarWidth: Double = 260
     public var terminalHeight: Double = 220
+    /// The bottom dock's height for each tool the user has resized it for, by tool name.
+    public var bottomHeights: [String: Double]? = nil
     public var terminalVisible: Bool = false
     public var windowFrame: String? = nil
     public init() {}

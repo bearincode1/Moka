@@ -51,11 +51,41 @@ public enum MarkdownRenderer {
     }
     static let pillGap: CGFloat = 6
 
+    /// The blocks of one text that is rendered again as it grows. Tables are left out: their cells share a table object.
+    final class BlockCache {
+        private var font: NSFont?, codeFont: NSFont?
+        private var known: [String: NSAttributedString] = [:]
+        private var used: [String: NSAttributedString] = [:]
+        private(set) var rendered = 0
+
+        fileprivate func begin(font: NSFont, codeFont: NSFont) {
+            if font != self.font || codeFont != self.codeFont { known = [:] }
+            self.font = font; self.codeFont = codeFont
+        }
+        /// Only the blocks still in the text stay.
+        fileprivate func end() { known = used; used = [:] }
+
+        fileprivate func block(_ key: String, _ make: () -> NSMutableAttributedString) -> NSMutableAttributedString {
+            let block = known[key] ?? used[key] ?? { rendered += 1; return NSAttributedString(attributedString: make()) }()
+            used[key] = block
+            return NSMutableAttributedString(attributedString: block)
+        }
+    }
+
     public static func render(_ md: String, font: NSFont, codeFont: NSFont) -> NSAttributedString {
+        render(md, font: font, codeFont: codeFont, blocks: nil)
+    }
+
+    static func render(_ md: String, font: NSFont, codeFont: NSFont, blocks: BlockCache?) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let codeFont = NSFont(descriptor: codeFont.fontDescriptor, size: max(10, font.pointSize - 1)) ?? codeFont
         var prev: Kind?
         let r = Renderer(font: font, codeFont: codeFont)
+        blocks?.begin(font: font, codeFont: codeFont)
+        defer { blocks?.end() }
+        func cached(_ key: String, _ make: () -> NSMutableAttributedString) -> NSMutableAttributedString {
+            blocks?.block(key, make) ?? make()
+        }
 
         func block(_ s: NSMutableAttributedString, _ kind: Kind) {
             guard s.length > 0 else { return }
@@ -95,12 +125,13 @@ public enum MarkdownRenderer {
 
         func flushItem() {
             guard let it = item else { return }
-            block(r.listItem(marker: it.marker, text: it.text, level: it.level), .list)
+            block(cached("l\(it.level) \(it.marker) \(it.text)") { r.listItem(marker: it.marker, text: it.text, level: it.level) }, .list)
             item = nil
         }
         func flushParagraph() {
             guard !paragraph.isEmpty else { return }
-            block(r.paragraph(paragraph.joined(separator: "\n")), .paragraph)
+            let text = paragraph.joined(separator: "\n")
+            block(cached("p" + text) { r.paragraph(text) }, .paragraph)
             paragraph = []
         }
         func flushAll() { flushParagraph(); flushItem() }
@@ -115,12 +146,13 @@ public enum MarkdownRenderer {
                 var code: [String] = []
                 i += 1
                 while i < lines.count, !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(fence) { code.append(lines[i]); i += 1 }
-                block(r.codeBlock(code.joined(separator: "\n"), tag: tag), .code)
+                let text = code.joined(separator: "\n")
+                block(cached("c\(tag)\n\(text)") { r.codeBlock(text, tag: tag) }, .code)
             } else if trimmed.isEmpty {
                 flushAll()
             } else if trimmed.hasPrefix("#"), let h = heading(trimmed) {
                 flushAll()
-                block(r.heading(h.text, level: h.level), .heading)
+                block(cached("h\(h.level) \(h.text)") { r.heading(h.text, level: h.level) }, .heading)
             } else if trimmed.hasPrefix(">") {
                 flushAll()
                 var q: [String] = []

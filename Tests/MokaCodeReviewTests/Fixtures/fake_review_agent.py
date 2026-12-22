@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Minimal ACP agent for code-review tests. Usage: fake_review_agent.py <scenario>
 Scenarios: review (returns a review object), write (tries to write a file first),
-models (advertises models and reports the one in use), silent (never answers the prompt)."""
+models (advertises models and reports the one in use), read-files (reads two files through the client),
+silent (never answers the prompt)."""
 import json
 import os
 import sys
@@ -125,6 +126,10 @@ while True:
             chunk("caps " + json.dumps(caps.get("fs") or {}))
         if scenario == "models":
             chunk("model " + current_model)
+        if scenario == "read-files":
+            for name in [".env", "a.txt"]:
+                resp = call_client("fs/read_text_file", {"sessionId": "s1", "path": os.path.join(cwd, name)})
+                chunk("<" + name + ": " + ((resp.get("result") or {}).get("content") or "refused") + ">")
         chunk(json.dumps(REVIEW))
         respond(rid, {"stopReason": "end_turn"})
     elif method == "session/cancel":

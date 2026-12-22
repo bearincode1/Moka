@@ -12,4 +12,10 @@ protocol SQLEditorHost: NSView {
     var onTextChange: (() -> Void)? { get set }
     func applySettings(_ settings: AppSettings)
     func focusEditor()
+    /// Marks the lines of the statement at the cursor, the one ⌘↩ runs.
+    var marksStatement: Bool { get set }
+    var statementMark: NSRange? { get }
+    var errorMark: NSRange? { get }
+    /// Underlines where a statement failed, until the text changes; nil takes the mark away.
+    func markError(_ error: (range: NSRange, message: String)?)
 }

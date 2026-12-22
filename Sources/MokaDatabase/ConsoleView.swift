@@ -44,34 +44,46 @@ public enum SQLReformat {
 
 /// One SQL console: editor + run controls + results grid + status line.
 @MainActor
-final class ConsoleView: NSView, NSMenuDelegate {
+final class ConsoleView: NSView, DatabaseTabContent {
     let service: DatabaseService
     private(set) var connectionID: UUID?
     private(set) var database: String?
     private var settings: AppSettings
+    /// This console's own session: its schema, its transaction and its running query are nobody else's.
+    private let session: ConsoleSession
 
     private let editor: SQLEditorHost
-    private let grid = ResultsGridView()
+    private lazy var results = ResultsPane(makeGrid: { [unowned self] in self.makeGrid() })
     let outputLog = OutputLog()
-    private let outputView = OutputView()
-    private let resultTabs = FolioTabStrip(titles: ["Results", "Output"])
-    private let resultsPane = ThemedView()
     private let connPopup = FlatMenuButton(tip: "Connection")
     private let dbPopup = FlatMenuButton(tip: "Database")
     private lazy var runButton = FolioIconButton(symbol: "play.fill", tip: "Run statement (⌘↩)", target: self, action: #selector(runStatement))
     private lazy var runAllButton = FolioIconButton(symbol: "forward.fill", tip: "Run script (⌥⌘↩)", target: self, action: #selector(runScript))
     private lazy var cancelButton = FolioIconButton(symbol: "stop.fill", tip: "Cancel", target: self, action: #selector(cancel))
-    private lazy var headerHeight = headerBox.heightAnchor.constraint(equalToConstant: FolioTool.tabHeaderHeight)
+    private let commitPopup = FlatMenuButton(tip: "Commit Mode")
+    private lazy var commitButton = FolioIconButton(symbol: "checkmark", tip: "Commit", target: self, action: #selector(commitTapped))
+    private lazy var rollbackButton = FolioIconButton(symbol: "arrow.uturn.backward", tip: "Roll Back", target: self, action: #selector(rollbackTapped))
     private let headerBox = ThemedView()
-    private lazy var historyButton = FolioIconButton(symbol: "clock.arrow.circlepath", tip: "History", target: self, action: #selector(showHistory(_:)))
+    private let header = FlowRow(spacing: 4)
+    var headerForTesting: FlowRow { header }
+    private lazy var explainButton = FolioIconButton(symbol: "list.bullet.indent", tip: "Explain Plan", target: self, action: #selector(explainTapped))
+    private lazy var historyButton = FolioIconButton(symbol: "clock.arrow.circlepath", tip: "History", target: self, action: #selector(showHistory))
     private let limitBox = FlatTextBox(placeholder: "500")
     private var limitField: NSTextField { limitBox.field }
     private let statusLabel = NSTextField(labelWithString: "")
-    private let split = ThemedSplitView()
+    private let transactionLabel = NSTextField(labelWithString: "Open transaction")
+    private let split = PaneSplitView(sideBySide: false, position: .fraction(0.4))
     private var runTask: Task<Void, Never>?
-    private var running = false { didSet { updateRunButtons() } }
+    private var analysis: Task<Void, Never>?
+    private var running = false { didSet { if !running { cancelling = false; runningWrite = false }; updateRunButtons(); updateTransaction() } }
+    /// The running script changes data.
+    private var runningWrite = false
+    /// A cancel was sent for the running query.
+    private var cancelling = false
     var onSelectionChange: (() -> Void)?
     var handlesKeyboardShortcuts: (() -> Bool)?
+    /// Shows the rows of a table that meet a condition (a followed key).
+    var onOpenTable: ((TableSource, String) -> Void)?
     var sqlText: String { editor.sqlText }
 
     var selectionAttachment: Attachment? {
@@ -90,13 +102,16 @@ final class ConsoleView: NSView, NSMenuDelegate {
     @objc private func selectionChanged() { onSelectionChange?() }
 
     var onTitleChange: ((String) -> Void)?
-    /// Persistent console file (DataGrip-style). nil for throwaway consoles (e.g. "Open Table Data").
+    /// Persistent console file (DataGrip-style). nil while a generated query (e.g. a DDL) is as it was opened.
     private(set) var consoleFile: ConsoleFile?
     /// Called after the console is written to disk (the Consoles list refreshes its edit times).
     var onSaved: (() -> Void)?
+    /// Gives a console without a file one, at the user's first edit: what the user types is always kept.
+    var makeFile: ((ConsoleView) -> ConsoleFile?)?
     private var fileStore: ConsoleFileStore?
     private var saveTask: Task<Void, Never>?
 
+    var tabSymbol: String { "terminal" }
     var title: String {
         if let f = consoleFile { return database.map { "\(f.name) · \($0)" } ?? f.name }
         let name = connectionID.flatMap { service.store.connection(id: $0)?.name } ?? "Console"
@@ -107,19 +122,22 @@ final class ConsoleView: NSView, NSMenuDelegate {
     func attach(file: ConsoleFile, store: ConsoleFileStore) {
         consoleFile = file
         fileStore = store
-        NotificationCenter.default.addObserver(self, selector: #selector(sqlChanged), name: NSText.didChangeNotification, object: editor.sqlTextView)
         onTitleChange?(title)
     }
 
     func renamed(to file: ConsoleFile) { consoleFile = file; onTitleChange?(title) }
     /// The file is being deleted: stop auto-saving into it.
-    func detachWithoutSaving() { saveTask?.cancel(); consoleFile = nil; fileStore = nil }
+    func detachWithoutSaving() { saveTask?.cancel(); consoleFile = nil; fileStore = nil; makeFile = nil }
 
     /// True when the text or schema changed since the file was loaded or last written: only then does `saveNow` write, so a
     /// host that closes with an untouched buffer never overwrites edits made to the same console in another host.
     private var dirty = false
 
-    @objc private func sqlChanged() { dirty = true; scheduleSave() }
+    @objc private func sqlChanged() {
+        if consoleFile == nil, let file = makeFile?(self) { attach(file: file, store: service.store.consoleFiles) }
+        dirty = true
+        scheduleSave()
+    }
 
     private func scheduleSave() {
         guard consoleFile != nil else { return }
@@ -136,7 +154,22 @@ final class ConsoleView: NSView, NSMenuDelegate {
         guard dirty, let f = consoleFile, let store = fileStore else { return }
         dirty = false
         store.save(f, sql: editor.sqlText, database: database)
+        NotificationCenter.default.post(name: Self.saved, object: self)
         onSaved?()
+    }
+
+    private static let saved = Notification.Name("MokaDatabaseConsoleSaved")
+    /// The same console is open in the tool and in the Database window: both show what was typed last, so neither
+    /// writes an older text over it.
+    @objc private func savedElsewhere(_ n: Notification) {
+        guard let other = n.object as? ConsoleView, other !== self, let url = consoleFile?.url, other.consoleFile?.url == url,
+              !dirty, other.sqlText != sqlText else { return }
+        let selection = editor.sqlSelection
+        editor.sqlText = other.sqlText
+        let length = (other.sqlText as NSString).length
+        editor.sqlTextView.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
+        saveTask?.cancel()
+        dirty = false
     }
 
     init(service: DatabaseService, settings: AppSettings, connectionID: UUID?, database: String?, initialSQL: String = "") {
@@ -144,57 +177,64 @@ final class ConsoleView: NSView, NSMenuDelegate {
         self.settings = settings
         self.connectionID = connectionID
         self.database = database
+        self.session = ConsoleSession(service: service)
         self.editor = ConsoleView.makeEditor(settings: settings)
         super.init(frame: .zero)
         setup()
+        session.onNotice = { [weak self] in self?.logOutput(.info($0)) }
         editor.sqlText = initialSQL
+        editor.marksStatement = true
         reloadConnections()
         wireCompletion()
         for name in [NSTextView.didChangeSelectionNotification, NSText.didChangeNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged), name: name, object: editor.sqlTextView)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(savedElsewhere), name: Self.saved, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sqlChanged), name: NSText.didChangeNotification, object: editor.sqlTextView)
     }
     required init?(coder: NSCoder) { fatalError() }
 
     private func updateRunButtons() {
         runButton.isEnabled = !running; runAllButton.isEnabled = !running; cancelButton.isEnabled = running
+        explainButton.isEnabled = !running
         // Template Folio glyphs tinted from the theme: run in meadow, cancel in poppy while a query runs.
         runButton.tint = { $0.meadow }; runAllButton.tint = { $0.meadow }
         cancelButton.tint = running ? { $0.poppy } : nil
     }
 
+    // MARK: Test hooks
+
     /// The run / cancel buttons that are showing (one run, one cancel; run owns ⌘↩).
     var visibleRunButtonsForTesting: [NSButton] { [runButton, cancelButton].filter { !$0.isHidden } }
     /// How many visible run buttons bind ⌘↩ (must be one).
     var keyEquivalentOwnersForTesting: Int { visibleRunButtonsForTesting.filter { $0.keyEquivalent == "\r" }.count }
-
     var sqlTextViewForTesting: NSTextView { editor.sqlTextView }
+    var errorMarkForTesting: String? { editor.errorMark.map { (editor.sqlText as NSString).substring(with: $0) + "@\($0.location)" } }
+    var statementMarkForTesting: String? { editor.statementMark.map { (editor.sqlText as NSString).substring(with: $0) } }
     var runScriptButtonForTesting: NSButton { runAllButton }
-    private let copyLoginButton = NSButton(title: "Copy `vault login`", target: nil, action: nil)
     func copyLoginForTesting() { copyVaultLogin() }
     var copyLoginVisibleForTesting: Bool { !copyLoginButton.isHidden }
     var statusTextForTesting: String { statusLabel.stringValue }
-    var selectedResultsTabForTesting: String { resultTabs.selectedIndex == 0 ? "Results" : "Output" }
+    var selectedResultsTabForTesting: String { results.showsOutput ? "Output" : "Results" }
+    var resultTitlesForTesting: [String] { results.titlesForTesting }
+    var gridForTesting: ResultsGridView { results.currentGrid }
     var outputTextsForTesting: [String] { outputLog.entries.map(\.text) }
-    func waitForRunForTesting() async { await runTask?.value }
+    func waitForRunForTesting() async { await runTask?.value; await analysis?.value }
     func cancelForTesting() { cancel() }
-    func showOutputForTesting() { showOutputTab() }
-    func clearOutputForTesting() { outputView.clearButtonForTesting.performClick(nil) }
-    func clickOutputEntryForTesting(_ i: Int) { outputView.clickEntryForTesting(i) }
+    func showOutputForTesting() { results.selectOutput() }
+    func clearOutputForTesting() { results.output.clearButtonForTesting.performClick(nil) }
+    func clickOutputEntryForTesting(_ i: Int) { results.output.clickEntryForTesting(i) }
+    var selectedDatabaseForTesting: String? { dbPopup.selectedObject as? String }
+    var transactionButtonsShownForTesting: Bool { !commitButton.isHidden && !rollbackButton.isHidden }
+    var commitModeShownForTesting: Bool { !commitPopup.isHidden }
+    var splitForTesting: PaneSplitView { split }
 
     // MARK: Output
 
     /// Appends to the output log and refreshes the Output tab. Main actor only.
     private func logOutput(_ e: RunEvent) {
         outputLog.append(e)
-        outputView.reload(outputLog)
-    }
-
-    private func showOutputTab() { resultTabs.select(1, notify: true) }
-
-    private func showResultsPane(_ index: Int) {
-        grid.isHidden = index != 0
-        outputView.isHidden = index != 1
+        results.output.reload(outputLog)
     }
 
     /// Selects the statement in the editor when its text is still there.
@@ -230,91 +270,77 @@ final class ConsoleView: NSView, NSMenuDelegate {
     }
     var focusIsInsideForTesting: Bool { focusIsInside }
 
+    // MARK: Layout
+
+    private lazy var copyLoginButton = RoastButton.folio("Copy `vault login`", .secondary, compact: true, target: self, action: #selector(copyVaultLogin))
+
     private func setup() {
         runAllButton.keyEquivalent = "\r"; runAllButton.keyEquivalentModifierMask = [.command, .option]
         runButton.keyEquivalent = "\r"; runButton.keyEquivalentModifierMask = [.command]
         updateRunButtons()
         connPopup.onSelect = { [weak self] _ in self?.connectionChanged() }
         dbPopup.onSelect = { [weak self] _ in self?.databaseChanged() }
+        commitPopup.setItems(CommitMode.allCases.map { ($0.title, $0) })
+        commitPopup.onSelect = { [weak self] i in self?.commitModePicked(CommitMode.allCases[i]) }
         limitField.alignment = .right
         limitField.stringValue = "500"
         limitBox.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        limitBox.toolTip = "Most rows a query loads"
         let limitLabel = NSTextField(labelWithString: "Limit")
         limitLabel.font = UI.Font.ui(13)
         limitLabel.textColor = DBChrome.secondary
-        limitLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let header = NSStackView(views: [connPopup, dbPopup, runButton, runAllButton, cancelButton, historyButton, spacer, limitLabel, limitBox])
-        header.orientation = .horizontal
-        header.spacing = 4
-        header.setCustomSpacing(10, after: dbPopup)
-        header.edgeInsets = NSEdgeInsets(top: 3, left: 12, bottom: 3, right: 12)
-        header.translatesAutoresizingMaskIntoConstraints = false
+        let limit = NSStackView(views: [limitLabel, limitBox])
+        limit.spacing = 6
+        // What does not fit goes on to a second line, so a narrow console still has every button.
+        header.setViews([connPopup, dbPopup, runButton, runAllButton, cancelButton, explainButton, commitPopup, commitButton, rollbackButton,
+                         historyButton, limit])
         headerBox.bottomBorder = true
         headerBox.translatesAutoresizingMaskIntoConstraints = false
         headerBox.addSubview(header)
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: headerBox.topAnchor), header.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor),
-            header.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor), header.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor),
-            headerHeight,
+            header.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 5),
+            header.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -5),
+            header.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 12),
+            header.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -12),
         ])
 
-        statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.font = UI.Font.ui(12)
-        statusLabel.textColor = DBChrome.secondary
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
         let statusBox = ThemedView()
         statusBox.topBorder = true
         statusBox.translatesAutoresizingMaskIntoConstraints = false
-        statusBox.addSubview(statusLabel)
-        copyLoginButton.isBordered = false
-        copyLoginButton.font = UI.Font.ui(12)
-        copyLoginButton.contentTintColor = DBChrome.poppy
-        copyLoginButton.target = self; copyLoginButton.action = #selector(copyVaultLogin)
-        copyLoginButton.isHidden = true
-        copyLoginButton.setContentHuggingPriority(.required, for: .horizontal)
-        copyLoginButton.translatesAutoresizingMaskIntoConstraints = false
-        statusBox.addSubview(copyLoginButton)
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.font = UI.Font.ui(12)
+        statusLabel.textColor = DBChrome.secondary
         statusLabel.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        transactionLabel.font = UI.Font.ui(12)
+        transactionLabel.textColor = DBChrome.gold
+        transactionLabel.toolTip = "Changes in this console are not committed yet"
+        copyLoginButton.isHidden = true
+        let status = NSStackView(views: [statusLabel, copyLoginButton, transactionLabel])
+        status.orientation = .horizontal
+        status.spacing = 8
+        status.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        status.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        status.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.setContentHuggingPriority(.init(1), for: .horizontal)
+        statusBox.addSubview(status)
         NSLayoutConstraint.activate([
-            copyLoginButton.trailingAnchor.constraint(equalTo: statusBox.trailingAnchor, constant: -10),
-            copyLoginButton.centerYAnchor.constraint(equalTo: statusBox.centerYAnchor),
-            statusLabel.leadingAnchor.constraint(equalTo: statusBox.leadingAnchor, constant: 10),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: copyLoginButton.leadingAnchor, constant: -8),
-            statusLabel.centerYAnchor.constraint(equalTo: statusBox.centerYAnchor),
+            status.leadingAnchor.constraint(equalTo: statusBox.leadingAnchor), status.trailingAnchor.constraint(equalTo: statusBox.trailingAnchor),
+            status.centerYAnchor.constraint(equalTo: statusBox.centerYAnchor),
             statusBox.heightAnchor.constraint(equalToConstant: UI.Control.small),
         ])
 
-        split.isVertical = false
-        split.dividerStyle = .thin
-        split.translatesAutoresizingMaskIntoConstraints = false
-        editor.translatesAutoresizingMaskIntoConstraints = false
-        grid.translatesAutoresizingMaskIntoConstraints = false
-        resultsPane.translatesAutoresizingMaskIntoConstraints = false
-        resultTabs.translatesAutoresizingMaskIntoConstraints = false
-        outputView.translatesAutoresizingMaskIntoConstraints = false
-        outputView.isHidden = true
-        resultsPane.addSubview(grid); resultsPane.addSubview(outputView); resultsPane.addSubview(resultTabs)
-        NSLayoutConstraint.activate([
-            resultTabs.topAnchor.constraint(equalTo: resultsPane.topAnchor), resultTabs.leadingAnchor.constraint(equalTo: resultsPane.leadingAnchor),
-            resultTabs.trailingAnchor.constraint(equalTo: resultsPane.trailingAnchor),
-            grid.topAnchor.constraint(equalTo: resultTabs.bottomAnchor), grid.bottomAnchor.constraint(equalTo: resultsPane.bottomAnchor),
-            grid.leadingAnchor.constraint(equalTo: resultsPane.leadingAnchor), grid.trailingAnchor.constraint(equalTo: resultsPane.trailingAnchor),
-            outputView.topAnchor.constraint(equalTo: resultTabs.bottomAnchor), outputView.bottomAnchor.constraint(equalTo: resultsPane.bottomAnchor),
-            outputView.leadingAnchor.constraint(equalTo: resultsPane.leadingAnchor), outputView.trailingAnchor.constraint(equalTo: resultsPane.trailingAnchor),
-        ])
-        resultTabs.onSelect = { [weak self] i in self?.showResultsPane(i) }
-        outputView.onSelectStatement = { [weak self] sql in self?.selectStatementInEditor(sql) }
-        outputView.onClear = { [weak self] in
+        results.onShow = { [weak self] in self?.connectResults() }
+        results.output.onSelectStatement = { [weak self] sql in self?.selectStatementInEditor(sql) }
+        results.output.onClear = { [weak self] in
             guard let self else { return }
-            self.outputLog.clear(); self.outputView.reload(self.outputLog)
+            self.outputLog.clear(); self.results.output.reload(self.outputLog)
         }
-        split.addArrangedSubview(editor)
-        split.addArrangedSubview(resultsPane)
-        editor.heightAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
-        resultsPane.heightAnchor.constraint(greaterThanOrEqualToConstant: 80 + UI.Control.header).isActive = true
+        split.translatesAutoresizingMaskIntoConstraints = false
+        split.minimums = (80, 80 + UI.Control.header)
+        split.position = .fraction(DatabaseLayout.editorShare)
+        split.onUserMove = { if case .fraction(let f) = $0 { DatabaseLayout.editorShare = f } }
+        split.setPanes(editor, results)
         addSubview(headerBox); addSubview(split); addSubview(statusBox)
         NSLayoutConstraint.activate([
             headerBox.topAnchor.constraint(equalTo: topAnchor), headerBox.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -324,32 +350,28 @@ final class ConsoleView: NSView, NSMenuDelegate {
             statusBox.leadingAnchor.constraint(equalTo: leadingAnchor), statusBox.trailingAnchor.constraint(equalTo: trailingAnchor),
             statusBox.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        updateTransaction()
+        setStatus("Ready. ⌘↩ runs the statement under the cursor, ⌥⌘↩ runs the whole script.", error: false)
+    }
+
+    private func makeGrid() -> ResultsGridView {
+        let grid = ResultsGridView()
         grid.applySettings(settings)
         grid.submitHandler = { [weak self] statements in
-            guard let self, let id = self.connectionID else { throw DatabaseError.notConnected }
-            let conn = try await self.service.connection(for: id)
-            return try await TableEditExecutor.submit(statements, on: conn)
+            guard let self else { throw DatabaseError.notConnected }
+            return try await self.submit(statements)
         }
-        grid.onSubmitted = { [weak self] report in self?.submitted(report) }
-        setStatus("Ready. ⌘↩ runs the statement under the cursor, ⌥⌘↩ runs the whole script.", error: false)
+        grid.onSubmitted = { [weak self, weak grid] report in if let grid { self?.submitted(report, in: grid) } }
+        return grid
     }
 
     func applySettings(_ s: AppSettings) {
         settings = s
         editor.applySettings(s)
-        grid.applySettings(s)
+        results.grids.forEach { $0.applySettings(s) }
     }
 
     func focusEditor() { editor.focusEditor() }
-
-    override func layout() {
-        super.layout()
-        if split.subviews.count == 2, !didSetDivider, bounds.height > 100 {
-            didSetDivider = true
-            split.setPosition(bounds.height * 0.4, ofDividerAt: 0)
-        }
-    }
-    private var didSetDivider = false
 
     // MARK: Editor factory
 
@@ -359,16 +381,22 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     // MARK: Connections
 
+    private var config: ConnectionConfig? { connectionID.flatMap { service.store.connection(id: $0) } }
+
     func reloadConnections() {
         let conns = service.store.connections
         var items: [(title: String, object: Any?)] = conns.map { ($0.name, $0.id) }
-        if conns.isEmpty { items = [("No connections", nil)] }
+        // A console whose connection was deleted is not moved to another server: the user says which one it is for now.
+        if let id = connectionID, !conns.contains(where: { $0.id == id }) { connectionID = nil; lostConnection = true }
+        if connectionID == nil, !lostConnection { connectionID = conns.first?.id }
+        if connectionID == nil { items.insert((conns.isEmpty ? "No connections" : "No connection", nil), at: 0) }
         connPopup.setItems(items)
-        if let id = connectionID, let i = conns.firstIndex(where: { $0.id == id }) { connPopup.select(i) }
-        else if let first = conns.first { connectionID = first.id; connPopup.select(0) }
-        else { connectionID = nil }
+        connPopup.select(items.firstIndex { ($0.object as? UUID) == connectionID } ?? 0)
         reloadDatabases()
+        updateTransaction()
     }
+
+    private var lostConnection = false
 
     func setConnection(_ id: UUID, database: String?) {
         connectionID = id
@@ -383,7 +411,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
     }
 
     private func reloadDatabases() {
-        let def = connectionID.flatMap { service.store.connection(id: $0)?.database } ?? ""
+        let def = config?.database ?? ""
         var items: [(title: String, object: Any?)] = [(def.isEmpty ? "(no database)" : def, def.isEmpty ? nil : def)]
         guard let id = connectionID else { dbPopup.setItems(items); dbPopup.select(0); return }
         let cached = service.schema(for: id).databases
@@ -392,7 +420,7 @@ final class ConsoleView: NSView, NSMenuDelegate {
         if let db = database, !items.contains(where: { ($0.object as? String) == db }) { items.append((db, db)) }
         dbPopup.setItems(items)
         if let db = database, let i = items.firstIndex(where: { ($0.object as? String) == db }) { dbPopup.select(i) } else { dbPopup.select(0) }
-        if cached.isEmpty, service.isConnected(id) { refreshSchema() }
+        if cached.isEmpty, service.liveConnection(id) != nil { refreshSchema() }
     }
 
     func refreshSchema() {
@@ -412,40 +440,171 @@ final class ConsoleView: NSView, NSMenuDelegate {
     }
 
     private var effectiveDatabase: String? {
-        database ?? connectionID.flatMap { service.store.connection(id: $0)?.database }.flatMap { $0.isEmpty ? nil : $0 }
+        database ?? config?.database.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     private func connectionChanged() {
-        guard let id = connPopup.selectedObject as? UUID else { return }
-        connectionID = id
-        database = nil
-        reloadDatabases()
-        onTitleChange?(title)
-        // Connect eagerly so databases / completion become available.
-        let wasLive = service.isConnected(id)
+        guard let id = connPopup.selectedObject as? UUID, id != connectionID else { return }
         Task { [weak self] in
+            guard let self else { return }
+            guard await self.confirmLeavingTransaction() else { self.reloadConnections(); return }
+            await self.session.close()
+            self.connectionID = id
+            self.database = nil
+            self.reloadDatabases()
+            self.updateTransaction()
+            self.onTitleChange?(self.title)
+            // Connect eagerly so databases / completion become available.
             do {
-                _ = try await self?.service.connection(for: id)
-                if !wasLive { self?.logConnected(id) }
-                self?.refreshSchema()
+                _ = try await self.service.connection(for: id)
+                self.refreshSchema()
             } catch {
-                self?.setStatus(error.localizedDescription, error: true)
-                self?.logOutput(.failed(index: 0, message: error.localizedDescription))
+                self.setStatus(error.localizedDescription, error: true)
+                self.logOutput(.failed(index: 0, message: error.localizedDescription))
             }
         }
     }
 
-    private func logConnected(_ id: UUID) {
-        if let name = service.store.connection(id: id)?.name { logOutput(.info("Connected to \(name)")) }
-    }
-
     private func databaseChanged() {
-        database = dbPopup.selectedObject as? String
-        dirty = true
+        setDatabase(dbPopup.selectedObject as? String)
         if let d = database { logOutput(.info("Database changed to \(d)")) }
-        onTitleChange?(title)
+        // A server has no way to leave a schema, so "(no database)" starts a new session.
+        if effectiveDatabase == nil, !session.inTransaction, !running { Task { await session.close() } }
         refreshSchema()
         saveNow()
+    }
+
+    private func setDatabase(_ name: String?) {
+        guard name != database else { return }
+        database = name
+        dirty = true
+        scheduleSave()
+        onTitleChange?(title)
+    }
+
+    /// `USE x` in a script moves the console to that schema, as if it had been picked in the header.
+    private func followUse(_ name: String) {
+        setDatabase(name)
+        reloadDatabases()
+        refreshSchema()
+    }
+
+    // MARK: Transactions
+
+    var hasOpenTransaction: Bool { session.inTransaction }
+
+    private func updateTransaction() {
+        let possible = ConsoleSession.hasTransactions(config), open = session.inTransaction
+        commitPopup.isHidden = !possible
+        commitPopup.select(CommitMode.allCases.firstIndex(of: session.mode) ?? 0)
+        let shown = possible && (open || session.mode == .manual)
+        commitButton.isHidden = !shown
+        rollbackButton.isHidden = !shown
+        commitButton.isEnabled = open && !running
+        rollbackButton.isEnabled = open && !running
+        header.refresh()
+        commitButton.tint = open ? { $0.meadow } : nil
+        transactionLabel.isHidden = !open
+    }
+
+    private func commitModePicked(_ mode: CommitMode) {
+        guard mode != session.mode else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            // Going back to auto commits on the server, so the user decides what happens to open work first.
+            if mode == .auto, !(await self.confirmLeavingTransaction()) { self.updateTransaction(); return }
+            self.setCommitMode(mode)
+        }
+    }
+
+    /// The server is told with the next statement.
+    func setCommitMode(_ mode: CommitMode) {
+        session.setMode(mode)
+        updateTransaction()
+    }
+
+    @objc private func commitTapped() { Task { await endTransaction(commit: true) } }
+    @objc private func rollbackTapped() { Task { await endTransaction(commit: false) } }
+
+    func endTransaction(commit: Bool) async {
+        guard !running else { return }
+        running = true
+        defer { running = false }
+        do {
+            try await session.endTransaction(commit: commit)
+            setStatus(commit ? "Committed." : "Rolled back.", error: false)
+            logOutput(.info(commit ? "Committed." : "Rolled back."))
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+            logOutput(.failed(index: 0, message: error.localizedDescription))
+        }
+    }
+
+    /// Asks what to do with uncommitted work before the session goes away; false when the user wants to stay.
+    private func confirmLeavingTransaction() async -> Bool {
+        guard session.hasUncommittedWork else { return true }
+        switch await DatabasePrompts.ask(Self.transactionQuestion(title), in: window) {
+        case .confirm: await endTransaction(commit: true); return !session.hasUncommittedWork
+        case .alternate: await endTransaction(commit: false); return true
+        case .cancel: return false
+        }
+    }
+    private static func transactionQuestion(_ title: String) -> DatabasePrompts.Question {
+        .init(title: "Commit the open transaction?", message: "“\(title)” has changes that are not committed yet.", confirm: "Commit", alternate: "Roll Back")
+    }
+
+    // MARK: Closing
+
+    var losesWorkOnDisconnect: Bool { session.hasUncommittedWork }
+
+    func unfinishedWork() -> [String] {
+        results.grids.forEach { $0.commitActiveEdit() }
+        let edits = results.grids.reduce(0) { $0 + $1.pendingChangeCount }
+        var out: [String] = []
+        if edits > 0 { out.append("\(edits) table change\(edits == 1 ? "" : "s") not submitted") }
+        if runningWrite { out.append("a statement still running") }
+        if session.hasUncommittedWork { out.append("an open transaction") }
+        return out
+    }
+
+    /// Asks about pending edits and an open transaction; false when the console should stay open.
+    func confirmClose() async -> Bool {
+        results.grids.forEach { $0.commitActiveEdit() }
+        if results.grids.contains(where: \.hasPendingChanges) {
+            let q = DatabasePrompts.Question(title: "Discard the table changes?",
+                message: "“\(title)” has table changes that were not submitted. Closing it discards them.", confirm: "Discard Changes")
+            guard await DatabasePrompts.ask(q, in: window) == .confirm else { return false }
+        }
+        if runningWrite {
+            let q = DatabasePrompts.Question(title: "Stop the running statement?",
+                message: "“\(title)” is still changing data. Closing it stops the statement.", confirm: "Stop and Close")
+            guard await DatabasePrompts.ask(q, in: window) == .confirm else { return false }
+            if running { await session.connection?.cancelCurrentQuery(); await runTask?.value }
+        }
+        return await confirmLeavingTransaction()
+    }
+
+    private var schemaAsked = false
+    /// Opens the metadata session the first time the console is looked at, so its schemas and completion are ready.
+    func shown() {
+        guard !schemaAsked, let id = connectionID else { return }
+        schemaAsked = true
+        Task { [weak self] in
+            // Vault: the console's own session fetches the credentials first, and this one then uses the same ones.
+            if self?.config?.auth == .vault { await self?.runTask?.value }
+            guard let self, self.connectionID == id, (try? await self.service.connection(for: id)) != nil else { return }
+            self.refreshSchema()
+        }
+    }
+    func focusContent() { focusEditor() }
+
+    /// Stops what is running and closes the server session. The view is not used afterwards.
+    func endSession() async {
+        saveNow()
+        if running, let conn = session.connection { await conn.cancelCurrentQuery() }
+        runTask?.cancel()
+        analysis?.cancel()
+        await session.close()
     }
 
     // MARK: Running
@@ -458,14 +617,25 @@ final class ConsoleView: NSView, NSMenuDelegate {
     @objc private func runStatement() { run(script: false) }
     @objc private func runScript() { run(script: true) }
 
+    /// Stops the running query. Pressed again while the server does not react, it drops the connection.
     @objc private func cancel() {
-        guard let id = connectionID, let conn = service.liveConnection(id) else { return }
-        setStatus("Cancelling…", error: false)
         logOutput(.info("Cancelled."))
+        guard running else { return }
+        guard let conn = session.connection else {
+            // Still connecting: nothing has run, so there is nothing to wait for.
+            runTask?.cancel()
+            runID += 1
+            running = false
+            setStatus("Cancelled.", error: false)
+            return
+        }
+        setStatus("Cancelling…", error: false)
+        if cancelling { Task { await session.abandon() }; return }
+        cancelling = true
         Task { [weak self] in
             await conn.cancelCurrentQuery()
             if let failure = (conn as? MySQLDriver)?.takeCancelFailure() {
-                self?.setStatus(failure, error: true)
+                self?.setStatus(failure + " Press Cancel again to drop the connection.", error: true)
                 self?.logOutput(.failed(index: 0, message: failure))
             }
         }
@@ -473,9 +643,10 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard handlesKeyboardShortcuts?() ?? true else { return false }
+        let grid = results.currentGrid
         // ⌘↩ submits pending grid edits while the grid has focus (instead of running the statement).
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, event.keyCode == 36 || event.keyCode == 76,
-           grid.containsFirstResponder, grid.hasPendingChanges {
+           grid.containsFirstResponder, grid.hasPendingChanges || grid.isEditingCell {
             grid.submit()
             return true
         }
@@ -490,135 +661,297 @@ final class ConsoleView: NSView, NSMenuDelegate {
         return super.performKeyEquivalent(with: event)
     }
 
-    /// The statement whose result is shown in the grid, for the post-submit refresh.
-    private var lastRun: (sql: String, statements: [String])?
-    private var pendingNotice: String?
-
-    private func submitted(_ report: SubmitReport) {
-        guard let last = lastRun else { return }
-        var notice = "Submitted \(report.statements) change\(report.statements == 1 ? "" : "s") (\(report.affected) row\(report.affected == 1 ? "" : "s") affected)."
-        if !report.warnings.isEmpty { notice += " Warning: " + report.warnings.joined(separator: "; ") }
-        pendingNotice = report.warnings.isEmpty ? notice : "⚠ " + notice
-        perform(sql: last.sql, statements: last.statements, confirmWrites: false)
+    private func submit(_ statements: [EditStatement]) async throws -> SubmitReport {
+        guard let id = connectionID else { throw DatabaseError.notConnected }
+        guard !running else { throw DatabaseError.message("A statement is still running in this console. Submit again when it has finished.") }
+        running = true
+        defer { running = false }
+        return try await session.submit(statements, on: id)
     }
 
-    private func confirmDiscardEdits() async -> Bool {
-        await withCheckedContinuation { cont in
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Discard pending table changes?"
-            alert.informativeText = "The grid has uncommitted edits. Running a new statement will discard them."
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Discard")
-            if let w = window { alert.beginSheetModal(for: w) { cont.resume(returning: $0 == .alertSecondButtonReturn) } }
-            else { cont.resume(returning: alert.runModal() == .alertSecondButtonReturn) }
+    private func submitted(_ report: SubmitReport, in grid: ResultsGridView) {
+        guard let page = results.pages.first(where: { $0.grid === grid }), !page.sql.isEmpty else { return }
+        var notice = "Submitted \(report.statements) change\(report.statements == 1 ? "" : "s") (\(report.affected) row\(report.affected == 1 ? "" : "s") affected)"
+        notice += session.inTransaction ? "; not committed yet." : "."
+        if !report.warnings.isEmpty { notice = "⚠ " + notice + " Warning: " + report.warnings.joined(separator: "; ") }
+        reload(grid, notice: notice)
+    }
+
+    /// Loads the rows of one result again.
+    private func reload(_ grid: ResultsGridView, notice: String? = nil) {
+        guard let page = results.pages.first(where: { $0.grid === grid }), !page.sql.isEmpty else { return }
+        perform(Run(sql: page.sql, statements: [page.sql], target: grid, database: page.database, limit: page.limit, notice: notice))
+    }
+
+    /// Loads a result again with room for more rows. The query runs again, so the rows are as they are now.
+    private func loadMore(_ grid: ResultsGridView) {
+        guard !running, let page = results.pages.first(where: { $0.grid === grid }), !page.sql.isEmpty else { return }
+        let limit = page.limit + max(rowLimit, page.limit)
+        perform(Run(sql: page.sql, statements: [page.sql], target: grid, database: page.database, limit: limit))
+    }
+
+    /// Runs the query of a result again without a limit and writes every row to a file.
+    private func exportAll(_ grid: ResultsGridView, _ format: ResultFormat) {
+        guard !running, let id = connectionID, let page = results.pages.first(where: { $0.grid === grid }) else { return NSSound.beep() }
+        let table = grid.tableNameHint
+        runTask = Task { [weak self] in
+            guard let self, let url = await GridLinks.exportFile(format, name: table == "table_name" ? "results" : table, in: self.window), !self.running else { return }
+            self.running = true
+            defer { self.running = false }
+            do {
+                let n = try await GridLinks.export(page.sql, format: format, table: table, to: url, session: self.session, database: page.database, on: id) { [weak self] in
+                    self?.setStatus($0, error: false)
+                }
+                let done = "Exported \(n) row\(n == 1 ? "" : "s") to \(url.lastPathComponent)"
+                self.setStatus(done, error: false)
+                self.logOutput(.info(done))
+            } catch {
+                let f = error as? SessionFailure
+                self.setStatus(f?.message ?? error.localizedDescription, error: f?.cancelled != true)
+                self.logOutput(.failed(index: 0, message: f?.message ?? error.localizedDescription))
+            }
+        }
+    }
+
+    /// Gives the grids of a new run what depends on their query.
+    private func connectResults() {
+        for page in results.pages {
+            GridLinks.disconnect(page.grid)
+            // Only what reads may run a second time without being asked.
+            let again = SQLText.isReadOnly(page.sql) && ["select", "with", "table", "values"].contains(SQLText.firstKeyword(page.sql) ?? "")
+            page.grid.onLoadMore = again ? { [weak self, weak grid = page.grid] in if let grid { self?.loadMore(grid) } } : nil
+            page.grid.onExportAll = again ? { [weak self, weak grid = page.grid] format in if let grid { self?.exportAll(grid, format) } } : nil
         }
     }
 
     func run(script: Bool) {
         guard !running else { return }
-        guard let id = connectionID, let cfg = service.store.connection(id: id) else {
+        guard let cfg = config else {
             setStatus("Select a connection first.", error: true)
             logOutput(.failed(index: 0, message: "Select a connection first.")); return
         }
         let text = editor.sqlText as NSString
         let sel = editor.sqlSelection
-        let sql: String
-        if script { sql = text as String }
-        else if sel.length > 0 { sql = text.substring(with: sel) }
-        else { sql = SQLText.statement(at: sel.location, in: text as String) ?? "" }
+        let range = script ? NSRange(location: 0, length: text.length)
+            : sel.length > 0 ? sel : SQLText.statementRange(at: sel.location, in: text as String) ?? NSRange(location: 0, length: 0)
+        let sql = text.substring(with: range)
         let statements = SQLText.split(sql)
+        let places = Self.places(in: sql, at: range.location)
         guard !statements.isEmpty else { setStatus("Nothing to run.", error: true); logOutput(.failed(index: 0, message: "Nothing to run.")); return }
         if cfg.readOnly, let bad = statements.first(where: { !SQLText.isReadOnly($0) }) {
             let refusal = "Connection \"\(cfg.name)\" is read-only; refusing \(SQLText.firstKeyword(bad)?.uppercased() ?? "statement")."
             setStatus(refusal, error: true)
             logOutput(.failed(index: 0, message: refusal))
-            showOutputTab()
+            results.selectOutput()
             return
         }
-        perform(sql: sql, statements: statements, confirmWrites: true)
+        fillParameters(of: statements) { [weak self] values in
+            guard let self else { return }
+            guard let values else { self.setStatus("Cancelled.", error: false); return }
+            let marks = self.config?.kind == .mysql
+            // Without parameters the text runs as it was typed.
+            let filled = values.isEmpty ? statements : statements.map { QueryParameters.fill($0, with: values, questionMarks: marks) }
+            self.perform(Run(sql: values.isEmpty ? sql : Self.script(filled), statements: filled, typed: sql, places: places,
+                             database: self.effectiveDatabase, limit: self.rowLimit))
+        }
     }
 
-    private func perform(sql: String, statements: [String], confirmWrites: Bool) {
+    /// A statement as typed, and where, to show in the editor what the server says about it.
+    private struct Place { var range: NSRange; var text: String }
+    private static func places(in sql: String, at start: Int) -> [Place] {
+        SQLText.segments(sql).filter(\.hasContent).map {
+            Place(range: NSRange(location: start + $0.range.location, length: $0.range.length), text: (sql as NSString).substring(with: $0.range))
+        }
+    }
+
+    /// Underlines what the server complains about; in a script, at least the statement that failed.
+    private func markFailure(_ message: String, statement i: Int, of run: Run) {
+        guard run.places.indices.contains(i) else { return }
+        let place = run.places[i], text = editor.sqlText as NSString
+        // Edited while it ran: the place is no longer known.
+        guard NSMaxRange(place.range) <= text.length, text.substring(with: place.range) == place.text else { return }
+        let first = NSRange(location: 0, length: min(place.range.length, (SQLText.firstKeyword(place.text) ?? " ").utf16.count))
+        guard let at = SQLErrorPlace.range(of: message, in: place.text) ?? (run.places.count > 1 ? first : nil) else { return }
+        editor.markError((NSRange(location: place.range.location + at.location, length: at.length), message))
+    }
+
+    /// Statements as one script again. A routine's body comes with `;` of its own.
+    private static func script(_ statements: [String]) -> String {
+        statements.contains { SQLText.split($0).count > 1 } ? "DELIMITER $$\n" + statements.joined(separator: "$$\n") + "$$" : statements.joined(separator: ";\n")
+    }
+
+    /// The last value of each parameter in this console.
+    private var parameterValues: [String: String] = [:]
+
+    /// Asks for the values of `:name` and `?` in the statements; `[:]` when there are none, nil when the user gives up.
+    private func fillParameters(of statements: [String], then run: @escaping ([String: String]?) -> Void) {
+        let names = QueryParameters.names(in: statements, questionMarks: config?.kind == .mysql)
+        guard !names.isEmpty else { return run([:]) }
+        DatabasePrompts.values(title: "Query Parameters", message: "Numbers, NULL and quoted text are used as they are. Other text is quoted for you.",
+                               names: names.map { ($0.allSatisfy(\.isNumber) ? "Parameter \($0)" : ":\($0)", parameterValues[$0] ?? "") }, confirm: "Run", in: window) { [weak self] values in
+            guard let values else { return run(nil) }
+            let named = Dictionary(zip(names, values), uniquingKeysWith: { a, _ in a })
+            self?.parameterValues.merge(named) { _, new in new }
+            run(named)
+        }
+    }
+
+    @objc private func explainTapped() { explain() }
+
+    /// Shows how the server would run the statement under the cursor. It does not run it.
+    func explain() {
+        guard !running, config != nil else { return }
+        let text = editor.sqlText as NSString, sel = editor.sqlSelection
+        let range = sel.length > 0 ? sel : SQLText.statementRange(at: sel.location, in: text as String) ?? NSRange(location: 0, length: 0)
+        let sql = text.substring(with: range)
+        let statements = SQLText.split(sql)
+        let places = Self.places(in: sql, at: range.location)
+        guard statements.count == 1, ExplainPlan.canExplain(statements[0]) else {
+            setStatus("Put the cursor in one SELECT, INSERT, UPDATE or DELETE statement to explain it.", error: true)
+            return
+        }
+        fillParameters(of: statements) { [weak self] values in
+            guard let self, let values else { return }
+            let plan = ExplainPlan.statement(for: QueryParameters.fill(statements[0], with: values, questionMarks: self.config?.kind == .mysql))
+            self.perform(Run(sql: plan, statements: [plan], places: places, isPlan: true, database: self.effectiveDatabase, limit: 1000))
+        }
+    }
+
+    private struct Run {
+        var sql: String
+        var statements: [String]
+        /// What the user typed, for the history; nil for a run the user did not type.
+        var typed: String?
+        /// Where its statements are in the editor; empty for a run the user did not type.
+        var places: [Place] = []
+        /// The grid to load again; nil for a run whose results replace the shown ones.
+        var target: ResultsGridView?
+        var isPlan = false
+        var database: String?
+        var limit: Int
+        /// Said before the usual status when the run ends.
+        var notice: String?
+    }
+    /// The current run; a run that was given up on finds it changed.
+    private var runID = 0
+
+    private func perform(_ run: Run) {
         guard !running, let id = connectionID else { return }
-        let limit = rowLimit
-        let db = effectiveDatabase
+        let limit = run.limit, db = run.database
         running = true
+        runID += 1
+        let token = runID
         setStatus("Running…", error: false)
+        editor.markError(nil)
         runTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.running = false }
-            if confirmWrites, self.grid.hasPendingChanges {
-                if !(await self.confirmDiscardEdits()) { self.setStatus("Cancelled.", error: false); self.logOutput(.info("Cancelled.")); return }
-            }
-            if confirmWrites, let unsafe = statements.first(where: { SQLText.isUnsafeWrite($0) }) {
-                let ok = await self.confirmUnsafe(unsafe)
-                if !ok { self.setStatus("Cancelled.", error: false); self.logOutput(.info("Cancelled.")); return }
+            defer { if self.runID == token { self.running = false } }
+            if run.target == nil, !(await self.confirmRun(run.isPlan ? [] : run.statements, replacesRows: run.isPlan)) {
+                self.setStatus("Cancelled.", error: false); self.logOutput(.info("Cancelled.")); return
             }
             let started = Date()
-            // The driver reports from its own task: events hop to the main queue in order, and a flag notes a reported failure.
-            let sawFailure = FailureFlag()
-            let anyFinished = FailureFlag()
+            let statements = run.statements
+            self.runningWrite = statements.contains { !SQLText.isReadOnly($0) }
+            // The driver reports from its own task: events hop to the main queue in order.
+            let collected = Collected()
             let onEvent: @Sendable (RunEvent) -> Void = { [weak self] e in
-                if case .failed = e { sawFailure.set() }
-                if case .finished = e { anyFinished.set() }
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.logOutput(e) } }
-            }
-            var used: DatabaseConnection?
-            var retryThrew = false
-            do {
-                let wasLive = self.service.isConnected(id)
-                let isVault = self.service.store.connection(id: id)?.auth == .vault
-                var conn: DatabaseConnection
-                do { conn = try await self.service.connection(for: id) }
-                catch where isVault && DatabaseClient.isCredentialRejection(error) {
-                    // The server refused freshly fetched Vault credentials: fetch again once more before giving up.
-                    conn = try await self.service.connection(for: id)
-                }
-                used = conn
-                if !wasLive { self.logConnected(id) }
-                let r: QueryResult
-                do {
-                    r = try await conn.execute(sql, maxRows: limit, database: db, onEvent: onEvent)
-                } catch where !anyFinished.isSet && DatabaseClient.isCredentialRejection(error) && self.service.store.connection(id: id)?.auth == .vault {
-                    // Vault credentials expired while connected: fetch fresh ones and run once more, but only when no statement has run yet (never replay a script); a second rejection is shown as is.
-                    let stale = conn
-                    used = nil
-                    do { conn = try await self.service.reconnect(id, replacing: stale) }
-                    catch { retryThrew = true; throw error }
-                    used = conn
-                    r = try await conn.execute(sql, maxRows: limit, database: db, onEvent: onEvent)
-                }
-                await Self.flushMainQueue()
-                self.grid.tableNameHint = SQLText.tableName(in: statements.last ?? "") ?? "table_name"
-                var editing = GridEditability.none
-                if statements.count == 1, !r.columns.isEmpty, SQLText.firstKeyword(statements[0]) == "select" {
-                    self.lastRun = (sql, statements)
-                    switch await EditableTable.analyze(sql: statements[0], resultColumns: r.columns, defaultDatabase: db, connection: conn) {
-                    case .success(let t): editing = .editable(t)
-                    case .failure(let e): editing = .readOnly(e.reason)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, self.runID == token else { return }
+                        self.logOutput(e)
+                        if case .failed(let i, let message) = e { self.markFailure(message, statement: i, of: run) }
+                        guard case .finished(let i, let r) = e, statements.indices.contains(i) else { return }
+                        for part in r.earlier + [r] where !part.columns.isEmpty { collected.results.append((statements[i], part)) }
+                        if SQLText.changesSchema(statements[i]) { collected.changedSchema = true }
+                        if let target = ScriptRunner.useTarget(statements[i]) { self.followUse(target) }
+                        self.session.finished(statements[i])
                     }
-                } else { self.lastRun = nil }
-                self.grid.show(r, editing: editing)
-                if !r.columns.isEmpty { self.resultTabs.select(0, notify: true) }
-                self.showStatus(r)
-                if let n = self.pendingNotice { self.pendingNotice = nil; self.statusLabel.stringValue = n + " · " + self.statusLabel.stringValue; self.statusLabel.toolTip = self.statusLabel.stringValue }
-                if confirmWrites { self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: r.elapsed), for: id) }
+                }
+            }
+            do {
+                let r = try await self.session.execute(run.sql, maxRows: limit, database: db, on: id, onEvent: onEvent).result
+                await Self.flushMainQueue()
+                guard self.runID == token else { return }
+                if collected.results.isEmpty, !r.columns.isEmpty { collected.results = [(statements.last ?? run.sql, r)] }
+                self.show(collected.results, of: run, on: id)
+                self.showStatus(r, limit: limit, notice: run.notice)
+                if let typed = run.typed { self.service.store.addHistory(QueryHistoryEntry(sql: typed, database: db, elapsed: r.elapsed), for: id) }
+                if collected.changedSchema { self.service.schemaChanged(id) }
                 self.refreshSchema()
             } catch {
-                var msg = error.localizedDescription
-                if let dead = used, DatabaseClient.isConnectionLost(error) {
-                    // The socket is gone; never re-run the statement (the server may have run it). The next run connects fresh.
-                    await self.service.markDead(id, ifCurrent: dead)
-                    msg += " Run again to reconnect."
-                }
-                self.setStatus(msg, error: true)
-                if !sawFailure.isSet || retryThrew { onEvent(.failed(index: 0, message: msg)) }
                 await Self.flushMainQueue()
-                self.showOutputTab()
-                if confirmWrites { self.service.store.addHistory(QueryHistoryEntry(sql: sql, database: db, elapsed: Date().timeIntervalSince(started), failed: true), for: id) }
+                guard self.runID == token else { return }
+                let f = error as? SessionFailure ?? SessionFailure(message: error.localizedDescription, reported: false)
+                // What ran before the failure is still worth seeing.
+                self.show(collected.results, of: run, on: id)
+                if collected.changedSchema { self.service.schemaChanged(id) }
+                self.setStatus((run.notice.map { $0 + " · " } ?? "") + f.message, error: !f.cancelled)
+                if !f.reported { self.logOutput(f.cancelled ? .info(f.message) : .failed(index: 0, message: f.message)) }
+                if !f.cancelled { self.results.selectOutput() }
+                if let typed = run.typed {
+                    self.service.store.addHistory(QueryHistoryEntry(sql: typed, database: db, elapsed: Date().timeIntervalSince(started), failed: true), for: id)
+                }
             }
         }
+    }
+
+    /// The results of a run, filled on the main actor as the statements finish.
+    @MainActor private final class Collected { var results: [(sql: String, result: QueryResult)] = []; var changedSchema = false }
+
+    /// Shows the results of a run. One without rows (an UPDATE) leaves the results of the last query on screen.
+    private func show(_ found: [(sql: String, result: QueryResult)], of run: Run, on id: UUID) {
+        guard let last = found.last else { return }
+        let target = run.target, database = run.database
+        analysis?.cancel()
+        if let target { target.show(last.result, keepPosition: true); results.setLimit(run.limit, of: target) }
+        else if run.isPlan { results.show([.init(title: "Plan", sql: "", limit: run.limit, result: ExplainPlan.readable(last.result))]); return }
+        else {
+            // A script may change the schema on its way: each result remembers its own.
+            var db = database, used: [String?] = []
+            for s in run.statements { if let t = ScriptRunner.useTarget(s) { db = t }; used.append(db) }
+            results.show(found.enumerated().map { i, r in
+                .init(title: SQLText.tableName(in: r.sql) ?? "Result \(i + 1)", sql: r.sql,
+                      database: run.statements.lastIndex(of: r.sql).map { used[$0] } ?? database, limit: run.limit, result: r.result)
+            })
+        }
+        let pages = target.map { t in results.pages.filter { $0.grid === t } } ?? results.pages
+        // Whether the rows can be edited takes two more queries: the rows are already on screen.
+        analysis = Task { [weak self] in
+            for page in pages where SQLText.firstKeyword(page.sql) == "select" {
+                guard let self, let conn = self.service.liveConnection(id) ?? self.session.connection else { return }
+                let columns = page.grid.result.columns
+                let editing: GridEditability
+                switch await EditableTable.analyze(sql: page.sql, resultColumns: columns, defaultDatabase: page.database, connection: conn, schema: self.service.schema(for: id)) {
+                case .success(let t): editing = .editable(t)
+                case .failure(let e): editing = .readOnly(e.reason)
+                }
+                guard !Task.isCancelled else { return }
+                page.grid.setEditing(editing)
+                guard case .success(let from) = SingleTableSelect.parse(page.sql), let db = from.database ?? page.database else { continue }
+                await GridLinks.connect(page.grid, to: TableSource(connection: id, database: db, table: from.table), service: self.service, conn: conn) { [weak self] table, condition in
+                    self?.onOpenTable?(table, condition)
+                }
+            }
+        }
+    }
+
+    /// Questions before a run: what it would throw away on screen, and what it would destroy on the server.
+    private func confirmRun(_ statements: [String], replacesRows: Bool) async -> Bool {
+        results.grids.forEach { $0.commitActiveEdit() }
+        let mayShowRows = replacesRows || statements.contains { SQLText.mayReturnRows($0) }
+        if mayShowRows, results.grids.contains(where: \.hasPendingChanges) {
+            let q = DatabasePrompts.Question(title: "Discard the table changes?",
+                message: "The grid has changes that were not submitted. A new result replaces them.", confirm: "Discard Changes")
+            guard await DatabasePrompts.ask(q, in: window) == .confirm else { return false }
+        }
+        let risky = statements.compactMap { s in SQLText.risk(of: s).map { (s, $0) } }
+        guard !risky.isEmpty else { return true }
+        let list = risky.map { "-- \($0.1)\n\($0.0.trimmingCharacters(in: .whitespacesAndNewlines));" }.joined(separator: "\n\n")
+        let name = config?.name ?? "this connection"
+        let q = DatabasePrompts.Question(
+            title: risky.count == 1 ? "Run this statement?" : "Run these \(risky.count) statements?",
+            message: "On “\(name)”. Their effect on the data may not be undone.", details: list, confirm: "Run Anyway")
+        return await DatabasePrompts.ask(q, in: window) == .confirm
     }
 
     /// Suspends until every block already queued on the main queue has run (pending run events applied).
@@ -626,29 +959,12 @@ final class ConsoleView: NSView, NSMenuDelegate {
         await withCheckedContinuation { cont in DispatchQueue.main.async { cont.resume() } }
     }
 
-    private func confirmUnsafe(_ stmt: String) async -> Bool {
-        await withCheckedContinuation { cont in
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Statement has no WHERE clause"
-            let first = stmt.split(whereSeparator: \.isNewline).first.map(String.init) ?? stmt
-            alert.informativeText = "\(first.prefix(160))\n\nThis will affect every row of the table. Run it anyway?"
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Run Anyway")
-            if let w = window {
-                alert.beginSheetModal(for: w) { cont.resume(returning: $0 == .alertSecondButtonReturn) }
-            } else {
-                cont.resume(returning: alert.runModal() == .alertSecondButtonReturn)
-            }
-        }
-    }
-
-    private func showStatus(_ r: QueryResult) {
+    private func showStatus(_ r: QueryResult, limit: Int, notice: String?) {
         let ms = Int((r.elapsed * 1000).rounded())
-        var parts: [String] = []
+        var parts: [String] = notice.map { [$0] } ?? []
         if !r.columns.isEmpty {
             parts.append("\(r.rows.count) row\(r.rows.count == 1 ? "" : "s")")
-            if r.truncated { parts.append("truncated (limit \(rowLimit))") }
+            if r.truncated { parts.append("truncated (limit \(limit))") }
         } else if let a = r.affectedRows {
             parts.append("\(a) row\(a == 1 ? "" : "s") affected")
         } else { parts.append("OK") }
@@ -674,63 +990,42 @@ final class ConsoleView: NSView, NSMenuDelegate {
 
     // MARK: History
 
-    @objc private func showHistory(_ sender: Any?) {
-        let menu = NSMenu()
-        menu.delegate = self
-        if let id = connectionID {
-            let hist = service.store.history(for: id)
-            if hist.isEmpty { menu.addItem(withTitle: "No history", action: nil, keyEquivalent: "").isEnabled = false }
-            for h in hist.prefix(50) {
-                let oneLine = h.sql.split(whereSeparator: \.isNewline).joined(separator: " ")
-                let item = NSMenuItem(title: String(oneLine.prefix(90)), action: #selector(pickHistory(_:)), keyEquivalent: "")
-                item.target = self; item.representedObject = h.sql
-                if h.failed { item.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "failed") }
-                item.toolTip = h.sql
-                menu.addItem(item)
-            }
-            if !hist.isEmpty {
-                menu.addItem(.separator())
-                let clear = NSMenuItem(title: "Clear History", action: #selector(clearHistory), keyEquivalent: "")
-                clear.target = self; menu.addItem(clear)
-            }
+    @objc private func showHistory() {
+        guard let id = connectionID, let window else { return }
+        let sheet = HistorySheet(entries: service.store.history(for: id))
+        sheet.onPick = { [weak self] entry in
+            self?.insertText(entry.sql)
+            self?.focusEditor()
         }
-        if let v = sender as? NSView { menu.popUp(positioning: nil, at: NSPoint(x: 0, y: v.bounds.height), in: v) }
+        sheet.onClear = { [weak self] in self?.service.store.clearHistory(for: id) }
+        sheet.present(in: window)
     }
-
-    @objc private func pickHistory(_ item: NSMenuItem) {
-        guard let sql = item.representedObject as? String else { return }
-        insertText(sql)
-        focusEditor()
-    }
-
-    @objc private func clearHistory() { if let id = connectionID { service.store.clearHistory(for: id) } }
 
     // MARK: Completion
 
     private func wireCompletion() {
         editor.completionSource = { [weak self] text, cursor, explicit, done in
             guard let self, let id = self.connectionID else { done([]); return }
+            guard !SQLCompleter.isInsideText(text, cursor) else { done([]); return }
             let schema = self.service.schema(for: id)
             let db = self.effectiveDatabase
-            let live = self.service.liveConnection(id)
             Task { @MainActor in
+                // Names come through the metadata session; it is opened here once the console itself is connected.
+                var live = self.service.liveConnection(id)
+                if live == nil, self.service.isConnected(id) { live = try? await self.service.connection(for: id) }
                 if let live {
                     await schema.prefetch(live, database: db)
-                    if let db {
-                        let refs = SQLCompleter.referencedTables(text: text, cursor: cursor, tables: schema.tables(in: db))
-                        await schema.prefetch(live, database: db, referencing: Array(Set(refs.values)))
+                    // Tables of other schemas named in the statement, and the schema in front of the cursor.
+                    var wanted: [String: [String]] = [:]
+                    for r in SQLCompleter.references(text: text, cursor: cursor) { if let d = r.database ?? db { wanted[d, default: []].append(r.table) } }
+                    if let q = SQLCompleter.qualifier(text: text, cursor: cursor), schema.databases.contains(q) { wanted[q, default: []] += [] }
+                    for (d, tables) in wanted { await schema.prefetch(live, database: d, referencing: tables) }
+                    if SQLCompleter.joins(text: text, cursor: cursor) {
+                        for (d, tables) in wanted { await schema.prefetchLinks(live, database: d, of: tables) }
                     }
                 }
                 done(SQLCompleter.completions(text: text, cursor: cursor, schema: schema, database: db).items)
             }
         }
     }
-}
-
-/// Set from the driver's task when a `.failed` event was reported.
-private final class FailureFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-    func set() { lock.lock(); value = true; lock.unlock() }
-    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
 }

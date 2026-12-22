@@ -1,8 +1,10 @@
 import Foundation
+import MokaAgents
 import MokaCore
+import MokaGit
 
 /// The reviewer's tools, served over MCP (newline-delimited JSON-RPC on stdio): read, search, list and git history,
-/// all read-only and confined to the review worktree. Every call is logged (tool and path, never the output) so the
+/// all read-only, confined to the review worktree and blind to the files the review leaves out. Every call is logged (tool and path, never the output) so the
 /// engine knows whether the reviewer actually read the repository.
 public final class ReviewToolServer: @unchecked Sendable {
     public static let toolNames = ["read_file", "search", "list", "git_log", "git_blame", "git_show"]
@@ -10,15 +12,16 @@ public final class ReviewToolServer: @unchecked Sendable {
     public static let outputCap = 64 * 1024
     static let cutMarker = "\n[cut: output exceeded 64 KiB]"
     static let outsideMessage = "That path is outside the review worktree."
+    static let leftOutMessage = "That file is left out of the review."
 
     private let root: String
-    private let realRoot: String
+    private let access: ReviewFileAccess
     private let logURL: URL?
     private let git: String
 
-    public init(root: String, logURL: URL?) {
+    public init(root: String, logURL: URL?, excluding: CopiedFileSet = .none) {
         self.root = root
-        self.realRoot = Self.real(root) ?? root
+        self.access = ReviewFileAccess(root: root, excluding: excluding)
         self.logURL = logURL
         self.git = Shell.which("git") ?? "/usr/bin/git"
     }
@@ -109,7 +112,12 @@ public final class ReviewToolServer: @unchecked Sendable {
 
     private func readFile(_ a: [String: Any]) -> Result {
         guard let rel = a["path"] as? String else { return fail("read_file needs a path.") }
-        guard let path = inside(rel) else { return fail(Self.outsideMessage) }
+        let path: String
+        switch access.place(rel) {
+        case .inside(let p): path = p
+        case .outside: return fail(Self.outsideMessage)
+        case .leftOut: return fail(Self.leftOutMessage)
+        }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else { return fail("No such file: \(rel)") }
         if isDir.boolValue { return fail("\(rel) is a folder; use list.") }
@@ -125,21 +133,34 @@ public final class ReviewToolServer: @unchecked Sendable {
 
     private func search(_ a: [String: Any]) -> Result {
         guard let pattern = a["pattern"] as? String, !pattern.isEmpty else { return fail("search needs a pattern.") }
-        var args = ["grep", "-n", "-I", "--untracked", "--max-count=50", "-E", "-e", pattern, "--"]
+        var args = ["grep", "-n", "-z", "-I", "--untracked", "--max-count=50", "-E", "-e", pattern, "--"]
         if let glob = a["glob"] as? String, !glob.isEmpty {
             guard !glob.hasPrefix("/"), !glob.contains("..") else { return fail(Self.outsideMessage) }
             args.append(glob)
         }
         let r = runGit(args)
-        if r.status == 1 { return ok("No matches.") }
-        return r.status == 0 ? ok(r.out) : fail(r.err.isEmpty ? "search failed." : r.err)
+        guard r.status <= 1, r.status >= 0 else { return fail(r.err.isEmpty ? "search failed." : r.err) }
+        // `-z` ends each name with a zero byte (and the line number too, in newer versions), so a name with a colon in
+        // it is still read whole.
+        let found = TextLines.split(r.out).compactMap { line -> String? in
+            guard let end = line.utf8.firstIndex(of: 0) else { return nil }
+            let name = String(line[..<end])
+            guard !access.excluding.contains(name) else { return nil }
+            return name + ":" + line[line.utf8.index(after: end)...].replacingOccurrences(of: "\0", with: ":")
+        }
+        return ok(found.isEmpty ? "No matches." : found.joined(separator: "\n"))
     }
 
     private func list(_ a: [String: Any]) -> Result {
         let rel = a["path"] as? String ?? "."
-        guard let path = inside(rel) else { return fail(Self.outsideMessage) }
+        let path: String
+        switch access.place(rel) {
+        case .inside(let p): path = p
+        case .outside: return fail(Self.outsideMessage)
+        case .leftOut: return fail(Self.leftOutMessage)
+        }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { return fail("No such folder: \(rel)") }
-        let entries = names.filter { $0 != ".git" }.sorted().map { name -> String in
+        let entries = names.filter { $0 != ".git" && access.place(path + "/" + $0) != .leftOut }.sorted().map { name -> String in
             var isDir: ObjCBool = false
             FileManager.default.fileExists(atPath: path + "/" + name, isDirectory: &isDir)
             return isDir.boolValue ? name + "/" : name
@@ -151,7 +172,7 @@ public final class ReviewToolServer: @unchecked Sendable {
         let limit = min(50, max(1, Self.int(a["limit"]) ?? 20))
         var args = ["log", "--no-color", "--format=%h %ad %an %s", "--date=short", "-n", String(limit), "--"]
         if let rel = a["path"] as? String {
-            guard inside(rel) != nil else { return fail(Self.outsideMessage) }
+            if let refused = refusal(rel) { return refused }
             args.append(rel)
         }
         return gitResult(args)
@@ -159,7 +180,7 @@ public final class ReviewToolServer: @unchecked Sendable {
 
     private func gitBlame(_ a: [String: Any]) -> Result {
         guard let rel = a["path"] as? String else { return fail("git_blame needs a path.") }
-        guard inside(rel) != nil else { return fail(Self.outsideMessage) }
+        if let refused = refusal(rel) { return refused }
         let start = max(1, Self.int(a["start"]) ?? 1)
         let end = max(start, Self.int(a["end"]) ?? start)
         return gitResult(["blame", "--date=short", "-L", "\(start),\(end)", "--", rel])
@@ -169,11 +190,23 @@ public final class ReviewToolServer: @unchecked Sendable {
         guard let rev = a["revision"] as? String, Self.isRevision(rev) else {
             return fail("git_show needs a revision such as a commit hash, HEAD~1 or a branch name.")
         }
-        if let rel = a["path"] as? String {
-            guard inside(rel) != nil, !rel.hasPrefix("/") else { return fail(Self.outsideMessage) }
-            return gitResult(["show", "--no-color", "\(rev):\(Self.normalized(rel))"])
+        // A file's own hash is refused: it would show the file whatever its name.
+        func resolve(_ kind: String) -> String? {
+            let r = runGit(["rev-parse", "--verify", "--quiet", "\(rev)^{\(kind)}"])
+            return r.status == 0 && !r.out.isEmpty ? r.out : nil
         }
-        return gitResult(["show", "--no-color", "--no-ext-diff", "--stat", "--patch", rev, "--"])
+        if let rel = a["path"] as? String {
+            guard !rel.hasPrefix("/") else { return fail(Self.outsideMessage) }
+            if let refused = refusal(rel) { return refused }
+            guard let tree = resolve("tree") else { return fail("There is no revision \(rev).") }
+            return gitResult(["show", "--no-color", "\(tree):\(Self.normalized(rel))"])
+        }
+        guard let commit = resolve("commit") else { return fail("There is no commit \(rev).") }
+        let changed = runGit(["show", "--format=", "--name-only", "--no-renames", "-m", "-z", commit])
+        guard changed.status == 0 else { return fail(changed.err.isEmpty ? "git show failed." : changed.err) }
+        let hidden = Set(changed.out.split(separator: "\0").map(String.init).filter(access.excluding.contains)).sorted()
+        return gitResult(["show", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", "--patch", commit, "--", ":(top)"]
+                         + hidden.map { ":(top,exclude,literal)\($0)" })
     }
 
     private func gitResult(_ args: [String]) -> Result {
@@ -183,19 +216,13 @@ public final class ReviewToolServer: @unchecked Sendable {
 
     // MARK: Helpers
 
-    /// The real path of `rel` when it lies inside the worktree (symlinks resolved), else nil.
-    private func inside(_ rel: String) -> String? {
-        let joined = rel.hasPrefix("/") ? rel : root + "/" + rel
-        let standard = URL(fileURLWithPath: joined).standardizedFileURL.path
-        let resolved = Self.real(standard) ?? standard
-        guard resolved == realRoot || resolved.hasPrefix(realRoot + "/") else { return nil }
-        return resolved
-    }
-
-    private static func real(_ path: String) -> String? {
-        guard let p = realpath(path, nil) else { return nil }
-        defer { free(p) }
-        return String(cString: p)
+    /// Why `rel` may not be looked at, nil when it may.
+    private func refusal(_ rel: String) -> Result? {
+        switch access.place(rel) {
+        case .inside: return nil
+        case .outside: return fail(Self.outsideMessage)
+        case .leftOut: return fail(Self.leftOutMessage)
+        }
     }
 
     private static func normalized(_ rel: String) -> String {
@@ -231,8 +258,13 @@ public final class ReviewToolServer: @unchecked Sendable {
         let out = Pipe(), err = Pipe()
         p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
         do { try p.run() } catch { return (-1, "", error.localizedDescription) }
+        // Both pipes at once: git waits when either is full.
+        let warnings = DispatchGroup()
+        nonisolated(unsafe) var errData = Data()
+        warnings.enter()
+        DispatchQueue.global().async { errData = err.fileHandleForReading.readDataToEndOfFile(); warnings.leave() }
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        let errData = err.fileHandleForReading.readDataToEndOfFile()
+        warnings.wait()
         p.waitUntilExit()
         let text = String(decoding: data, as: UTF8.self)
         return (p.terminationStatus, text.hasSuffix("\n") ? String(text.dropLast()) : text,

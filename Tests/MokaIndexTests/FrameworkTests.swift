@@ -194,6 +194,22 @@ final class FrameworkTests: XCTestCase {
                        ["blog_index", "blog_old_route", "home"])
     }
 
+    /// A change forgets only what its folder feeds.
+    func testAChangeForgetsOnlyWhatItTouches() throws {
+        let laravel = self.laravel.path
+        let nav = FrameworkNavigator(root: laravel)
+        func routes() -> [String] { nav.completions(in: "<?php route('", path: laravel + "/app/X.php", language: .php, offset: 13).map(\.label).sorted() }
+        let before = routes()
+        XCTAssertFalse(before.isEmpty)
+        let file = laravel + "/routes/later.php"
+        try "<?php Route::get('/later', fn () => 1)->name('added.later');".write(toFile: file, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(atPath: file) }
+        nav.refresh(changed: [laravel + "/app/Http/Controllers/HomeController.php", laravel + "/config/app.php"])
+        XCTAssertEqual(routes(), before, "a controller or a config file says nothing about the route files")
+        nav.refresh(changed: [file])
+        XCTAssertTrue(routes().contains("added.later"))
+    }
+
     func testRefresh() {
         let nav = FrameworkNavigator(root: laravel.path)
         var t = "route('new.one')"

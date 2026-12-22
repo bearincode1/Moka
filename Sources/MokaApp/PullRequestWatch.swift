@@ -131,7 +131,7 @@ extension ProjectWindowController {
                 }
             }
         }
-        if let window { alert.beginSheetModal(for: window, completionHandler: run) } else { run(alert.runModal()) }
+        alert.beginInStyle(for: window, completion: run)
     }
 
     /// Before deleting a session whose request is open: close it (or not) and stop following it.
@@ -164,11 +164,11 @@ extension ProjectWindowController {
             let edited = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
             if !edited.isEmpty { self?.sendReviewReply(id, comment: comment, body: edited) }
         }
-        if let window { alert.beginSheetModal(for: window, completionHandler: done) } else { done(alert.runModal()) }
+        alert.beginInStyle(for: window, completion: done)
     }
 
     func showAlert(_ a: NSAlert) {
-        if let window { a.beginSheetModal(for: window) { _ in } } else { a.runModal() }
+        a.beginInStyle(for: window)
     }
 }
 

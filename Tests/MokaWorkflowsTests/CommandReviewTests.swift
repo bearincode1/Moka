@@ -349,6 +349,105 @@ final class CommandReviewTests: XCTestCase {
         XCTAssertTrue(relaunched.canResolveReview(id, key: "rev"))
     }
 
+    private let oneFileUnread = ReviewCoverage(totalFiles: 2, reviewedFiles: 1,
+                                               skipped: [.init(path: "big.swift", reason: "diff too large")])
+    private let lostBatch = ReviewCoverage(totalFiles: 2, reviewedFiles: 1, skipped: [],
+                                           failedBatches: ["Batch 2: The agent did not answer in time."])
+
+    func testAReviewThatLostABatchFailsInsteadOfApproving() async throws {
+        let (runner, host, _, reviewer, _, _) = makeRunner()
+        reviewer.coverages = [lostBatch]
+        let id = try await runner.launch(request(recipe(review(), step("after"))))
+        await settle()
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.executions["rev"]?.state, .failed)
+        XCTAssertNil(run.executions["rev"]?.verdict)
+        XCTAssertEqual(run.executions["rev"]?.error,
+                       "The review did not finish. Batch 2: The agent did not answer in time.")
+        XCTAssertTrue(host.starts.isEmpty, "nothing goes on as if the change were approved")
+    }
+
+    func testBlockingFindingsOfAnIncompleteReviewStillRequestChanges() async throws {
+        let (runner, _, _, reviewer, _, _) = makeRunner()
+        reviewer.results = [.success([finding("a.swift", 1, .high, "Bug")])]
+        reviewer.coverages = [lostBatch]
+        let id = try await runner.launch(request(recipe(review())))
+        await settle()
+        let run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.executions["rev"]?.verdict, .changesRequested)
+        XCTAssertTrue(run.events.map(\.text).contains("└ rev: 1 blocking → changes requested (incomplete)"), "\(run.events.map(\.text))")
+    }
+
+    func testAReviewThatSkippedAFileAsksBeforeGoingOn() async throws {
+        let (runner, host, git, reviewer, _, store) = makeRunner()
+        reviewer.coverages = [oneFileUnread]
+        let id = try await runner.launch(request(recipe(review(), step("after", prompt: "{{rev.verdict}}"))))
+        await settle()
+        var run = try XCTUnwrap(runner.run(id))
+        XCTAssertEqual(run.status, .needsUser(.reviewIncomplete))
+        XCTAssertEqual(run.executions["rev"]?.needs, .reviewIncomplete)
+        XCTAssertNil(run.executions["rev"]?.verdict)
+        XCTAssertEqual(run.executions["rev"]?.error, "1 changed file was not reviewed: big.swift (diff too large).")
+        XCTAssertTrue(host.starts.isEmpty)
+
+        // The question survives a relaunch, without reviewing again.
+        let relaunched = makeRunner(store: store, host: host, git: git, reviewer: reviewer)
+        XCTAssertEqual(relaunched.run(id)?.executions["rev"]?.needs, .reviewIncomplete)
+        relaunched.resume(id); await settle()
+        XCTAssertEqual(relaunched.run(id)?.status, .needsUser(.reviewIncomplete))
+        XCTAssertEqual(relaunched.run(id)?.executions["rev"]?.error, "1 changed file was not reviewed: big.swift (diff too large).")
+        XCTAssertEqual(reviewer.calls.count, 1)
+
+        XCTAssertTrue(relaunched.canResolveReview(id, key: "rev"))
+        XCTAssertTrue(relaunched.skip(id, key: "rev")); await settle()
+        run = try XCTUnwrap(relaunched.run(id))
+        XCTAssertEqual(run.executions["rev"]?.verdict, .approved, "the user accepted the review as it is")
+        XCTAssertNil(run.executions["rev"]?.error)
+        XCTAssertTrue(run.events.map(\.text).contains("└ rev approved by you without a complete review"), "\(run.events.map(\.text))")
+        XCTAssertEqual(host.starts.map(\.title), ["My run · after"])
+        XCTAssertTrue(host.starts[0].prompt.contains("approved"))
+    }
+
+    func testAChangeNothingOfWhichCouldBeReviewedAsksToo() async throws {
+        let (runner, _, _, reviewer, _, _) = makeRunner()
+        reviewer.results = [.failure(ReviewEngineError.nothingReviewed([.init(path: "big.swift", reason: "diff too large")])), .success([])]
+        let id = try await runner.launch(request(recipe(review())))
+        await settle()
+        XCTAssertEqual(runner.run(id)?.status, .needsUser(.reviewIncomplete))
+        XCTAssertEqual(runner.run(id)?.executions["rev"]?.error, "1 changed file was not reviewed: big.swift (diff too large).")
+        XCTAssertTrue(runner.reviewAgain(id, key: "rev")); await settle()
+        XCTAssertEqual(runner.run(id)?.executions["rev"]?.verdict, .approved)
+        XCTAssertNil(runner.run(id)?.executions["rev"]?.error)
+    }
+
+    func testFailingCheckIsLoggedAsAProblem() async throws {
+        let (runner, _, _, _, commands, _) = makeRunner()
+        commands.enqueue(CommandResult(exitCode: 1, output: "1 failed", timedOut: false))
+        let id = try await runner.launch(request(recipe(command("run-tests"), review("rev", checks: ["run-tests"]))))
+        try await waitFor("the review") { runner.run(id)?.executions["rev"]?.state == .done }
+        let event = try XCTUnwrap(runner.run(id)?.events.last { $0.text.contains("changes requested") })
+        XCTAssertEqual(event.level, "warn")
+    }
+
+    func testIncompleteReviewDetailNamesTheFilesAndShowsTheFindings() async throws {
+        let (runner, _, _, reviewer, _, _) = makeRunner()
+        reviewer.results = [.success([finding("a.swift", 1, .low, "Naming")])]
+        reviewer.coverages = [oneFileUnread]
+        let id = try await runner.launch(request(recipe(review())))
+        await settle()
+        let view = RunView(runner: runner, runID: id, git: FakeGit())
+        view.select(node: "rev")
+        let detail = try XCTUnwrap(view.detailView as? ReviewDetailView)
+        XCTAssertTrue(detail.choiceShown)
+        XCTAssertFalse(detail.nothingToReviewShown)
+        XCTAssertTrue(detail.messageText.contains("big.swift (diff too large)"), detail.messageText)
+        XCTAssertTrue(detail.showsReview, "what was reviewed is there to read")
+        XCTAssertEqual(detail.skipTitle, "Approve Anyway")
+        detail.tapSkip(); await settle()
+        XCTAssertEqual(runner.run(id)?.executions["rev"]?.verdict, .approved)
+        XCTAssertFalse(detail.choiceShown)
+    }
+
     func testReviewAgainRerunsTheReviewer() async throws {
         let (runner, _, _, reviewer, _, _) = makeRunner()
         reviewer.results = [.failure(ReviewEngineError.noReviewableFiles), .success([])]
@@ -363,6 +462,19 @@ final class CommandReviewTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.executions["rev"]?.verdict, .approved)
         XCTAssertNil(runner.run(id)?.executions["rev"]?.needs)
         XCTAssertEqual(runner.run(id)?.status, .completed)
+    }
+
+    /// What the user dismissed is not handed on for fixing; a finding about removed code says so.
+    func testOnlyOpenFindingsAreHandedOn() async throws {
+        let (runner, _, _, reviewer, _, store) = makeRunner()
+        var removed = finding("a.swift", 1, .medium, "Guard removed")
+        removed.oldLine = 4
+        reviewer.results = [.success([removed, finding("b.swift", 2, .high, "Not a problem", status: .rejected)])]
+        let id = try await runner.launch(request(recipe(review("rev"))))
+        await settle()
+        let output = try XCTUnwrap(store.output(run: id, key: "rev"))
+        XCTAssertTrue(output.hasPrefix("a.swift:1 (about the code removed there) [medium] Guard removed"), output)
+        XCTAssertFalse(output.contains("Not a problem"), output)
     }
 
     func testReviewsInAllSettledParallel() async throws {
@@ -487,6 +599,20 @@ final class CommandReviewTests: XCTestCase {
         for decision in ["Accept", "Restore", "Edit…", "Dismiss"] {
             XCTAssertFalse(titles.contains(decision), "\(decision) in \(titles)")
         }
+    }
+
+    /// A finding of a recipe's review shows its code, as one in Reviews does.
+    func testReviewDetailShowsTheCodeOfItsFindings() async throws {
+        let (runner, _, git, reviewer, _, _) = makeRunner()
+        git.versions["a.swift"] = ("let a = 1\n", "let a = 1\nlet b = a!\n")
+        reviewer.results = [.success([finding("a.swift", 2, .high, "Null deref")])]
+        let id = try await runner.launch(request(recipe(review())))
+        await settle()
+        let view = RunView(runner: runner, runID: id, git: git)
+        view.select(node: "rev")
+        let detail = try XCTUnwrap(view.detailView as? ReviewDetailView)
+        try await waitFor("the code") { !detail.snippetsForTesting.isEmpty }
+        XCTAssertEqual(detail.snippetsForTesting, ["let a = 1\nlet b = a!"])
     }
 
     func testCommandDetailShowsTheCommandAndItsResult() async throws {

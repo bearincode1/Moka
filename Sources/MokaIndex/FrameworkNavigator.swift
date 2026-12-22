@@ -35,8 +35,31 @@ public final class FrameworkNavigator: @unchecked Sendable {
 
     public init(root: String) { self.root = (root as NSString).standardizingPath }
 
+    /// Counts the times something was forgotten, so a scan that began before does not store what it read.
+    var generation = 0
+
+    /// Forgets what was read from the folders `paths` (absolute) are in, and nothing else: a change to a controller must
+    /// not make the next completion scan routes, views and translations again.
+    public func refresh(changed paths: [String]) {
+        let rels = paths.map(relPath)
+        func touched(_ folders: String...) -> Bool { rels.contains { r in folders.contains { r.hasPrefix($0 + "/") } } }
+        if rels.contains(where: { ["composer.json", "artisan", "bin/console"].contains($0) }) { return refresh() }
+        lock.lock(); defer { lock.unlock() }
+        let config = touched("config"), source = rels.contains { $0.hasPrefix("src/") && $0.hasSuffix(".php") }
+        if touched("routes") { _laravelRoutes = nil }
+        if config { _configKeys = nil; _services = nil; _params = nil }
+        if config || source { _sfRoutes = nil }
+        if touched("resources/views") { _views = nil }
+        if touched("lang", "resources/lang", "translations") { _trans = nil }
+        if touched("templates") { _templates = nil }
+        if touched("database") { _migrations = nil }
+        if rels.contains(where: { ($0 as NSString).lastPathComponent.hasPrefix(".env") }) { _env = nil }
+        generation += 1
+    }
+
     public func refresh() {
         lock.lock(); defer { lock.unlock() }
+        generation += 1
         _framework = nil; _laravelRoutes = nil; _configKeys = nil; _views = nil; _env = nil; _trans = nil
         _templates = nil; _sfRoutes = nil; _services = nil; _params = nil; _migrations = nil
     }
@@ -225,18 +248,18 @@ public final class FrameworkNavigator: @unchecked Sendable {
     }
 
     private func laravelRoutes() -> [String: Entry] {
-        lock.lock(); if let r = _laravelRoutes { lock.unlock(); return r }; lock.unlock()
+        lock.lock(); if let r = _laravelRoutes { lock.unlock(); return r }; let started = generation; lock.unlock()
         var out: [String: Entry] = [:]
         for f in listFiles("routes", { $0.hasSuffix(".php") }) {
             let p = path("routes/" + f)
             if let t = read(p) { scanLaravelRoutesFile(p, t, into: &out) }
         }
-        lock.lock(); _laravelRoutes = out; lock.unlock()
+        lock.lock(); if started == generation { _laravelRoutes = out }; lock.unlock()
         return out
     }
 
     private func configKeys() -> [String: Entry] {
-        lock.lock(); if let r = _configKeys { lock.unlock(); return r }; lock.unlock()
+        lock.lock(); if let r = _configKeys { lock.unlock(); return r }; let started = generation; lock.unlock()
         var out: [String: Entry] = [:]
         for f in listFiles("config", { $0.hasSuffix(".php") }) {
             let p = path("config/" + f)
@@ -244,24 +267,24 @@ public final class FrameworkNavigator: @unchecked Sendable {
             if out[name] == nil { out[name] = Entry(path: p, line: 0, col: 0, len: 0) }
             if let t = read(p) { out.merge(scanPHPArrayKeys(t, file: p, prefix: name)) { a, _ in a } }
         }
-        lock.lock(); _configKeys = out; lock.unlock()
+        lock.lock(); if started == generation { _configKeys = out }; lock.unlock()
         return out
     }
 
     private func views() -> [String: String] {
-        lock.lock(); if let r = _views { lock.unlock(); return r }; lock.unlock()
+        lock.lock(); if let r = _views { lock.unlock(); return r }; let started = generation; lock.unlock()
         var out: [String: String] = [:]
         for f in listFiles("resources/views", { $0.hasSuffix(".php") }) {
             var n = f
             if n.hasSuffix(".blade.php") { n = String(n.dropLast(10)) } else { n = String(n.dropLast(4)) }
             out[n.replacingOccurrences(of: "/", with: ".")] = path("resources/views/" + f)
         }
-        lock.lock(); _views = out; lock.unlock()
+        lock.lock(); if started == generation { _views = out }; lock.unlock()
         return out
     }
 
     private func envKeys() -> [String: Entry] {
-        lock.lock(); if let r = _env { lock.unlock(); return r }; lock.unlock()
+        lock.lock(); if let r = _env { lock.unlock(); return r }; let started = generation; lock.unlock()
         var out: [String: Entry] = [:]
         for name in [".env", ".env.local", ".env.example", ".env.dist"] {
             let p = path(name)
@@ -278,12 +301,12 @@ public final class FrameworkNavigator: @unchecked Sendable {
                 out[key] = Entry(path: p, line: ln, col: lead, len: key.utf16.count)
             }
         }
-        lock.lock(); _env = out; lock.unlock()
+        lock.lock(); if started == generation { _env = out }; lock.unlock()
         return out
     }
 
     private func translations() -> [String: [Entry]] {
-        lock.lock(); if let r = _trans { lock.unlock(); return r }; lock.unlock()
+        lock.lock(); if let r = _trans { lock.unlock(); return r }; let started = generation; lock.unlock()
         var out: [String: [Entry]] = [:]
         for base in ["lang", "resources/lang"] {
             for f in listFiles(base, maxDepth: 4, { $0.hasSuffix(".php") || $0.hasSuffix(".json") }) {
@@ -308,15 +331,15 @@ public final class FrameworkNavigator: @unchecked Sendable {
                 }
             }
         }
-        lock.lock(); _trans = out; lock.unlock()
+        lock.lock(); if started == generation { _trans = out }; lock.unlock()
         return out
     }
 
     private func templates() -> [String: String] {
-        lock.lock(); if let r = _templates { lock.unlock(); return r }; lock.unlock()
+        lock.lock(); if let r = _templates { lock.unlock(); return r }; let started = generation; lock.unlock()
         var out: [String: String] = [:]
         for f in listFiles("templates", { $0.hasSuffix(".twig") }) { out[f] = path("templates/" + f) }
-        lock.lock(); _templates = out; lock.unlock()
+        lock.lock(); if started == generation { _templates = out }; lock.unlock()
         return out
     }
 
@@ -360,29 +383,29 @@ public final class FrameworkNavigator: @unchecked Sendable {
     }
 
     private func services() -> [String: Entry] {
-        lock.lock(); if let r = _services { lock.unlock(); return r }; lock.unlock()
+        lock.lock(); if let r = _services { lock.unlock(); return r }; let started = generation; lock.unlock()
         var out: [String: Entry] = [:]
         for f in listFiles("config", { ($0.hasSuffix(".yaml") || $0.hasSuffix(".yml")) && $0.contains("services") }) {
             let p = path("config/" + f)
             if let t = read(p) { scanYamlSection(t, file: p, section: "services", into: &out) }
         }
-        lock.lock(); _services = out; lock.unlock()
+        lock.lock(); if started == generation { _services = out }; lock.unlock()
         return out
     }
 
     private func parameters() -> [String: Entry] {
-        lock.lock(); if let r = _params { lock.unlock(); return r }; lock.unlock()
+        lock.lock(); if let r = _params { lock.unlock(); return r }; let started = generation; lock.unlock()
         var out: [String: Entry] = [:]
         for f in listFiles("config", { $0.hasSuffix(".yaml") || $0.hasSuffix(".yml") }) {
             let p = path("config/" + f)
             if let t = read(p) { scanYamlSection(t, file: p, section: "parameters", into: &out) }
         }
-        lock.lock(); _params = out; lock.unlock()
+        lock.lock(); if started == generation { _params = out }; lock.unlock()
         return out
     }
 
     private func symfonyRoutes() -> [String: Entry] {
-        lock.lock(); if let r = _sfRoutes { lock.unlock(); return r }; lock.unlock()
+        lock.lock(); if let r = _sfRoutes { lock.unlock(); return r }; let started = generation; lock.unlock()
         var out: [String: Entry] = [:]
         // Attributes / annotations
         let routeRe = try! NSRegularExpression(pattern: #"(?:#\[\s*(?:[\w\\]*\\)?Route|@Route)\s*\(([^)]*)\)"#)
@@ -432,7 +455,7 @@ public final class FrameworkNavigator: @unchecked Sendable {
                 } else { i += 1 }
             }
         }
-        lock.lock(); _sfRoutes = out; lock.unlock()
+        lock.lock(); if started == generation { _sfRoutes = out }; lock.unlock()
         return out
     }
 

@@ -48,10 +48,21 @@ extension WorkflowRunner: FixRoundRunHooks {
         return id
     }
 
-    public func reviewRound(anchor: UUID, number: Int, base: String) async -> String? {
+    public func reviewRound(anchor: UUID, number: Int, base: String) async -> RoundReview {
         guard let run = inReviewRun(anchor), let worktree = run.worktree, let loop = codeLoop(run)?.loop,
-              case .review(let node)? = Self.nodes(in: loop).first(where: { if case .review = $0 { true } else { false } }),
-              let agent = run.agents[node.role] else { return nil }
+              case .review(let node)? = Self.nodes(in: loop).first(where: { if case .review = $0 { true } else { false } })
+        else { return RoundReview() }
+        /// The round waits for the user: nobody reviewed all of what it would push.
+        func unreviewed(_ reason: String, findings: String? = nil) -> RoundReview {
+            update(run.id, event: ("Review round \(number): \(reason)", "warn")) { _ in }
+            return RoundReview(findings: findings, stop: reason)
+        }
+        func unread(_ files: [ReviewCoverage.Skipped]) -> String {
+            "\(node.id) did not review all of round \(number): \(ReviewCoverage.list(files))."
+        }
+        guard let agent = run.agents[node.role] else {
+            return unreviewed("No agent resolved for role \(node.role), so round \(number) was not reviewed.")
+        }
         let review: StoredReview
         do {
             review = try await reviewer.review(key: "workflow|\(run.id.uuidString)|fix-\(number)|\(node.id)",
@@ -60,17 +71,25 @@ extension WorkflowRunner: FixRoundRunHooks {
                                                excludedPaths: [Self.runDir(run.slug) + "/"],
                                                brief: reviewBrief(node, run: run, worktree: worktree),
                                                level: node.level ?? reviewLevel(), onUsage: { _ in }, onProgress: { _ in })
+        } catch ReviewEngineError.noReviewableFiles {
+            return RoundReview()
+        } catch ReviewEngineError.nothingReviewed(let files) {
+            return unreviewed(unread(files))
         } catch {
-            update(run.id, event: ("Review round \(number): \(node.id) could not review: \(error.localizedDescription)", "warn")) { _ in }
-            return nil
+            return unreviewed("\(node.id) could not review round \(number): \(error.localizedDescription)")
         }
         let blocking = review.findings.filter { Self.isBlocking($0, node) }
-        if blocking.isEmpty {
-            update(run.id, event: ("Review round \(number): \(node.id) approved", "ok")) { _ in }
-            return nil
+        let findings = blocking.isEmpty ? nil : Self.reviewOutput(blocking)
+        if !blocking.isEmpty {
+            update(run.id, event: ("Review round \(number): \(node.id) found \(blocking.count) blocking", "warn")) { _ in }
         }
-        update(run.id, event: ("Review round \(number): \(node.id) found \(blocking.count) blocking", "warn")) { _ in }
-        return Self.reviewOutput(blocking)
+        if !review.coverage.failedBatches.isEmpty {
+            return unreviewed("\(node.id) did not finish reviewing round \(number). \(review.coverage.failedBatches.joined(separator: " "))",
+                              findings: findings)
+        }
+        if !review.coverage.unread.isEmpty { return unreviewed(unread(review.coverage.unread), findings: findings) }
+        if blocking.isEmpty { update(run.id, event: ("Review round \(number): \(node.id) approved", "ok")) { _ in } }
+        return RoundReview(findings: findings)
     }
 
     public func verifyRound(anchor: UUID, number: Int) async -> String? {

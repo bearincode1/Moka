@@ -473,8 +473,11 @@ func effortDots(_ level: Int, color: NSColor) -> NSAttributedString {
     private func refresh() {
         // A Inter semibold 17 section title in sentence case, the count beside it in the group's colour.
         let s = NSMutableAttributedString()
-        s.append(RV.attributed(isExpanded ? "▾  " : "▸  ", UI.Font.ui(11), RV.dim))
-        s.append(RV.attributed(title, UI.Font.heading(17), RV.text))
+        header.image = FolioIconButton.glyph(isExpanded ? "chevron.down" : "chevron.right", size: 13)
+        header.imagePosition = .imageLeading
+        header.imageHugsTitle = true
+        header.contentTintColor = RV.dim
+        s.append(RV.attributed(" " + title, UI.Font.heading(17), RV.text))
         if !count.isEmpty { s.append(RV.attributed("   " + count, RV.mono(12), color)) }
         header.attributedTitle = s
         content.isHidden = !isExpanded
@@ -528,6 +531,26 @@ final class CodeSnippetView: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: CGFloat(lines.count) * lineHeight + 12) }
+
+    /// The code a finding is about, on the side it is on. None when that line reads differently now: the file changed
+    /// since the review, and other code under the finding would mislead.
+    static func lines(in file: ReviewDiffFile, for finding: ReviewFinding) -> [Line] {
+        guard finding.anchored else { return [] }
+        let shown: [Line]
+        if let old = finding.oldLine {
+            guard let hunk = file.hunks.first(where: { h in h.lines.contains { $0.kind == .deletion && $0.oldLine == old } }),
+                  let i = hunk.lines.firstIndex(where: { $0.kind == .deletion && $0.oldLine == old }) else { return [] }
+            shown = (max(0, i - 3)...min(hunk.lines.count - 1, i + 3)).map { n in
+                let l = hunk.lines[n]
+                return Line(old: l.oldLine, new: l.newLine, kind: l.kind, text: l.content, target: n == i)
+            }
+        } else {
+            shown = lines(in: file, start: finding.startLine, line: finding.line)
+        }
+        guard let text = finding.lineText else { return shown }
+        func squeezed(_ s: String) -> String { s.filter { !$0.isWhitespace } }
+        return shown.last(where: \.target).map { squeezed($0.text) == squeezed(text) } == true ? shown : []
+    }
 
     /// The lines around `line` (head numbering) in `file`, up to `context` lines either side within its hunk.
     static func lines(in file: ReviewDiffFile, start: Int?, line: Int, context: Int = 3) -> [Line] {

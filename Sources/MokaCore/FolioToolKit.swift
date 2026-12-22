@@ -10,8 +10,7 @@ public enum FolioTool {
     /// terminal header.
     public static var tabHeaderHeight: CGFloat { max(37, UI.Font.scaled(37).rounded()) }
 
-    /// Inter semibold titles: 19 for a panel's own title, 17 for a section inside it.
-    @MainActor public static func panelTitleFont() -> NSFont { UI.Font.heading(19) }
+    /// Inter semibold 17, for a section inside a panel.
     @MainActor public static func sectionTitleFont() -> NSFont { UI.Font.heading(17) }
     /// Inter label at 13–15 pt.
     @MainActor public static func labelFont(_ size: CGFloat = 13, _ weight: NSFont.Weight = .regular) -> NSFont { UI.Font.ui(size, weight) }
@@ -40,7 +39,7 @@ public enum FolioTool {
 
 /// Text tabs on a 37 pt header (Terminal / Tests / Problems, Commit / Log / Branches): Inter 13, the
 /// active tab in ink semibold, the others quiet. A hairline closes the header. Trailing accessories (+, ×) sit on the
-/// right. API-compatible with `FlatTabBar`.
+/// right.
 public final class FolioTabStrip: ThemedView {
     public var onSelect: ((Int) -> Void)?
     public private(set) var selectedIndex = 0
@@ -158,20 +157,9 @@ public final class FolioIconButton: NSButton {
     public var tint: ((ChromeTheme) -> NSColor)? { didSet { needsDisplay = true } }
     public let side: CGFloat
 
-    /// SF Symbol names that have a Folio line icon.
-    public static let folioEquivalent: [String: String] = [
-        "plus": "plus", "xmark": "close", "arrow.clockwise": "refresh", "magnifyingglass": "search",
-        "play.fill": "play", "play": "play", "pause.fill": "pause", "pause": "pause", "pause.circle": "pause",
-        "chevron.down": "down", "chevron.left": "back", "chevron.right": "next", "ellipsis": "more",
-        "arrow.up.forward.square": "open", "terminal": "terminal", "apple.terminal": "terminal",
-        "gearshape": "settings", "checkmark": "check", "lock": "lock", "bell": "bell", "doc": "doc",
-        "doc.text": "doc", "folder": "folder", "cylinder": "db", "arrow.up": "arrow", "chevron.up.chevron.down": "both",
-        "sidebar.left": "panel", "sidebar.right": "right",
-    ]
-
     /// The Folio line icon for `symbol`, else the SF Symbol; template either way.
     @MainActor public static func glyph(_ symbol: String, size: CGFloat = 15, label: String? = nil) -> NSImage? {
-        if let name = folioEquivalent[symbol], let img = FolioIcons.image(name, size: size + 1) {
+        if let name = FolioIcons.symbolMap[symbol] ?? (FolioIcons.names.contains(symbol) ? symbol : nil), let img = FolioIcons.image(name, size: size + 1) {
             img.accessibilityDescription = label ?? name
             return img
         }
@@ -179,6 +167,25 @@ public final class FolioIconButton: NSButton {
             .withSymbolConfiguration(.init(pointSize: size - 2, weight: .regular))
         img?.isTemplate = true
         return img
+    }
+
+    /// A glyph made of letters ("Aa", ".*"), for the options of a search; template.
+    @MainActor public static func glyph(text: String) -> NSImage {
+        let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.monoUI(12, .medium), .foregroundColor: NSColor.black]
+        let size = (text as NSString).size(withAttributes: attrs)
+        let image = NSImage(size: NSSize(width: ceil(size.width), height: ceil(size.height)), flipped: false) { _ in
+            (text as NSString).draw(at: .zero, withAttributes: attrs)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    /// An option that stays on while it is pressed in (`state`), drawn as letters.
+    public convenience init(toggle text: String, tip: String, target: AnyObject?, action: Selector?) {
+        self.init(symbol: "", tip: tip, target: target, action: action)
+        image = Self.glyph(text: text)
+        setButtonType(.pushOnPushOff)
     }
 
     public init(symbol: String, tip: String, target: AnyObject?, action: Selector?, side: CGFloat = 28) {
@@ -214,25 +221,13 @@ public final class FolioIconButton: NSButton {
     public override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         if (hovering && isEnabled) || isHighlighted || state == .on {
-            t.hoverWash.setFill()
+            (state == .on ? t.selectionWash : t.hoverWash).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
         }
         let base = tint?(t) ?? t.secondaryText
         contentTintColor = !isEnabled ? base.withAlphaComponent(0.45) : ((hovering || state == .on) ? t.text : base)
         super.draw(dirtyRect)
     }
-}
-
-// MARK: - Labels
-
-/// A Folio section title ("Changes", "Connections"): Inter semibold 17 in ink.
-@MainActor public func folioSectionLabel(_ text: String, size: CGFloat = 17) -> NSTextField {
-    let l = NSTextField(labelWithString: text)
-    l.font = UI.Font.heading(size)
-    l.textColor = UI.dynamic { $0.text }
-    l.lineBreakMode = .byTruncatingTail
-    l.translatesAutoresizingMaskIntoConstraints = false
-    return l
 }
 
 /// A 1 pt hairline view (horizontal unless `vertical`).

@@ -156,36 +156,39 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
     var onOpen: ((String, Int) -> Void)?
     var onRerun: ((_ failedOnly: Bool) -> Void)?
     var onStop: (() -> Void)?
-    var onClose: (() -> Void)?
 
     private(set) var roots: [TestNode] = []
     private let outline = NSOutlineView()
     private let output = NSTextView()
-    private let summary = NSTextField(labelWithString: "No tests run yet")
-    private let progress = NSProgressIndicator()
-    private let rerunButton = NSButton()
-    private let rerunFailedButton = NSButton()
-    private let stopButton = NSButton()
+    private let summary = NSTextField(labelWithString: "")
+    private let summaryIcon = NSImageView()
+    private let progress = MokaLoadingView()
+    private lazy var rerunButton = FolioIconButton(symbol: "arrow.clockwise", tip: "Rerun", target: self, action: #selector(rerunAll))
+    private lazy var rerunFailedButton = FolioIconButton(symbol: "arrow.uturn.backward.circle", tip: "Rerun Failed Tests",
+                                                         target: self, action: #selector(rerunFailed))
+    private lazy var stopButton = FolioIconButton(symbol: "stop", tip: "Stop", target: self, action: #selector(stop))
+    private let empty = EmptyState(symbol: "play", title: "No tests run yet",
+                                   hint: "Run All Tests, or Run Test at Cursor (⌃⇧R) with the caret in a test.",
+                                   action: RoastButton.folio("Run All Tests", .secondary, compact: true, target: nil, action: #selector(ProjectActions.runAllTests(_:))))
+    private var split: PaneSplitView!
     private var root = ""
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         fill = { $0.editor }
         topBorder = true
-        func button(_ symbol: String, _ tip: String, _ sel: Selector) -> NSButton {
-            ToolbarIconButton(symbol: symbol, tip: tip, target: self, action: sel)
-        }
-        let rr = button("arrow.clockwise", "Rerun", #selector(rerunAll)); rerunButton.image = rr.image
-        let rf = button("arrow.uturn.backward.circle", "Rerun Failed Tests", #selector(rerunFailed))
-        let st = button("stop", "Stop", #selector(stop))
-        let close = button("xmark", "Close", #selector(closeTapped))
-        progress.style = .spinning; progress.controlSize = .small; progress.isDisplayedWhenStopped = false
+        progress.translatesAutoresizingMaskIntoConstraints = false
+        progress.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        progress.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        progress.isHidden = true
+        summaryIcon.isHidden = true
         summary.font = UI.Font.ui(12, .medium)
-        close.isHidden = true   // the tool window header has the hide button
-        let bar = NSStackView(views: [rr, rf, st, progress, summary])
-        bar.spacing = 6
-        bar.setCustomSpacing(12, after: progress)
-        bar.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
+        summary.lineBreakMode = .byTruncatingTail
+        summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let status = NSStackView(views: [progress, summaryIcon, summary])
+        status.spacing = 6
+        let bar = ToolbarRow(left: [rerunButton, rerunFailedButton, stopButton, FolioGap(8), status], border: true)
+        bar.fill = { $0.editor }
 
         let col = NSTableColumn(identifier: .init("t"))
         outline.addTableColumn(col)
@@ -213,44 +216,60 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
         output.isVerticallyResizable = true
         output.autoresizingMask = [.width]
 
-        let split = ThemedSplitView()
-        split.isVertical = true
-        split.dividerStyle = .thin
-        split.addArrangedSubview(treeScroll)
-        split.addArrangedSubview(outScroll)
-        treeScroll.widthAnchor.constraint(equalToConstant: 360).priority = .defaultLow + 10
-        (treeScroll.widthAnchor.constraint(equalToConstant: 360)).isActive = false
+        split = PaneSplitView(sideBySide: true, position: .first(380))
+        split.minimums = (180, 200)
+        split.remember(as: "tests.list")
+        split.setPanes(treeScroll, outScroll)
 
-        for v in [bar, split, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
-        let w = treeScroll.widthAnchor.constraint(equalToConstant: 380); w.priority = .defaultLow + 10; w.isActive = true
+        for v in [bar, split!] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: topAnchor, constant: 1), bar.leadingAnchor.constraint(equalTo: leadingAnchor),
-            close.centerYAnchor.constraint(equalTo: bar.centerYAnchor), close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor),
             split.topAnchor.constraint(equalTo: bar.bottomAnchor), split.leadingAnchor.constraint(equalTo: leadingAnchor),
             split.trailingAnchor.constraint(equalTo: trailingAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        _ = st; stopButton.isHidden = true; rerunFailedButton.isHidden = true; _ = rf
+        empty.center(in: split, of: self)
+        split.isHidden = true
+        updateButtons()
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private var isRunning = false {
+        didSet {
+            progress.isHidden = !isRunning
+            if isRunning { progress.startAnimation(nil) } else { progress.stopAnimation(nil) }
+            updateButtons()
+        }
+    }
+
+    /// Only what can be done now: stop while running, the failed ones once some failed.
+    private func updateButtons() {
+        stopButton.isEnabled = isRunning
+        rerunButton.isEnabled = !isRunning && empty.isHidden   // there is a run to repeat
+        rerunFailedButton.isEnabled = !isRunning && !failedTestNames.isEmpty
+    }
+
     func begin(command: String, root: String) {
         self.root = root
+        empty.isHidden = true
+        split.isHidden = false
+        summaryIcon.isHidden = true
         roots = []
         outline.reloadData()
         output.string = "$ \(command)\n"
         summary.stringValue = "Running…"
         summary.textColor = UI.dynamic { $0.secondaryText }
-        progress.startAnimation(nil)
+        isRunning = true
     }
 
     func appendOutput(_ s: String) {
-        output.textStorage?.append(NSAttributedString(string: s, attributes: [.font: output.font!, .foregroundColor: NSColor.textColor]))
+        output.textStorage?.append(NSAttributedString(string: s, attributes: [.font: output.font!, .foregroundColor: UI.dynamic { $0.text }]))
         output.scrollToEndOfDocument(nil)
     }
 
     func finish(roots: [TestNode], exitCode: Int32, elapsed: Double) {
-        progress.stopAnimation(nil)
         self.roots = roots
+        isRunning = false
         outline.reloadData()
         let leaves = roots.flatMap(\.leaves)
         let failed = leaves.filter { $0.status == .failed || $0.status == .error }.count
@@ -260,7 +279,11 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
             summary.stringValue = exitCode == 0 ? "No tests found" : "Test run failed (exit \(exitCode)), see output"
             summary.textColor = exitCode == 0 ? UI.dynamic { $0.secondaryText } : UI.Status.danger
         } else {
-            summary.stringValue = "\(failed == 0 ? "✓" : "✕") \(passed) passed\(failed > 0 ? ", \(failed) failed" : "")\(skipped > 0 ? ", \(skipped) skipped" : "") · \(String(format: "%.2f", elapsed)) s"
+            let (symbol, color) = Self.mark(for: failed == 0 ? .passed : .failed)
+            summaryIcon.image = FolioIconButton.glyph(symbol, size: 13)
+            summaryIcon.contentTintColor = color
+            summaryIcon.isHidden = false
+            summary.stringValue = "\(passed) passed\(failed > 0 ? ", \(failed) failed" : "")\(skipped > 0 ? ", \(skipped) skipped" : "") · \(String(format: "%.2f", elapsed)) s"
             summary.textColor = failed == 0 ? UI.Status.success : UI.Status.danger
         }
         // Expand failing suites; collapse when everything passed.
@@ -280,7 +303,9 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
     @objc private func rerunAll() { onRerun?(false) }
     @objc private func rerunFailed() { onRerun?(true) }
     @objc private func stop() { onStop?() }
-    @objc private func closeTapped() { onClose?() }
+
+    var emptyForTesting: EmptyState { empty }
+    var enabledForTesting: (rerun: Bool, failed: Bool, stop: Bool) { (rerunButton.isEnabled, rerunFailedButton.isEnabled, stopButton.isEnabled) }
 
     @objc private func selected() {
         guard let n = outline.item(atRow: outline.selectedRow) as? TestNode else { return }
@@ -318,8 +343,7 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? TestNode else { return nil }
         let (symbol, color) = Self.mark(for: n.aggregate)
-        let icon = NSImageView(image: FolioIcons.image(forSymbol: symbol, pointSize: 12)
-                               ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!)
+        let icon = NSImageView(image: FolioIconButton.glyph(symbol, size: 15) ?? NSImage())
         icon.contentTintColor = color
         let title = n.name.isEmpty ? (n.testClass ?? "Tests") : (n.name as NSString).lastPathComponent
         let label = NSTextField(labelWithString: title)
@@ -347,16 +371,17 @@ final class TestResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineView
 // MARK: - Controller glue
 
 extension ProjectWindowController {
-    func runTestsWithResults(file: String?, filter: String?, python: Bool) {
+    /// - Parameter remember: false for a run of only the failed tests, so that Rerun still means the whole run.
+    func runTestsWithResults(file: String?, filter: String?, python: Bool, remember: Bool = true) {
         let root = current.path
         guard let cmd = TestCommandBuilder.build(root: root, file: file.map(relativePath), filter: filter, python: python) else {
             let a = NSAlert()
             a.messageText = "No test runner found"
             a.informativeText = python ? "Install pytest (pip install pytest)." : "Moka looks for vendor/bin/pest, vendor/bin/phpunit or bin/phpunit. Run composer install first."
-            a.runModal()
+            a.runInStyle()
             return
         }
-        lastTestRun = (file, filter, python)
+        if remember { lastTestRun = (file, filter, python) }
         let panel = testsPanel
         setBottomTool(.tests)
         panel.begin(command: cmd.display, root: root)
@@ -375,7 +400,8 @@ extension ProjectWindowController {
             let d = h.availableData
             guard !d.isEmpty else { return }
             let s = String(decoding: d, as: UTF8.self)
-            DispatchQueue.main.async { panel.appendOutput(s) }
+            // A run that another one replaced has nothing more to say to the panel.
+            DispatchQueue.main.async { if self.testProcess === p { panel.appendOutput(s) } }
         }
         let started = Date()
         p.terminationHandler = { proc in
@@ -384,18 +410,23 @@ extension ProjectWindowController {
             try? FileManager.default.removeItem(atPath: cmd.junitPath)
             let code = proc.terminationStatus
             DispatchQueue.main.async {
+                guard self.testProcess === proc else { return }
                 panel.finish(roots: JUnitParser.parse(data), exitCode: code, elapsed: Date().timeIntervalSince(started))
                 self.testProcess = nil
             }
         }
-        do { try p.run(); testProcess = p } catch { panel.appendOutput("Failed to start: \(error.localizedDescription)\n") }
+        testProcess = p
+        do { try p.run() } catch {
+            testProcess = nil
+            panel.appendOutput("Failed to start: \(error.localizedDescription)\n")
+            panel.finish(roots: [], exitCode: -1, elapsed: 0)
+        }
     }
 
     var testsPanel: TestResultsPanel {
         if let t = testResultsPanel { return t }
         let t = TestResultsPanel()
         t.onOpen = { [weak self] path, line in self?.openFile(path, line: line) }
-        t.onClose = { [weak self] in self?.setBottomTool(nil) }
         t.onStop = { [weak self] in self?.testProcess?.terminate() }
         t.onRerun = { [weak self] failedOnly in
             guard let self, let last = self.lastTestRun else { return }
@@ -403,7 +434,7 @@ extension ProjectWindowController {
                 let names = t.failedTestNames
                 guard !names.isEmpty else { return }
                 let filter = names.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
-                self.runTestsWithResults(file: last.file, filter: last.python ? names.joined(separator: " or ") : filter, python: last.python)
+                self.runTestsWithResults(file: last.file, filter: last.python ? names.joined(separator: " or ") : filter, python: last.python, remember: false)
             } else {
                 self.runTestsWithResults(file: last.file, filter: last.filter, python: last.python)
             }

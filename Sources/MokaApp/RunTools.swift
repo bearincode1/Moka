@@ -196,7 +196,7 @@ extension ProjectWindowController {
             let a = NSAlert()
             a.messageText = "No formatter found for \(doc.language.displayName)"
             a.informativeText = "Moka uses the project's own formatter: Laravel Pint or PHP-CS-Fixer for PHP, Prettier for JS/CSS/HTML, Ruff or Black for Python."
-            a.runModal()
+            a.runInStyle()
             return
         }
         save(doc)
@@ -205,7 +205,7 @@ extension ProjectWindowController {
             let r = try? await Shell.run(exe, args + [doc.path], cwd: root)
             statusBar.progress.stringValue = ""
             if let r, !r.succeeded, !r.stderr.isEmpty {
-                let a = NSAlert(); a.messageText = "Formatter failed"; a.informativeText = String(r.stderr.prefix(2000)); a.runModal()
+                let a = NSAlert(); a.messageText = "Formatter failed"; a.informativeText = String(r.stderr.prefix(2000)); a.runInStyle()
             }
             if doc.reloadFromDiskIfClean() { documentReloaded(doc) }
         }
@@ -225,7 +225,7 @@ extension ProjectWindowController {
         let newName = r[0]
         Task {
             guard let client = await ctx.lsp.client(for: doc.language) else {
-                let b = NSAlert(); b.messageText = "Rename needs a language server"; b.informativeText = "Enable PHP Intelligence and install Intelephense (premium) or Phpactor."; b.runModal(); return
+                let b = NSAlert(); b.messageText = "Rename needs a language server"; b.informativeText = "Enable PHP Intelligence and install Intelephense (premium) or Phpactor."; b.runInStyle(); return
             }
             if !doc.lspOpened { await self.lspOpen(doc, in: ctx) } else { await client.didChange(path: doc.path, text: doc.text) }
             do {
@@ -234,7 +234,7 @@ extension ProjectWindowController {
                 self.applyWorkspaceEdit(edits, in: ctx)
                 self.statusBar.progress.stringValue = "Renamed in \(edits.count) file(s)"
             } catch {
-                NSAlert(error: error).runModal()
+                NSAlert(error: error).runInStyle()
             }
         }
     }
@@ -275,7 +275,7 @@ extension ProjectWindowController {
         Task {
             let results = await ProjectSearch.run(query: #"\b(TODO|FIXME|XXX|HACK)\b"#, root: ctx.path, caseSensitive: true, regex: true, excluded: excluded)
             setBottomTool(.find)
-            findPanel.show(title: "TODO · \(results.count) items", root: ctx.path, results: results)
+            findPanel.show(title: "To Do  ·  \(ResultsPanel.count(results.count, "comment"))", root: ctx.path, results: results, empty: "No TODO comments")
         }
     }
 }
@@ -321,7 +321,7 @@ extension ProjectWindowController {
         if !a.edit.isEmpty { applyWorkspaceEdit(a.edit, in: ctx) }
         if let cmd = a.command {
             do { try await client.executeCommand(cmd.name, arguments: cmd.arguments) }
-            catch { NSAlert(error: error).runModal() }
+            catch { NSAlert(error: error).runInStyle() }
         }
     }
 

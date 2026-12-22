@@ -43,9 +43,9 @@ public struct GitHubBackend: ReviewBackend {
         }
     }
     static func headShaArguments(_ n: Int) -> [String] { ["pr", "view", String(n), "--json", "headRefOid", "-q", ".headRefOid"] }
-    static func lineCommentArguments(_ n: Int, sha: String, path: String, line: Int, body: String) -> [String] {
+    static func lineCommentArguments(_ n: Int, sha: String, path: String, line: Int, removed: Bool = false, body: String) -> [String] {
         ["api", "-X", "POST", "repos/{owner}/{repo}/pulls/\(n)/comments",
-         "-f", "body=\(body)", "-f", "commit_id=\(sha)", "-f", "path=\(path)", "-F", "line=\(line)", "-f", "side=RIGHT"]
+         "-f", "body=\(body)", "-f", "commit_id=\(sha)", "-f", "path=\(path)", "-F", "line=\(line)", "-f", "side=\(removed ? "LEFT" : "RIGHT")"]
     }
 
     // MARK: Parsing
@@ -221,8 +221,14 @@ public struct GitHubBackend: ReviewBackend {
     public func checkout(number: Int) async throws { _ = try await cli.run(Self.checkoutArguments(number)) }
 
     public func lineComment(number: Int, path: String, line: Int, body: String) async throws {
+        try await lineComment(number: number, path: path, line: line, removed: false, body: body)
+    }
+    public func removedLineComment(number: Int, path: String, line: Int, body: String) async throws {
+        try await lineComment(number: number, path: path, line: line, removed: true, body: body)
+    }
+    private func lineComment(number: Int, path: String, line: Int, removed: Bool, body: String) async throws {
         let sha = try await cli.run(Self.headShaArguments(number)).trimmingCharacters(in: .whitespacesAndNewlines)
-        _ = try await cli.run(Self.lineCommentArguments(number, sha: sha, path: path, line: line, body: body))
+        _ = try await cli.run(Self.lineCommentArguments(number, sha: sha, path: path, line: line, removed: removed, body: body))
     }
 
     public func createRequest(title: String, body: String, source: String, target: String) async throws -> String {

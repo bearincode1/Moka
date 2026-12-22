@@ -99,6 +99,7 @@ final class RecipeItem {
 
     let runsSection = NSView()
     let recipesSection = ThemedView()
+    let split: PaneSplitView
     private let runsOutline = WorkflowSidebar.makeOutline()
     private let recipesOutline = WorkflowSidebar.makeOutline()
     private let searchField = ChromeSearchField()
@@ -107,7 +108,7 @@ final class RecipeItem {
     private let newRunButton = WFIconButton(symbol: "plus", label: "Run Recipe…", side: 24, target: nil, action: nil)
     private let rolesButton = WorkflowButton(title: "Roles…", symbol: "person.2", style: .secondary, size: .small,
                                              target: nil, action: nil)
-    private let emptyRuns = WrapLabel("No runs yet. Launch a recipe with ▶.", font: WF.text(13), color: RV.secondary)
+    private let emptyRuns = WrapLabel("No runs yet. Launch one of the recipes below.", font: WF.text(13), color: RV.secondary)
 
     private var allRuns: [WorkflowRun] = []
     /// The runs shown, in order.
@@ -124,8 +125,11 @@ final class RecipeItem {
     /// The run the panel shows, selected again when its row comes back (after a reload or a search).
     private var selectedRun: UUID?
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(defaults: UserDefaults = .standard) {
+        split = PaneSplitView(sideBySide: false, position: .fraction(0.5), defaults: defaults)
+        split.minimums = (120, 140)
+        split.remember(as: "recipes.runs")
+        super.init(frame: .zero)
         build()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -265,11 +269,11 @@ final class RecipeItem {
     /// The `+` menu: a blank project recipe, or a copy of a built-in one.
     func newRecipeMenu() -> NSMenu {
         let menu = NSMenu()
-        let blank = NSMenuItem(title: "Blank recipe", action: #selector(newBlankTapped), keyEquivalent: "")
+        let blank = NSMenuItem(title: "Blank Recipe", action: #selector(newBlankTapped), keyEquivalent: "")
         blank.target = self
         menu.addItem(blank)
         let builtIns = groups.flatMap(\.entries).map(\.entry).filter { $0.scope == .builtIn && $0.recipe != nil }
-        let from = NSMenuItem(title: "From built-in", action: nil, keyEquivalent: "")
+        let from = NSMenuItem(title: "From Built-in", action: nil, keyEquivalent: "")
         let sub = NSMenu()
         for entry in builtIns {
             let item = NSMenuItem(title: entry.name, action: #selector(newFromBuiltInTapped(_:)), keyEquivalent: "")
@@ -343,7 +347,7 @@ final class RecipeItem {
         } else if runsOutline.selectedRow >= 0 {
             runsOutline.deselectAll(nil)   // a reload keeps the row index, which may now be another run's
         }
-        emptyRuns.stringValue = allRuns.isEmpty ? "No runs yet. Launch a recipe with ▶." : "No matching runs."
+        emptyRuns.stringValue = allRuns.isEmpty ? "No runs yet. Launch one of the recipes below." : "No matching runs."
         emptyRuns.isHidden = !runItems.isEmpty
     }
 
@@ -598,22 +602,16 @@ final class RecipeItem {
             searchField.widthAnchor.constraint(equalTo: runsSection.widthAnchor, constant: -2 * Self.padding),
         ])
 
-        // Runs take the top half, Recipes the bottom half under a hairline.
+        // Runs over Recipes, half each until the user moves the line between them.
         recipesSection.fill = { _ in .clear }
         recipesSection.topBorder = false
-        for section in [runsSection, recipesSection] {
-            section.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(section)
-        }
+        split.gap = 0   // the recipes draw the hairline, inset to the text
+        split.setPanes(runsSection, recipesSection)
+        split.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(split)
         NSLayoutConstraint.activate([
-            runsSection.topAnchor.constraint(equalTo: topAnchor),
-            runsSection.leadingAnchor.constraint(equalTo: leadingAnchor),
-            runsSection.trailingAnchor.constraint(equalTo: trailingAnchor),
-            recipesSection.topAnchor.constraint(equalTo: runsSection.bottomAnchor),
-            recipesSection.leadingAnchor.constraint(equalTo: leadingAnchor),
-            recipesSection.trailingAnchor.constraint(equalTo: trailingAnchor),
-            recipesSection.bottomAnchor.constraint(equalTo: bottomAnchor),
-            runsSection.heightAnchor.constraint(equalTo: recipesSection.heightAnchor).withPriority(.init(500)),
+            split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
+            split.leadingAnchor.constraint(equalTo: leadingAnchor), split.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
     }
 

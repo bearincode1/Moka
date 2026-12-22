@@ -102,7 +102,7 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
 ///
 /// Folio II: a 37 pt header on the editor paper with the bottom tools as text tabs ("Terminal / Tests / Problems",
 /// Terminal active), the terminal sessions as small mono tabs when there is more than one (or a named one), and
-/// + (new terminal) and × (close terminal) on the right. The grid below uses the editor font and the theme's ANSI
+/// + (new terminal), × (close terminal) and − (hide the panel) on the right. The grid below uses the editor font and the theme's ANSI
 /// colours, with the caret in the accent.
 public final class TerminalPanel: ThemedView {
     public var shell: String
@@ -126,6 +126,7 @@ public final class TerminalPanel: ThemedView {
     private let container = NSView()
     private let addButton = FolioIconButton(symbol: "plus", tip: "New terminal tab", target: nil, action: nil)
     private let closeButton = FolioIconButton(symbol: "xmark", tip: "Close terminal tab", target: nil, action: nil)
+    private let hideButton = FolioIconButton(symbol: "minus", tip: "Hide (⇧⎋)", target: nil, action: nil)
     private var headerHeight: NSLayoutConstraint!
     private var themeObserver: RoastAppearanceObserver?
 
@@ -157,7 +158,8 @@ public final class TerminalPanel: ThemedView {
 
         addButton.target = self; addButton.action = #selector(addTapped)
         closeButton.target = self; closeButton.action = #selector(closeTapped)
-        toolStrip.setTrailing([addButton, closeButton])
+        hideButton.target = self; hideButton.action = #selector(hideTapped)
+        toolStrip.setTrailing([addButton, closeButton, hideButton])
 
         headerHeight = header.heightAnchor.constraint(equalToConstant: FolioTool.tabHeaderHeight)
         NSLayoutConstraint.activate([
@@ -174,7 +176,7 @@ public final class TerminalPanel: ThemedView {
             sessionDivider.heightAnchor.constraint(equalToConstant: 16),
             tabBar.leadingAnchor.constraint(equalTo: sessionDivider.trailingAnchor, constant: 10),
             tabBar.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            tabBar.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -84),
+            tabBar.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -116),
             container.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
             container.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             container.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -343,6 +345,7 @@ public final class TerminalPanel: ThemedView {
             b.isActive = i == active
             b.isProduction = s.isProduction
             b.menu = tabMenu(i)
+            b.onClose = { [weak self, weak b] in b.map { self?.closeTab(at: $0.tag) } }
             tabBar.addArrangedSubview(b)
         }
     }
@@ -377,18 +380,30 @@ public final class TerminalPanel: ThemedView {
         focusActive()
     }
 
-    @objc private func closeTab(_ sender: NSMenuItem) {
-        guard let path = currentPath else { return }
-        activeIndex[path] = sender.tag
+    @objc private func closeTab(_ sender: NSMenuItem) { closeTab(at: sender.tag) }
+
+    /// Closes one tab; the one in front stays in front when another is closed.
+    func closeTab(at i: Int) {
+        guard let path = currentPath, let list = groups[path], list.indices.contains(i) else { return }
+        let active = min(activeIndex[path] ?? 0, list.count - 1)
+        guard i != active else { closeActiveSession(); return }
+        activeIndex[path] = i
         closeActiveSession()
+        activeIndex[path] = active > i ? active - 1 : active
+        refresh()
     }
 }
 
 /// A terminal session's tab in the header: JetBrains Mono 12, quiet; the active one in ink on the selection wash. A
-/// production shell's title is drawn in poppy.
+/// production shell's title is drawn in poppy. The pointer lights the tab and shows its close cross; a middle click
+/// closes it, as in the editor's tabs.
 final class SessionTabButton: NSButton {
     var isActive = false { didSet { needsDisplay = true; setAccessibilityValue(isActive) } }
     var isProduction = false { didSet { needsDisplay = true } }
+    var onClose: (() -> Void)?
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+    private var overClose = false { didSet { if overClose != oldValue { needsDisplay = true } } }
+    private var tracking: NSTrackingArea?
 
     init(title: String, target: AnyObject?, action: Selector?) {
         super.init(frame: .zero)
@@ -400,8 +415,25 @@ final class SessionTabButton: NSButton {
         setAccessibilityRole(.radioButton)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: 24).isActive = true
+        // Many tabs share the header's width: they narrow and their titles are cut, rather than run over the buttons.
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    var closeRect: NSRect { NSRect(x: bounds.width - 20, y: (bounds.height - 16) / 2, width: 16, height: 16) }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow], owner: self)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; overClose = false }
+    override func mouseMoved(with event: NSEvent) { overClose = closeRect.contains(convert(event.locationInWindow, from: nil)) }
+    override func mouseDown(with event: NSEvent) {
+        if closeRect.contains(convert(event.locationInWindow, from: nil)) { onClose?() } else { super.mouseDown(with: event) }
+    }
+    override func otherMouseDown(with event: NSEvent) { onClose?() }
 
     var titleFont: NSFont { UI.Font.monoUI(12) }
     var titleColor: NSColor {
@@ -410,17 +442,27 @@ final class SessionTabButton: NSButton {
     }
     override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     override var intrinsicContentSize: NSSize {
-        NSSize(width: ceil((title as NSString).size(withAttributes: [.font: titleFont]).width) + 16, height: 24)
+        NSSize(width: ceil((title as NSString).size(withAttributes: [.font: titleFont]).width) + 32, height: 24)
     }
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        if isActive {
-            t.selectionWash.setFill()
+        if isActive || hovering {
+            (isActive ? t.selectionWash : t.text.withAlphaComponent(0.06)).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill()
         }
-        let attrs: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: titleColor]
-        let size = (title as NSString).size(withAttributes: attrs)
-        (title as NSString).draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+        let cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: titleColor, .paragraphStyle: cut]
+        let height = ceil((title as NSString).size(withAttributes: attrs).height)
+        (title as NSString).draw(in: NSRect(x: 10, y: (bounds.height - height) / 2, width: max(0, bounds.width - 32), height: height),
+                                 withAttributes: attrs)
+        guard hovering || isActive, let cross = FolioIcons.image("close", size: 12) else { return }
+        if overClose {
+            t.text.withAlphaComponent(0.1).setFill()
+            NSBezierPath(roundedRect: closeRect, xRadius: 4, yRadius: 4).fill()
+        }
+        let r = closeRect.insetBy(dx: 2, dy: 2)
+        cross.tinted(overClose ? t.text : t.mutedText).draw(in: r)
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }

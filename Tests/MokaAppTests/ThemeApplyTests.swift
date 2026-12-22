@@ -73,4 +73,35 @@ final class ThemeApplyTests: XCTestCase {
         ThemeApplier.reapplyAll()
         XCTAssertEqual(editor.themeApplyCount, before + 1)
     }
+
+    private final class Rows: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        var made: [Int] = []
+        func numberOfRows(in tableView: NSTableView) -> Int { 5 }
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            made.append(row)
+            return NSTextField(labelWithString: "\(row)")
+        }
+    }
+
+    /// Rows are built with the colours of the moment, so a change of theme builds them again; what is selected stays.
+    func testListsBuildTheirRowsAgain() {
+        let table = NSTableView(), rows = Rows()
+        table.addTableColumn(NSTableColumn(identifier: .init("c")))
+        table.dataSource = rows
+        table.delegate = rows
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        scroll.documentView = table
+        let w = window(scroll)
+        w.orderFront(nil)
+        defer { w.close() }
+        table.reloadData()
+        table.layoutSubtreeIfNeeded()
+        table.selectRowIndexes([2], byExtendingSelection: false)
+        XCTAssertEqual(Set(rows.made), Set(0..<5))
+        rows.made = []
+        ThemeApplier.reapplyAll()
+        table.layoutSubtreeIfNeeded()
+        XCTAssertEqual(rows.made.sorted(), Array(0..<5))
+        XCTAssertEqual(table.selectedRow, 2)
+    }
 }

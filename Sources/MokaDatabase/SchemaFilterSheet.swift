@@ -57,7 +57,7 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         heading.stringValue = title
         let hint = NSTextField(wrappingLabelWithString: "Only the checked schemas are shown in the database tree. With “All schemas”, new schemas appear automatically.")
         hint.font = UI.Font.ui(UI.Font.body)
-        hint.textColor = .secondaryLabelColor
+        hint.textColor = DBChrome.secondary
 
         allBox.target = self
         allBox.action = #selector(allToggled)
@@ -83,10 +83,10 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         box.wantsLayer = true
         box.layer?.cornerRadius = UI.Radius.medium
         box.layer?.borderWidth = 1
-        box.layer?.borderColor = NSColor.separatorColor.cgColor
+        box.layer?.borderColor = ChromeTheme.current(for: root).hairline.cgColor
 
         countLabel.font = UI.Font.ui(UI.Font.body)
-        countLabel.textColor = .secondaryLabelColor
+        countLabel.textColor = DBChrome.secondary
         buttons = DialogButtonRow(confirm: "OK", target: self, confirmAction: #selector(okTapped), cancelAction: #selector(cancelTapped))
         let ok = buttons!
         let search = searchBox
@@ -173,7 +173,8 @@ final class SchemaFilterSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         let name = visible[row]
         let id = NSUserInterfaceItemIdentifier("schemaCheck")
         let b = (tableView.makeView(withIdentifier: id, owner: nil) as? NSButton) ?? {
-            let b = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+            let b = FlatToggleButton(title: "", target: nil, action: nil)
+            b.translatesAutoresizingMaskIntoConstraints = true   // the table places its cells
             b.identifier = id
             b.font = UI.Font.ui(UI.Font.base)
             b.lineBreakMode = .byTruncatingTail

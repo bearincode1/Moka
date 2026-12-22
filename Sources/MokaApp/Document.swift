@@ -13,6 +13,10 @@ final class Document {
     /// Content at git HEAD (nil = untracked / not loaded yet). `headLoaded` distinguishes the two.
     var headContent: String?
     var headLoaded = false
+    /// Blame, gutter changes, lint and analysis wait until the file is shown: each starts a program, and a project opens
+    /// with all its tabs at once.
+    var checksPending = true
+    var lineChangesPending = false
     /// Set while the file is open for a code review: the merge base of the request and its content there, so the
     /// gutter shows what the request changed instead of what differs from HEAD.
     var reviewBaseSHA: String?
@@ -25,9 +29,12 @@ final class Document {
     var onDirtyChange: (() -> Void)?
     /// Set when an agent wrote the file over unsaved edits: the session's title (or "an agent"). The editor shows a bar.
     var diskConflict: String?
-    /// Second view on the same text, shown in the other split pane.
-    var clone: CodeEditorView?
-    var allEditors: [CodeEditorView] { [editor] + (clone.map { [$0] } ?? []) }
+    /// The editor pane that shows `editor`; every other pane with this file has a view of its own on the same text.
+    var homePane = 0
+    var clones: [Int: CodeEditorView] = [:]
+    var allEditors: [CodeEditorView] { [editor] + clones.sorted { $0.key < $1.key }.map(\.value) }
+    func view(inPane pane: Int) -> CodeEditorView { clones[pane] ?? editor }
+    func pane(of view: CodeEditorView) -> Int? { view === editor ? homePane : clones.first { $0.value === view }?.key }
     /// Editor | Split | Preview wrapper, created on first display of a Markdown file.
     private(set) var markdownView: MarkdownDocumentView?
     @MainActor func markdownContainer(onOpen: @escaping (String) -> Void) -> MarkdownDocumentView? {

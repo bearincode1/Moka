@@ -239,6 +239,20 @@ public struct GitOperations: Sendable {
         return r.stdout
     }
 
+    /// `fileAt` for a comparison: empty when there is no such file at `ref` (or no commit yet), nil when Git failed to
+    /// read it. Taking a failure for an empty file would show the whole file as added or deleted.
+    public func versionAt(ref: String, path: String) async -> String? {
+        if let text = await fileAt(ref: ref, path: path) { return text }
+        let inIndex = ref.isEmpty || ref == ":"
+        if !inIndex {
+            guard let commit = try? await GitRunner.run(["rev-parse", "-q", "--verify", ref + "^{commit}"], cwd: root) else { return nil }
+            if commit.exitCode == 1 { return "" }
+        }
+        let list = inIndex ? ["ls-files", "--stage"] : ["ls-tree", ref]
+        guard let r = try? await GitRunner.run(["--literal-pathspecs"] + list + ["--", relative(path)], cwd: root), r.succeeded else { return nil }
+        return r.stdout.isEmpty ? "" : nil
+    }
+
     public func diff(path: String, staged: Bool) async throws -> String {
         try await git(["diff"] + (staged ? ["--cached"] : []) + ["--", relative(path)])
     }

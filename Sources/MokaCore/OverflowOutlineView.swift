@@ -57,10 +57,10 @@ open class OverflowOutlineView: NSOutlineView {
 
     open override func reloadItem(_ item: Any?, reloadChildren: Bool) {
         super.reloadItem(item, reloadChildren: reloadChildren)
-        fitColumnToContent()
+        scheduleFit()
     }
 
-    /// Expanding many items at once (restoring a tree, expand-all) refits once, not per item.
+    /// Expanding or reloading many items at once (restoring a tree, a checkout) refits once, not per item.
     private func scheduleFit() {
         guard !fitScheduled else { return }
         fitScheduled = true

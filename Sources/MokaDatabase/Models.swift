@@ -99,6 +99,13 @@ public struct QueryResult: Sendable {
     public var warningCount: Int?
     /// "Level: Message" lines from `SHOW WARNINGS`.
     public var warnings: [String]
+    /// All the bytes of the binary cells whose row text is only a placeholder ("<BLOB 300 bytes>"), by row and column,
+    /// so that copies and exports are faithful.
+    public var blobs: [Int: [Int: Data]] = [:]
+    /// SQL keywords (DEFAULT) that cells stand for, by row and column: only in a copy of a grid with pending edits.
+    var sqlKeywords: [Int: [Int: String]] = [:]
+    /// Results that came before this one from the same statement (a CALL may return several).
+    public var earlier: [QueryResult] = []
 
     public init(columns: [String] = [], columnTypes: [String] = [], rows: [[String?]] = [], affectedRows: Int? = nil,
                 elapsed: TimeInterval = 0, truncated: Bool = false, message: String? = nil,
@@ -128,9 +135,15 @@ public struct ColumnInfo: Hashable, Sendable {
     public var key: String?
     public var defaultValue: String?
     public var comment: String?
-    public init(name: String, type: String, nullable: Bool = true, key: String? = nil, defaultValue: String? = nil, comment: String? = nil) {
+    /// The server numbers the rows.
+    public var isAutoIncrement = false
+    /// The value is computed from other columns; it cannot be written.
+    public var isGenerated = false
+    public init(name: String, type: String, nullable: Bool = true, key: String? = nil, defaultValue: String? = nil, comment: String? = nil,
+                isAutoIncrement: Bool = false, isGenerated: Bool = false) {
         self.name = name; self.type = type; self.nullable = nullable; self.key = key
         self.defaultValue = defaultValue; self.comment = comment
+        self.isAutoIncrement = isAutoIncrement; self.isGenerated = isGenerated
     }
 }
 
@@ -162,6 +175,14 @@ public enum DatabaseError: Error, LocalizedError, Sendable {
 
 public protocol DatabaseConnection: AnyObject, Sendable {
     var config: ConnectionConfig { get }
+    /// False once the socket is known to be gone.
+    var isOpen: Bool { get }
+    /// Whether the server says this session has a transaction open (as of its last answer).
+    var inTransaction: Bool { get }
+    /// Something the user should know about how the session was opened, e.g. a protection the server does not offer.
+    var sessionNotice: String? { get }
+    /// Asks the server for a sign of life; throws when the session is gone or does not answer in time.
+    func ping() async throws
     func execute(_ sql: String, maxRows: Int) async throws -> QueryResult
     /// Like `execute`, but runs in the given database context (nil = connection default / last `USE`).
     func execute(_ sql: String, maxRows: Int, database: String?) async throws -> QueryResult
@@ -172,11 +193,26 @@ public protocol DatabaseConnection: AnyObject, Sendable {
     func columns(of table: String, in database: String) async throws -> [ColumnInfo]
     func indexes(of table: String, in database: String) async throws -> [IndexInfo]
     func createStatement(of table: String, in database: String) async throws -> String
+    func foreignKeys(of table: String, in database: String) async throws -> [ForeignKey]
+    /// Foreign keys of any table that point at this one.
+    func referencingKeys(of table: String, in database: String) async throws -> [ForeignKey]
+    func triggers(in database: String) async throws -> [TriggerInfo]
+    func routines(in database: String) async throws -> [RoutineInfo]
+    /// The CREATE statement of a routine or an event.
+    func definition(of routine: RoutineInfo, in database: String) async throws -> String
+    func definition(ofTrigger trigger: String, in database: String) async throws -> String
+    /// Runs one query without a row limit and hands its rows over as they arrive.
+    func stream(_ sql: String, database: String?, to sink: RowSink) async throws
     func cancelCurrentQuery() async
     func close() async
 }
 
 extension DatabaseConnection {
+    public var isOpen: Bool { true }
+    public var inTransaction: Bool { false }
+    public var sessionNotice: String? { nil }
+    public func ping() async throws {}
+
     /// Default: no events (test fakes and drivers that do not report progress).
     public func execute(_ sql: String, maxRows: Int, database: String?, onEvent: @escaping @Sendable (RunEvent) -> Void) async throws -> QueryResult {
         try await execute(sql, maxRows: maxRows, database: database)
@@ -282,9 +318,9 @@ public enum DatabaseClient {
     /// Opens the driver (and SSH tunnel) with credentials already resolved.
     static func openResolved(_ config: ConnectionConfig, password: String?) async throws -> DatabaseConnection {
         var effective = config
-        var tunnel: SSHTunnel?
+        var tunnel: TunnelLease?
         if let ssh = config.ssh, !ssh.host.isEmpty {
-            let t = try await SSHTunnel.open(ssh, remoteHost: config.host, remotePort: config.port)
+            let t = try await TunnelPool.shared.lease(.init(ssh: ssh, host: config.host, port: config.port))
             tunnel = t
             effective.host = "127.0.0.1"
             effective.port = t.localPort

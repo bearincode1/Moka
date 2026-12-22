@@ -614,6 +614,7 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(run.executions["apply-loop[2]/review"]?.verdict, .approved)
         XCTAssertEqual(run.executions["apply-loop"]?.pass, 2)
         XCTAssertEqual(reviewer.calls.count, 2)
+        XCTAssertEqual(reviewer.briefs.map(\.previousReview), [nil, reviewer.calls[0].key], "the second pass checks what the first one found")
         XCTAssertEqual(host.starts.map(\.title), ["My run · explore", "My run · propose", "My run · apply", "My run · run-tests",
                                                  "My run · run-tests", "My run · archive"])
     }

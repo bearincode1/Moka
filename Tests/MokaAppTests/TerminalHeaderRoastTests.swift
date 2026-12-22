@@ -69,6 +69,23 @@ final class TerminalHeaderRoastTests: XCTestCase {
         }
     }
 
+    /// Closing a tab that is not in front leaves the one in front where it was; many tabs stay inside the header.
+    func testTabsCloseWithTheirCrossAndNarrowWhenMany() throws {
+        let p = panel()
+        p.newSession()
+        let front = try XCTUnwrap(p.activeSession)
+        let tabs = p.tabButtonsForTesting.compactMap { $0 as? SessionTabButton }
+        XCTAssertEqual(tabs.count, 3)
+        tabs[0].onClose?()
+        XCTAssertEqual(p.sessionCount(for: NSTemporaryDirectory()), 2)
+        XCTAssertTrue(p.activeSession === front)
+        for i in 0..<8 { p.runInDedicatedTab(named: "container-with-a-long-name-\(i)", command: "true", reuse: false) }
+        p.layoutSubtreeIfNeeded()
+        let last = try XCTUnwrap(p.tabButtonsForTesting.last)
+        let right = last.convert(last.bounds, to: p).maxX
+        XCTAssertLessThanOrEqual(right, p.visibleAddButtonForTesting.convert(p.visibleAddButtonForTesting.bounds, to: p).minX)
+    }
+
     func testSingleShellHasNoSessionTabs() {
         let p = TerminalPanel(shell: "/bin/cat", font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular))
         addTeardownBlock { @MainActor in p.terminateAll() }

@@ -212,9 +212,9 @@ final class FinishingTests: XCTestCase {
         XCTAssertEqual(maximized, [true, false])
         XCTAssertTrue(NSApp.windows.allSatisfy { existingWindows.contains(ObjectIdentifier($0)) })
         var edited: String?
-        view.onEdit = { edited = $0 }
+        view.onEdit = { edited = "\($0):\($1)" }
         view.edit(file)
-        XCTAssertEqual(edited, try XCTUnwrap(rec(m, id)).worktreePath + "/a.php")
+        XCTAssertEqual(edited, try XCTUnwrap(rec(m, id)).worktreePath + "/a.php:1")
         XCTAssertEqual(view.files, [file])
         XCTAssertEqual(rec(m, id)?.status, .doneUnreviewed)
         await view.keep(file)
@@ -802,9 +802,55 @@ final class FinishingTests: XCTestCase {
         await view.open(bin)
         XCTAssertEqual(view.selectedFile, bin, "a binary file is still selected, so it can be kept or reverted")
         func descendants(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(descendants) }
-        let reason = try XCTUnwrap(descendants(view).compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Binary file") })
-        XCTAssertFalse(reason.isHidden)
-        XCTAssertTrue(descendants(view).compactMap { $0 as? FileDiffView }.allSatisfy(\.isHidden))
+        let diff = try XCTUnwrap(descendants(view).compactMap { $0 as? FileDiffView }.first)
+        XCTAssertEqual(diff.messageForTesting, UncomparedFile.binary.message)
+    }
+
+    /// Every changed-files list shows the lines added and removed, counted against what the review compares with.
+    func testPendingFilesCountTheirLines() async throws {
+        let m = try manager(); let id = try await session(m)
+        let root = try XCTUnwrap(rec(m, id)).worktreePath
+        func stats(_ path: String) -> ChangedFileItem.Stats? { m.pendingFiles(id).first { $0.path == path }?.stats }
+        try "one\ntwo\nthree\n".write(toFile: root + "/new.txt", atomically: true, encoding: .utf8)
+        try Data([0, 1]).write(to: URL(fileURLWithPath: root + "/bin.dat"))
+        await m.refreshReview(id)
+        XCTAssertEqual(stats("new.txt"), .init(added: 3, removed: 0))
+        XCTAssertNil(stats("bin.dat"))
+        await m.keepFile(id, file: try XCTUnwrap(m.pendingFiles(id).first { $0.path == "new.txt" }))
+        try "one\n2\nthree\nfour\n".write(toFile: root + "/new.txt", atomically: true, encoding: .utf8)
+        await m.refreshReview(id)
+        XCTAssertEqual(stats("new.txt"), .init(added: 2, removed: 1), "since the kept version")
+        await m.refreshReview(id)
+        XCTAssertEqual(stats("new.txt"), .init(added: 2, removed: 1))
+    }
+
+    /// The agents' review reads like every other: the same list and header, and F7 runs through all files.
+    func testTheReviewStepsThroughItsFilesAndFeedbackNamesTheLine() async throws {
+        _ = NSApplication.shared
+        let m = try manager(); let id = try await session(m)
+        let root = try XCTUnwrap(rec(m, id)).worktreePath
+        try "one\ntwo\n".write(toFile: root + "/b.txt", atomically: true, encoding: .utf8)
+        await m.refreshReview(id)
+        let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+        win.contentView = view
+        func descendants(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(descendants) }
+        let list = try XCTUnwrap(descendants(view).compactMap { $0 as? ChangedFileList }.first)
+        let diff = try XCTUnwrap(descendants(view).compactMap { $0 as? FileDiffView }.first)
+        XCTAssertEqual(list.files.map(\.path), ["a.php", "b.txt"])
+        XCTAssertEqual(list.files.last?.stats, .init(added: 2, removed: 0))
+
+        await view.open(try XCTUnwrap(view.files.first { $0.path == "a.php" }))
+        await diff.settleForTesting()
+        diff.nextChange()
+        try await waitFor("the next file") { diff.headerPathForTesting == "b.txt" }
+        await diff.settleForTesting()
+        XCTAssertEqual(list.selectedIndex, 1)
+
+        XCTAssertEqual(view.feedbackTargetForTesting, "b.txt")
+        XCTAssertTrue(diff.reveal(newLine: 2))
+        XCTAssertEqual(view.feedbackTargetForTesting, "b.txt:2")
+        XCTAssertEqual(ReviewChangesView.feedbackPrompt("why?", files: view.files, preferred: view.feedbackTargetForTesting), "b.txt:2: why?")
     }
 
     func testRevertRefreshesReviewAndKeepWorksAfterEdit() async throws {
@@ -828,6 +874,73 @@ final class FinishingTests: XCTestCase {
         XCTAssertFalse(view.files.contains { $0.path == "c.php" })
         XCTAssertFalse(m.pendingFiles(id).contains { $0.path == "c.php" })
         _ = a
+    }
+
+    func testRevertGoesBackToTheLastKeptVersionNotToTheBase() async throws {
+        _ = NSApplication.shared
+        let m = try manager(); let id = try await session(m)
+        let root = try XCTUnwrap(rec(m, id)).worktreePath
+        let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
+        func review(_ path: String, _ text: String?) async throws -> PendingReviewFile {
+            if let text { try text.write(toFile: root + "/" + path, atomically: true, encoding: .utf8) } else { try FileManager.default.removeItem(atPath: root + "/" + path) }
+            await m.refreshReview(id)
+            view.reload()
+            return try XCTUnwrap(view.files.first { $0.path == path })
+        }
+        await view.keep(try await review("a.php", "<?php // kept\n"))
+        var error = await view.revert(try await review("a.php", "<?php // worse\n").change)
+        XCTAssertNil(error)
+        XCTAssertEqual(try String(contentsOfFile: root + "/a.php", encoding: .utf8), "<?php // kept\n")
+        XCTAssertFalse(view.files.contains { $0.path == "a.php" }, "it is what the user kept, so there is nothing to review")
+
+        // Deleted after it was kept: it comes back.
+        error = await view.revert(try await review("a.php", nil).change)
+        XCTAssertNil(error)
+        XCTAssertEqual(try String(contentsOfFile: root + "/a.php", encoding: .utf8), "<?php // kept\n")
+
+        // The deletion was kept: a file that comes back goes away again.
+        await view.keep(try await review("a.php", nil))
+        error = await view.revert(try await review("a.php", "<?php // back\n").change)
+        XCTAssertNil(error)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/a.php"))
+    }
+
+    func testRevertToAKeptVersionThatWasNotStoredChangesNothing() async throws {
+        _ = NSApplication.shared
+        let m = try manager(); let id = try await session(m)
+        let root = try XCTUnwrap(rec(m, id)).worktreePath
+        let view = ReviewChangesView(manager: m, sessionID: id, settings: AppSettings())
+        let file = URL(fileURLWithPath: root + "/logo.dat")
+        for (i, bytes) in [Data([0, 1]), Data([0, 2])].enumerated() {
+            try bytes.write(to: file)
+            await m.refreshReview(id)
+            view.reload()
+            let logo = try XCTUnwrap(view.files.first { $0.path == "logo.dat" })
+            if i == 0 { await view.keep(logo); continue }
+            let error = await view.revert(logo.change)
+            XCTAssertTrue(try XCTUnwrap(error).contains("kept version"), error ?? "")
+            XCTAssertEqual(try Data(contentsOf: file), bytes, "the file is left as it was")
+        }
+    }
+
+    func testWritingASnapshotKeepsItsModeAndNeverFollowsALink() throws {
+        let root = tempRoot + "/snapshots"
+        try FileManager.default.createDirectory(atPath: root + "/outside", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: root + "/work", withIntermediateDirectories: true)
+        let work = root + "/work"
+        let script = ReviewSnapshot(mode: 0o100755, bytes: Data("#!/bin/sh\n".utf8))
+        try script.write(root: work, path: "bin/run.sh")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: work + "/bin/run.sh"))
+        try ReviewSnapshot(mode: 0o120000, bytes: Data("bin/run.sh".utf8)).write(root: work, path: "run")
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: work + "/run"), "bin/run.sh")
+        // Writing over a link replaces the link, not what it points to; a linked folder is refused.
+        try ReviewSnapshot(mode: 0o100644, bytes: Data("text".utf8)).write(root: work, path: "run")
+        XCTAssertEqual(try String(contentsOfFile: work + "/bin/run.sh", encoding: .utf8), "#!/bin/sh\n")
+        try FileManager.default.createSymbolicLink(atPath: work + "/link", withDestinationPath: root + "/outside")
+        XCTAssertThrowsError(try script.write(root: work, path: "link/run.sh"))
+        XCTAssertThrowsError(try script.write(root: work, path: "../outside/run.sh"))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root + "/outside"), [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: work).sorted(), ["bin", "link", "run"], "no temporary file is left behind")
     }
 
     func testFeedbackBecomesNextPromptWithFileReference() async throws {
@@ -939,6 +1052,9 @@ final class FinishingTests: XCTestCase {
     func testRevertAndDeleteCopyMentionInPlaceRisk() {
         XCTAssertTrue(ReviewChangesView.revertMessage(baseBranch: "main", inPlace: true).contains("your own edits"))
         XCTAssertFalse(ReviewChangesView.revertMessage(baseBranch: "main", inPlace: false).contains("your own edits"))
+        let kept = ReviewChangesView.revertMessage(baseBranch: "main", inPlace: false, toKept: true)
+        XCTAssertTrue(kept.contains("the version you last kept"), kept)
+        XCTAssertFalse(kept.contains("main"), kept)
         XCTAssertTrue(AgentsPanel.deleteMessage(branch: "main", inPlace: true).contains("kept"))
         XCTAssertFalse(AgentsPanel.deleteMessage(branch: "main", inPlace: true).contains("worktree"))
         XCTAssertTrue(AgentsPanel.deleteMessage(branch: "agent/x", inPlace: false).contains("worktree and branch agent/x"))

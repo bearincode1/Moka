@@ -295,7 +295,7 @@ struct AppearanceSettingsView: View {
                     }
                 }
                 if model.metricsOverridden {
-                    KitButton("Use the theme's radius and gap") { model.useThemeIslandMetrics() }
+                    KitButton("Use the Theme's Radius and Gap") { model.useThemeIslandMetrics() }
                 }
             }
             SettingsSection("Transparency") {
@@ -323,16 +323,16 @@ struct AppearanceSettingsView: View {
                 }
                 .disabled(!model.opacityApplies)
                 if let w = model.editorOpacityWarning {
-                    Label(w, systemImage: "exclamationmark.triangle.fill").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.warning))
+                    FolioLabel(w, "exclamationmark.triangle").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.warning))
                 }
                 if model.vibrancyOverridden {
-                    KitButton("Use the theme's transparency") { model.useThemeVibrancy() }
+                    KitButton("Use the Theme's Transparency") { model.useThemeVibrancy() }
                 }
             }
             if model.folioOverridden {
                 SettingsSection("Folio II") {
                     SettingsNote("Your layout or transparency differs from the Folio II design.")
-                    KitButton("Restore Folio defaults") { model.restoreFolioDefaults() }
+                    KitButton("Restore Folio Defaults") { model.restoreFolioDefaults() }
                 }
             }
         }
@@ -342,7 +342,7 @@ struct AppearanceSettingsView: View {
             } else {
                 VStack(spacing: 12) {
                     Text("That theme no longer exists.")
-                    Button("Close") { editing = nil }.keyboardShortcut(.defaultAction)
+                    RoastButtonView(kind: .primary(shortcut: nil), title: "Close", key: "\r") { editing = nil }
                 }
                 .padding(24)
             }
@@ -378,8 +378,8 @@ struct AppearanceSettingsView: View {
                             row(t)
                                 .padding(.horizontal, UI.Space.s)
                                 .frame(height: 30)
-                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(model.selectedID == t.id ? Color(nsColor: chrome.selected) : .clear))
+                                .background(RoundedRectangle(cornerRadius: UI.Radius.medium, style: .continuous)
+                                    .fill(model.selectedID == t.id ? Color(nsColor: chrome.selectionWash) : .clear))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -402,18 +402,18 @@ struct AppearanceSettingsView: View {
                     Rectangle().fill(c).frame(width: 12, height: 16)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 3))
-            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.4), lineWidth: 0.5))
+            .clipShape(RoundedRectangle(cornerRadius: UI.Radius.small))
+            .overlay(RoundedRectangle(cornerRadius: UI.Radius.small).stroke(Color(nsColor: UI.dynamic { $0.hairline }), lineWidth: 1))
             Text(t.name)
             if model.selectedID == t.id {
-                Image(systemName: "checkmark").accessibilityHidden(true)
+                FolioGlyph("checkmark", size: 12).accessibilityHidden(true)
             }
             Spacer()
-            Text(t.isDark ? "dark" : "light").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+            Text(t.isDark ? "Dark" : "Light").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.secondaryText))
             Text(model.kind(of: t).label)
                 .font(Font(UI.Font.ui(10)))
                 .padding(.horizontal, 6).padding(.vertical, 1)
-                .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                .background(Capsule().fill(Color(nsColor: UI.dynamic { $0.fill })))
         }
     }
 

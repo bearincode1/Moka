@@ -30,19 +30,20 @@ enum DBChrome {
 
 /// Rounded text box (editor fill + 1px border) around a borderless text field.
 final class FlatTextBox: NSView {
-    let field = NSTextField()
+    let field = InkField()
     init(placeholder: String = "", symbol: String? = nil) {
         super.init(frame: .zero)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = UI.Font.ui(13)
+        OneLine.set(field)
         field.placeholderString = placeholder
         field.translatesAutoresizingMaskIntoConstraints = false
         addSubview(field)
         var leading = leadingAnchor
         var pad: CGFloat = 8
-        if let symbol, let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+        if let symbol, let img = FolioIconButton.glyph(symbol, size: 14) {
             let iv = NSImageView(image: img)
             iv.contentTintColor = DBChrome.secondary
             iv.translatesAutoresizingMaskIntoConstraints = false
@@ -97,11 +98,16 @@ final class FlatMenuButton: NSButton {
     func setItems(_ new: [(title: String, object: Any?)]) {
         items = new
         if !items.indices.contains(selectedIndex) { selectedIndex = items.isEmpty ? -1 : 0 }
-        invalidateIntrinsicContentSize(); needsDisplay = true
+        titleChanged()
     }
     func select(_ i: Int) {
         selectedIndex = items.indices.contains(i) ? i : (items.isEmpty ? -1 : 0)
-        invalidateIntrinsicContentSize(); needsDisplay = true
+        titleChanged()
+    }
+    private func titleChanged() {
+        invalidateIntrinsicContentSize()
+        (superview as? FlowRow)?.refresh()
+        needsDisplay = true
     }
 
     private var shownTitle: String { items.indices.contains(selectedIndex) ? items[selectedIndex].title : "" }
@@ -123,12 +129,10 @@ final class FlatMenuButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         if hovering && isEnabled { t.hoverWash.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 1), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
-        let textRect = NSRect(x: 8, y: (bounds.height - 16) / 2, width: max(0, bounds.width - 28), height: 16)
+        let font = UI.Font.monoUI(12), height = ceil(font.ascender - font.descender)
+        let textRect = NSRect(x: 8, y: (bounds.height - height) / 2, width: max(0, bounds.width - 28), height: height)
         (shownTitle as NSString).draw(in: textRect, withAttributes: attrs)
-        if let chev = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 8, weight: .semibold)) {
-            let tinted = chev.tinted(t.secondaryText)
-            tinted.draw(in: NSRect(x: bounds.width - 18, y: (bounds.height - 8) / 2, width: 10, height: 8))
-        }
+        FolioIcons.drawArrow("down", right: bounds.width - 6, midY: bounds.midY, size: 12, colour: t.secondaryText)
     }
     override func mouseDown(with event: NSEvent) {
         guard isEnabled, !items.isEmpty else { return }
@@ -148,17 +152,6 @@ final class FlatMenuButton: NSButton {
     @objc private func picked(_ s: NSMenuItem) {
         select(s.tag)
         onSelect?(s.tag)
-    }
-}
-
-extension NSImage {
-    func tinted(_ color: NSColor) -> NSImage {
-        let img = NSImage(size: size, flipped: false) { r in
-            self.draw(in: r)
-            color.set(); r.fill(using: .sourceAtop)
-            return true
-        }
-        return img
     }
 }
 
@@ -186,146 +179,4 @@ final class FlatHeaderView: NSTableHeaderView {
         super.draw(dirtyRect)
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
-}
-
-/// Console tab strip with a close button per tab, like the editor's tabs: Inter 13, the selected tab a
-/// selection-wash pill (radius 7) with ink text, the others quiet.
-final class ConsoleTabBar: ThemedView {
-    struct Tab { var id: UUID; var title: String }
-    private(set) var tabs: [Tab] = []
-    private(set) var selectedID: UUID?
-    var onSelect: ((UUID) -> Void)?
-    var onClose: ((UUID) -> Void)?
-    var onSplit: ((UUID, Bool, Bool) -> Void)?
-    private var items: [UUID: TabItemView] = [:]
-    var trailingView: NSView? { didSet { oldValue?.removeFromSuperview(); if let v = trailingView { addSubview(v) }; needsLayout = true } }
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        fill = { $0.editor }
-        translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: FolioTool.tabHeaderHeight).isActive = true
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        ChromeTheme.current(for: self).hairline.setFill()
-        NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill(using: .sourceOver)
-    }
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        items.values.forEach { $0.needsDisplay = true }
-    }
-
-    func tabFontForTesting(selected: Bool) -> NSFont { TabItemView.font(selected: selected) }
-    var tabRadiusForTesting: CGFloat { TabItemView.radius }
-
-    func add(_ tab: Tab) {
-        tabs.append(tab)
-        let v = TabItemView(title: tab.title)
-        v.onSelect = { [weak self] in self?.select(tab.id, notify: true) }
-        v.onClose = { [weak self] in self?.onClose?(tab.id) }
-        v.onSplit = { [weak self] isVertical, move in self?.onSplit?(tab.id, isVertical, move) }
-        items[tab.id] = v
-        addSubview(v)
-        select(tab.id, notify: false)
-        needsLayout = true
-    }
-    func remove(_ id: UUID) {
-        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
-        tabs.remove(at: idx)
-        items[id]?.removeFromSuperview(); items[id] = nil
-        if selectedID == id { selectedID = tabs.isEmpty ? nil : tabs[min(idx, tabs.count - 1)].id }
-        refreshSelection(); needsLayout = true
-    }
-    func setTitle(_ title: String, for id: UUID) {
-        if let i = tabs.firstIndex(where: { $0.id == id }) { tabs[i].title = title }
-        items[id]?.title = title; needsLayout = true
-    }
-    func select(_ id: UUID, notify: Bool) {
-        selectedID = id
-        refreshSelection()
-        if notify { onSelect?(id) }
-    }
-    private func refreshSelection() {
-        for (id, v) in items { v.isSelectedTab = id == selectedID }
-        needsDisplay = true
-    }
-    override func layout() {
-        super.layout()
-        var x: CGFloat = 4
-        let trailW = trailingView?.fittingSize.width ?? 0
-        for tab in tabs {
-            guard let v = items[tab.id] else { continue }
-            let w = min(max(v.preferredWidth, 90), 220)
-            v.frame = NSRect(x: x, y: 0, width: w, height: bounds.height)
-            x += w
-        }
-        if let tv = trailingView { tv.frame = NSRect(x: bounds.width - trailW - 6, y: (bounds.height - 26) / 2, width: trailW, height: 26) }
-    }
-}
-
-private final class TabItemView: NSView {
-    var title: String { didSet { needsDisplay = true } }
-    static var radius: CGFloat { UI.Radius.medium }
-    static func font(selected: Bool) -> NSFont { UI.Font.ui(13, selected ? .semibold : .regular) }
-    var isSelectedTab = false { didSet { needsDisplay = true } }
-    var onSelect: (() -> Void)?
-    var onClose: (() -> Void)?
-    var onSplit: ((Bool, Bool) -> Void)?
-    private var hovering = false { didSet { needsDisplay = true } }
-    private var overClose = false { didSet { needsDisplay = true } }
-    private var tracking: NSTrackingArea?
-
-    init(title: String) { self.title = title; super.init(frame: .zero) }
-    required init?(coder: NSCoder) { fatalError() }
-
-    var preferredWidth: CGFloat { ceil((title as NSString).size(withAttributes: [.font: Self.font(selected: true)]).width) + 52 }
-    private var closeRect: NSRect { NSRect(x: bounds.width - 24, y: (bounds.height - 18) / 2, width: 18, height: 18) }
-
-    override func updateTrackingAreas() {
-        if let tracking { removeTrackingArea(tracking) }
-        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways], owner: self)
-        addTrackingArea(tracking!)
-    }
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false; overClose = false }
-    override func mouseMoved(with event: NSEvent) { overClose = closeRect.contains(convert(event.locationInWindow, from: nil)) }
-    override func mouseDown(with event: NSEvent) {
-        if closeRect.contains(convert(event.locationInWindow, from: nil)) { onClose?() } else { onSelect?() }
-    }
-    override func menu(for event: NSEvent) -> NSMenu? {
-        guard onSplit != nil else { return nil }
-        let menu = NSMenu()
-        for (index, title) in ["Split Right", "Split and Move Right", "Split Down", "Split and Move Down"].enumerated() {
-            let item = menu.addItem(withTitle: title, action: #selector(splitTab(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = index
-        }
-        return menu
-    }
-
-    @objc private func splitTab(_ item: NSMenuItem) {
-        onSplit?(item.tag < 2, !item.tag.isMultiple(of: 2))
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let t = ChromeTheme.current(for: self)
-        let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 2.5, dy: 5.5), xRadius: Self.radius, yRadius: Self.radius)
-        if isSelectedTab { t.selectionWash.setFill(); pill.fill() }
-        else if hovering { t.hoverWash.setFill(); pill.fill() }
-        let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: Self.font(selected: isSelectedTab),
-            .foregroundColor: isSelectedTab ? t.text : t.secondaryText, .paragraphStyle: p]
-        (title as NSString).draw(in: NSRect(x: 12, y: (bounds.height - 15) / 2, width: max(0, bounds.width - 40), height: 15), withAttributes: attrs)
-        if isSelectedTab || hovering {
-            if overClose { t.hoverWash.setFill(); NSBezierPath(roundedRect: closeRect, xRadius: UI.Radius.small, yRadius: UI.Radius.small).fill() }
-            if let x = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?.withSymbolConfiguration(.init(pointSize: 8, weight: .bold)) {
-                let img = x.tinted(t.secondaryText)
-                img.draw(in: NSRect(x: closeRect.midX - 4, y: closeRect.midY - 4, width: 8, height: 8))
-            }
-        }
-    }
 }

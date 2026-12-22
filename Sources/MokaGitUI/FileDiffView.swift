@@ -2,35 +2,68 @@ import AppKit
 import MokaSyntax
 import MokaEditor
 import MokaCore
+import MokaGit
 
-/// The diff viewer shared by standalone Git comparisons and the agent review: side by side (synchronised scrolling) or
-/// unified, syntax highlighted, with line-number gutters, word-level change highlights and change navigation.
+/// The diff viewer of the whole app: side by side (synchronised scrolling) or unified, syntax highlighted, with
+/// line-number gutters, the changed words marked, change navigation and, unless the host leaves it out, the header all
+/// diffs share. Long unchanged parts are folded until the reader opens them.
 @MainActor public final class FileDiffView: NSView {
-    public enum Mode: Int { case sideBySide, unified }
+    public enum Mode: Int, Sendable { case sideBySide, unified }
 
     /// The viewer last chosen anywhere; new viewers open in it.
     public static var preferredMode: Mode {
         get { Mode(rawValue: UserDefaults.standard.integer(forKey: "Moka.diffViewerMode")) ?? .sideBySide }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "Moka.diffViewerMode") }
     }
+    private static let whitespaceKey = "Moka.diffIgnoresWhitespace", wholeFileKey = "Moka.diffShowsWholeFile"
 
     public var mode: Mode {
         didSet {
             guard mode != oldValue else { return }
             Self.preferredMode = mode
             applyMode()
-            let keep = current
-            fill()
-            if keep >= 0 { goTo(min(keep, model.hunks.count - 1)) }
-            modeButton?.image = Self.modeImage(mode)
+            redrawInPlace()
         }
     }
+    /// Spaces, tabs and line endings are no change. Remembered for new viewers, like the mode.
+    public var ignoresWhitespace = UserDefaults.standard.bool(forKey: FileDiffView.whitespaceKey) {
+        didSet {
+            guard ignoresWhitespace != oldValue else { return }
+            UserDefaults.standard.set(ignoresWhitespace, forKey: Self.whitespaceKey)
+            load(then: arrival(keeping: readingPlace()))
+        }
+    }
+    /// Shows every unchanged line instead of folding the long parts. Remembered for new viewers, like the mode.
+    public var showsWholeFile = UserDefaults.standard.bool(forKey: FileDiffView.wholeFileKey) {
+        didSet {
+            guard showsWholeFile != oldValue else { return }
+            UserDefaults.standard.set(showsWholeFile, forKey: Self.wholeFileKey)
+            opened = []
+            redrawInPlace()
+        }
+    }
+    /// The editor's font and tab width; a change redraws the diff where the reader is.
+    public var settings: AppSettings {
+        didSet {
+            let now = (settings.fontName, settings.fontSize, settings.tabWidth), before = (oldValue.fontName, oldValue.fontSize, oldValue.tabWidth)
+            if now != before { redrawInPlace() }
+        }
+    }
+
     /// "Change 2 of 5", "3 changes", "No differences": for a host that draws its own toolbar.
-    public private(set) var status = "" { didSet { countLabel.stringValue = status; onStatusChange?(status) } }
+    public private(set) var status = "" { didSet { header?.update(); onStatusChange?(status) } }
     public var onStatusChange: ((String) -> Void)?
     /// Next past the last change (true) or previous before the first (false): a host with several files moves on.
     /// Without it navigation wraps around within the file.
-    public var onNavigatePastEnd: ((Bool) -> Void)?
+    public var onNavigatePastEnd: ((Bool) -> Void)? { didSet { header?.update() } }
+    /// The editor's settings as the app last gave them. Every viewer follows a change of them.
+    public static var editorSettings: AppSettings? {
+        didSet { if let editorSettings { viewers.allObjects.forEach { $0.settings = editorSettings } } }
+    }
+    private static let viewers = NSHashTable<FileDiffView>.weakObjects()
+
+    /// Opens the file in the editor at a line (one-based) of its new version. Set by hosts whose file is on disk.
+    public var onOpenInEditor: ((Int) -> Void)? { didSet { header?.update() } }
     public var changeCount: Int { model.hunks.count }
     /// The head-side line (one-based) the selection or caret is on, when one can take a comment, else nil. Fires on
     /// every change, so a host can enable its comment action only on eligible lines.
@@ -40,66 +73,165 @@ import MokaCore
 
     let leftView = DiffTextView(), rightView = DiffTextView()
     let leftScroll = NSScrollView(), rightScroll = NSScrollView()
-    private lazy var leftGutter = DiffGutterView(text: leftView, scroll: leftScroll)
-    private lazy var rightGutter = DiffGutterView(text: rightView, scroll: rightScroll)
+    private(set) lazy var leftGutter = DiffGutterView(scroll: leftScroll)
+    private(set) lazy var rightGutter = DiffGutterView(scroll: rightScroll)
     private let leftPane = ThemedView(), rightPane = ThemedView(), separator = ThemedView()
     private let leftHeader = ThemedLabel("", size: 11, weight: .medium, role: .secondary)
     private let rightHeader = ThemedLabel("", size: 11, weight: .medium, role: .secondary)
+    private let body = NSView()
+    private let message = ThemedLabel("", size: 13, role: .secondary)
     private var sideConstraints: [NSLayoutConstraint] = [], unifiedConstraints: [NSLayoutConstraint] = []
-    private let countLabel = ThemedLabel("", size: 11, role: .secondary)
-    private let fileTitle = ThemedLabel("", size: 12, weight: .medium, role: .secondary)
-    private var modeButton: FolioIconButton?
+    private(set) var header: DiffHeader?
+
+    private struct Source { var leftTitle = "", left = "", rightTitle = "", right = "", language = Language.plain }
+    private var source = Source()
+    /// The comparison on screen; nil while the first one of a file is being made.
+    private var content: DiffContent?
     private var model = DiffLayout()
+    /// The mode `model` was made for; behind `mode` while a change of it is being drawn.
+    private var drawnMode = Mode.sideBySide
+    /// The folds the reader opened, by the first old line they hid.
+    private var opened: Set<Int> = []
     private var current = -1
+    /// Where navigation continues from when the reader was taken to a row outside every change (a finding on an
+    /// unchanged line): the changes around it are the next and the previous one.
+    private var betweenRow: Int?
     private var pendingGoTo: Int?
+    /// The file a message stands for can be opened in the editor, though not compared.
+    private var messageOpens = false
     private var syncing = false
-    private var oldLines: [String] = [], newLines: [String] = []
-    private var leftTitle = "", rightTitle = ""
-    private var language: Language = .plain
-    private let settings: AppSettings
+    /// The reader placed the caret after the last step from change to change, so it is the line they are at.
+    private var caretIsLatest = false
     private var observers: [NSObjectProtocol] = []
     private var filledKey: [Int] = []
+    /// While the text is replaced, a moving selection is not the reader's.
+    private var filling = false
 
+    /// What to show first once a comparison is there.
+    private enum Arrival { case firstChange, lastChange, line(Int), place(ReadingPlace, old: DiffText?) }
+    private var loading: (token: Int, arrival: Arrival, task: Task<Void, Never>)?
+    private var token = 0
+
+    /// `trailingItems`: the host's own actions, last in the header.
     public init(title: String, leftTitle: String, left: String, rightTitle: String, right: String,
                 language: Language, settings: AppSettings, showsToolbar: Bool = true, trailingItems: [NSView] = []) {
         self.settings = settings
         self.mode = Self.preferredMode
         super.init(frame: NSRect(x: 0, y: 0, width: 1100, height: 700))
-        build(showsToolbar: showsToolbar, trailingItems: trailingItems)
+        Self.viewers.add(self)
+        if showsToolbar { header = DiffHeader(viewer: self, actions: trailingItems) }
+        build()
         show(title: title, leftTitle: leftTitle, left: left, rightTitle: rightTitle, right: right, language: language)
     }
     public required init?(coder: NSCoder) { fatalError() }
-    deinit { MainActor.assumeIsolated { observers.forEach(NotificationCenter.default.removeObserver) } }
+    deinit { MainActor.assumeIsolated { observers.forEach(NotificationCenter.default.removeObserver); loading?.task.cancel() } }
 
     /// Replaces what is compared and moves to the first change (or the last, for a host stepping backwards).
+    /// `keepingPosition`: a new version of the file on show, so the reader stays at the lines they were looking at.
+    /// `stats`: the lines added and removed, when the host knows them.
     public func show(title: String, leftTitle: String, left: String, rightTitle: String, right: String, language: Language,
-                     atLastChange: Bool = false) {
-        fileTitle.stringValue = title
-        self.leftTitle = leftTitle; self.rightTitle = rightTitle; self.language = language
-        oldLines = DiffAligner.splitLines(left); newLines = DiffAligner.splitLines(right)
+                     stats: ChangedFileItem.Stats? = nil, atLastChange: Bool = false, keepingPosition: Bool = false) {
+        if let reason = UncomparedFile.reason(old: left, new: right) {
+            return showMessage(reason.message, title: title, stats: stats, canOpen: !right.isEmpty)
+        }
+        let place = keepingPosition ? readingPlace() : nil
+        source = Source(leftTitle: leftTitle, left: left, rightTitle: rightTitle, right: right, language: language)
+        if !keepingPosition { opened = [] }
+        body.isHidden = false; message.isHidden = true
+        header?.show(path: title, stats: stats)
+        load(then: place.map { arrival(keeping: $0) } ?? (atLastChange ? .lastChange : .firstChange))
+    }
+
+    /// Shows a sentence instead of a diff: a file that cannot be compared, or none selected. The header keeps the
+    /// file's name, and the steps go on to the host's other files. `canOpen`: the file is there to open in the editor.
+    public func showMessage(_ text: String, title: String = "", stats: ChangedFileItem.Stats? = nil, canOpen: Bool = false) {
+        messageOpens = canOpen
+        token += 1
+        loading?.task.cancel(); loading = nil
+        source = Source(); content = nil; model = DiffLayout(); opened = []
+        fill()
+        message.stringValue = text
+        body.isHidden = true; message.isHidden = text.isEmpty
+        status = ""
+        header?.show(path: title, stats: stats)
+    }
+
+    /// Nil while a diff is shown.
+    public var messageForTesting: String? { body.isHidden ? message.stringValue : nil }
+    public var newTextForTesting: String { content?.comparison.new.lines.joined(separator: "\n") ?? "" }
+    /// The file the header names.
+    public var headerPathForTesting: String? { header?.path }
+    var titlesForTesting: [String] { [leftHeader.stringValue, rightHeader.stringValue] }
+    /// Returns once the comparison being made is on screen.
+    public func settleForTesting() async { await loading?.task.value }
+
+    // MARK: Loading
+
+    private func arrival(keeping place: ReadingPlace?) -> Arrival {
+        if let loading, content == nil { return loading.arrival }
+        guard let place else { return current < 0 ? .firstChange : .place(ReadingPlace(top: nil, offset: 0, change: changePlace()), old: content?.comparison.old) }
+        return .place(place, old: content?.comparison.old)
+    }
+
+    private func load(then arrival: Arrival) {
+        token += 1
+        loading?.task.cancel(); loading = nil
+        let request = DiffRequest(left: source.left, right: source.right, language: source.language, ignoresWhitespace: ignoresWhitespace)
+        if let ready = DiffStore.ready(request) { return show(ready, arrival) }
+        // The old text stays while a new version of the same file is compared; another file's must not.
+        if case .place = arrival {} else {
+            content = nil; model = DiffLayout()
+            applyMode()
+            fill()
+        }
+        let mine = token
+        let task = Task { [weak self] in
+            let made = await DiffStore.content(for: request)
+            guard let self, mine == self.token, let loading = self.loading else { return }
+            self.loading = nil
+            self.show(made, loading.arrival)
+        }
+        loading = (mine, arrival, task)
+        status = "Comparing…"
+    }
+
+    private func show(_ new: DiffContent, _ arrival: Arrival) {
+        content = new
         applyMode()
         fill()
-        for s in [leftScroll, rightScroll] { s.contentView.scroll(to: .zero); s.reflectScrolledClipView(s.contentView) }
-        if !model.hunks.isEmpty { goTo(atLastChange ? model.hunks.count - 1 : 0) }
+        switch arrival {
+        case .firstChange, .lastChange:
+            scroll(toY: 0)
+            var last = false
+            if case .lastChange = arrival { last = true }
+            if !model.hunks.isEmpty { goTo(last ? model.hunks.count - 1 : 0) }
+        case .line(let line):
+            scroll(toY: 0)
+            reveal(newLine: line)
+        case .place(let place, let old):
+            restore(place, sameOld: old == new.comparison.old)
+        }
     }
 
     // MARK: Building
 
-    private func configure(_ tv: NSTextView, scroll: NSScrollView) {
+    private func configure(_ tv: DiffTextView, scroll: NSScrollView) {
         tv.isEditable = false
         tv.isSelectable = true
         tv.isRichText = false
-        tv.isHorizontallyResizable = true
-        tv.isVerticallyResizable = true
+        // The view sizes itself from its rows, so text is laid out only as far down as the reader goes. Not from the
+        // middle: the text system guesses the height of what it skipped, and scrolls when the guess was wrong.
+        tv.isHorizontallyResizable = false
+        tv.isVerticallyResizable = false
+        tv.layoutManager?.allowsNonContiguousLayout = false
         tv.autoresizingMask = [.width]
-        tv.minSize = .zero
-        tv.maxSize = NSSize(width: 1e7, height: 1e7)
         tv.textContainer?.widthTracksTextView = false
         tv.textContainer?.containerSize = NSSize(width: 1e7, height: 1e7)
         tv.textContainer?.lineFragmentPadding = 6
-        tv.textContainerInset = NSSize(width: 0, height: 4)
+        tv.textContainerInset = NSSize(width: 0, height: DiffPaneContent.inset)
         tv.drawsBackground = true
         tv.usesFindBar = true
+        tv.onOpenFold = { [weak self] in self?.openFold(at: $0) }
         scroll.documentView = tv
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -107,12 +239,14 @@ import MokaCore
         scroll.drawsBackground = true
         scroll.borderType = .noBorder
         scroll.contentView.postsBoundsChangedNotifications = true
+        scroll.contentView.postsFrameChangedNotifications = true
     }
 
     private func pane(_ v: ThemedView, header: ThemedLabel, gutter: DiffGutterView, scroll: NSScrollView) {
         let bar = ThemedView()
         bar.bottomBorder = true
         header.lineBreakMode = .byTruncatingMiddle
+        gutter.onOpenFold = { [weak self] in self?.openFold(at: $0) }
         for c in [bar, gutter, scroll] as [NSView] { c.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(c) }
         header.translatesAutoresizingMaskIntoConstraints = false
         bar.addSubview(header)
@@ -129,14 +263,12 @@ import MokaCore
         ])
     }
 
-    /// `trailingItems` follow the mode button in the toolbar (a host's own actions, such as Close).
-    private func build(showsToolbar: Bool, trailingItems: [NSView]) {
+    private func build() {
         configure(leftView, scroll: leftScroll)
         configure(rightView, scroll: rightScroll)
         pane(leftPane, header: leftHeader, gutter: leftGutter, scroll: leftScroll)
         pane(rightPane, header: rightHeader, gutter: rightGutter, scroll: rightScroll)
         separator.fill = { $0.border }
-        let body = NSView()
         for v in [leftPane, separator, rightPane] { v.translatesAutoresizingMaskIntoConstraints = false; body.addSubview(v) }
         NSLayoutConstraint.activate([
             leftPane.topAnchor.constraint(equalTo: body.topAnchor), leftPane.bottomAnchor.constraint(equalTo: body.bottomAnchor),
@@ -151,57 +283,45 @@ import MokaCore
         ]
         unifiedConstraints = [leftPane.trailingAnchor.constraint(equalTo: body.trailingAnchor)]
 
-        var top = topAnchor
-        if showsToolbar {
-            let prev = FolioIconButton(symbol: "chevron.up", tip: "Previous Difference (⇧F7)", target: self, action: #selector(previousChange))
-            prev.keyEquivalent = String(UnicodeScalar(NSF7FunctionKey)!)
-            prev.keyEquivalentModifierMask = [.shift]
-            let next = FolioIconButton(symbol: "chevron.down", tip: "Next Difference (F7)", target: self, action: #selector(nextChange))
-            next.keyEquivalent = String(UnicodeScalar(NSF7FunctionKey)!)
-            next.keyEquivalentModifierMask = []
-            let modeButton = FolioIconButton(symbol: "rectangle.split.2x1", tip: "Side-by-side / Unified Viewer", target: self, action: #selector(toggleMode))
-            modeButton.image = Self.modeImage(mode)
-            self.modeButton = modeButton
-            fileTitle.lineBreakMode = .byTruncatingMiddle
-            let bar = ToolbarRow(left: [prev, next, countLabel], right: [fileTitle, modeButton] + trailingItems, border: true)
-            bar.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(bar)
-            NSLayoutConstraint.activate([bar.topAnchor.constraint(equalTo: topAnchor), bar.leadingAnchor.constraint(equalTo: leadingAnchor),
-                                         bar.trailingAnchor.constraint(equalTo: trailingAnchor)])
-            top = bar.bottomAnchor
-        }
-        body.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(body)
+        message.alignment = .center
+        message.maximumNumberOfLines = 0
+        message.lineBreakMode = .byWordWrapping
+        message.cell?.usesSingleLineMode = false
+        message.isHidden = true
+        for v in [body, message] as [NSView] + (header.map { [$0] } ?? []) { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        let top = header?.bottomAnchor ?? topAnchor
         NSLayoutConstraint.activate([
             body.topAnchor.constraint(equalTo: top), body.bottomAnchor.constraint(equalTo: bottomAnchor),
             body.leadingAnchor.constraint(equalTo: leadingAnchor), body.trailingAnchor.constraint(equalTo: trailingAnchor),
+            message.centerXAnchor.constraint(equalTo: body.centerXAnchor), message.centerYAnchor.constraint(equalTo: body.centerYAnchor),
+            message.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48),
         ])
+        if let header {
+            NSLayoutConstraint.activate([header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor),
+                                         header.trailingAnchor.constraint(equalTo: trailingAnchor)])
+        }
 
-        let nc = NotificationCenter.default
-        observers.append(nc.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.themeDidChange() }
-        })
-        for tv in [leftView, rightView] {
-            observers.append(nc.addObserver(forName: NSTextView.didChangeSelectionNotification, object: tv, queue: .main) { [weak self] note in
-                MainActor.assumeIsolated {
-                    guard let self, let tv = note.object as? NSTextView else { return }
-                    self.headSelectionActive = tv === self.headView
-                    self.onHeadLineSelected?(self.selectedHeadLine)
-                }
+        func observe(_ name: Notification.Name, _ object: Any?, _ run: @escaping @MainActor (FileDiffView, Any?) -> Void) {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] note in
+                let object = note.object
+                MainActor.assumeIsolated { if let self { run(self, object) } }
             })
         }
-        observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: leftScroll.contentView, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { guard let self else { return }; self.leftGutter.needsDisplay = true; self.sync(from: self.leftScroll, to: self.rightScroll) }
-        })
-        observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: rightScroll.contentView, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { guard let self else { return }; self.rightGutter.needsDisplay = true; self.sync(from: self.rightScroll, to: self.leftScroll) }
-        })
-    }
-
-    static func modeImage(_ mode: Mode) -> NSImage? {
-        let name = mode == .sideBySide ? "rectangle.split.2x1" : "rectangle.grid.1x2"
-        let tip = mode == .sideBySide ? "Side-by-side viewer" : "Unified viewer"
-        return NSImage(systemSymbolName: name, accessibilityDescription: tip)?.withSymbolConfiguration(.init(pointSize: UI.Icon.small, weight: .regular))
+        observe(ThemeRegistry.didChange, nil) { view, _ in view.themeDidChange() }
+        for tv in [leftView, rightView] {
+            observe(NSTextView.didChangeSelectionNotification, tv) { view, object in
+                guard !view.filling else { return }
+                view.selectionMoved(onHead: object as? NSTextView === view.headView)
+            }
+        }
+        for (scroll, gutter, other) in [(leftScroll, leftGutter, rightScroll), (rightScroll, rightGutter, leftScroll)] {
+            observe(NSView.boundsDidChangeNotification, scroll.contentView) { view, _ in
+                gutter.needsDisplay = true
+                view.sync(from: scroll, to: other)
+            }
+            // Never narrower or shorter than the visible area.
+            observe(NSView.frameDidChangeNotification, scroll.contentView) { _, _ in scroll.documentView?.setFrameSize(.zero) }
+        }
     }
 
     @objc public func toggleMode() { mode = mode == .sideBySide ? .unified : .sideBySide }
@@ -211,21 +331,29 @@ import MokaCore
         NSLayoutConstraint.deactivate(unified ? sideConstraints : unifiedConstraints)
         NSLayoutConstraint.activate(unified ? unifiedConstraints : sideConstraints)
         rightPane.isHidden = unified; separator.isHidden = unified
-        leftHeader.stringValue = unified ? "\(leftTitle)  →  \(rightTitle)" : leftTitle
-        rightHeader.stringValue = rightTitle
+        // A file converted from one line ending to the other says so: no line of the diff does.
+        let endings = content?.comparison.endings
+        let left = source.leftTitle + (endings.map { " · \($0.old.name)" } ?? ""), right = source.rightTitle + (endings.map { " · \($0.new.name)" } ?? "")
+        leftHeader.stringValue = unified ? "\(left)  →  \(right)" : left
+        rightHeader.stringValue = right
         leftGutter.columns = unified ? [.old, .new] : [.old]
         rightGutter.columns = [.new]
     }
 
     // MARK: Content
 
+    /// The page behind a message: the same as behind the code.
+    public override func draw(_ dirtyRect: NSRect) {
+        EditorTheme.current(for: effectiveAppearance).background.setFill()
+        bounds.intersection(dirtyRect).fill()
+    }
+
     /// Redraws with the new theme colours, keeping the scroll position; skipped when this theme is already shown.
     func themeDidChange() {
         let key = [ThemeRegistry.shared.generation, isDark ? 1 : 0]
         guard key != filledKey else { return }
-        let origin = leftScroll.contentView.bounds.origin
-        fill()
-        for s in [leftScroll, rightScroll] { s.contentView.scroll(to: origin); s.reflectScrolledClipView(s.contentView) }
+        header?.redraw()
+        redrawInPlace()
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -243,117 +371,242 @@ import MokaCore
         syncing = false
     }
 
-    /// Folio line tints from the theme (added meadow, changed lagoon, removed poppy, all at low alpha over the paper),
-    /// and a stronger one for the words that differ inside a changed line.
+    /// Folio line tints from the theme (added meadow, removed poppy, at low alpha over the paper), and a stronger one
+    /// for the words that differ inside a changed line. Both viewers use the same ones: what only the old version has
+    /// is poppy, what only the new one has is meadow.
     static func color(_ k: DiffRowKind, in t: ChromeTheme, strong: Bool = false) -> NSColor? {
         switch (k, strong) {
         case (.same, _): return nil
         case (.added, false): return FolioTool.addedLine(t)
         case (.added, true): return FolioTool.addedWord(t)
-        case (.modified, false): return FolioTool.modifiedLine(t)
-        case (.modified, true): return FolioTool.modifiedWord(t)
         case (.removed, false): return FolioTool.removedLine(t)
         case (.removed, true): return FolioTool.removedWord(t)
-        case (.filler, _): return FolioTool.fillerLine(t)
+        case (.filler, _), (.fold, _): return FolioTool.fillerLine(t)
+        }
+    }
+
+    /// Draws the same comparison again (another mode, theme, font or folding), leaving the reader where they are.
+    private func redrawInPlace() {
+        guard content != nil else { fill(); return }
+        let kept = arrival(keeping: readingPlace())
+        fill()
+        switch kept {
+        case .place(let place, let old): restore(place, sameOld: old == content?.comparison.old)
+        default: if !model.hunks.isEmpty { goTo(0) }
         }
     }
 
     private func fill() {
-        let dark = isDark
-        let chrome = ChromeTheme.current(for: self)
-        filledKey = [ThemeRegistry.shared.generation, dark ? 1 : 0]
-        model = mode == .unified ? DiffAligner.unified(old: oldLines, new: newLines) : DiffAligner.sideBySide(old: oldLines, new: newLines)
-        let theme = EditorTheme.current(for: effectiveAppearance)
+        filledKey = [ThemeRegistry.shared.generation, isDark ? 1 : 0]
+        drawnMode = mode
+        model = content?.comparison.layout(mode, folding: !showsWholeFile, opened: opened) ?? DiffLayout()
+        let theme = EditorTheme.current(for: effectiveAppearance), chrome = ChromeTheme.current(for: self)
         let font = NSFont(name: settings.fontName, size: settings.fontSize) ?? UI.Font.monoUI(settings.fontSize)
-        func render(_ lines: [DiffLine], into tv: DiffTextView, gutter: DiffGutterView) {
-            var text = ""
-            var starts: [Int] = []
-            var offset = 0
+        let rowHeight = ceil(NSLayoutManager().defaultLineHeight(for: font))
+        let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
+        let tab = max(1, settings.tabWidth)
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = rowHeight; style.maximumLineHeight = rowHeight
+        style.tabStops = []; style.defaultTabInterval = advance * CGFloat(tab)
+
+        /// An upper bound of a line's width in columns; wide letters take two.
+        func columns(_ text: String) -> Int {
+            var n = 0
+            for u in text.utf16 { n += u == 9 ? tab - n % tab : u >= 0x1100 ? 2 : 1 }
+            return n
+        }
+        let label = UI.Font.ui(max(10, font.pointSize - 2))
+        func render(_ lines: [DiffLine]) -> (NSAttributedString, DiffPaneContent, widest: Int) {
+            var text = "", starts: [Int] = [], offset = 0, widest = 0
+            starts.reserveCapacity(lines.count)
             for l in lines {
                 starts.append(offset)
-                text += l.text + "\n"
+                text += l.text; text += "\n"
                 offset += l.text.utf16.count + 1
+                widest = max(widest, columns(l.text) + (l.note == nil ? 0 : 32))
             }
-            let ns = text as NSString
-            let attr = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: theme.foreground])
-            if language != .plain && ns.length < 3_000_000 {
-                let hl = SyntaxHighlighter(language: language)
-                hl.reset(text: ns)
-                for t in hl.tokens(in: NSRange(location: 0, length: ns.length)) {
-                    if let c = theme.colors[t.kind] { attr.addAttribute(.foregroundColor, value: c, range: t.range) }
+            let attr = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: theme.foreground, .paragraphStyle: style])
+            attr.beginEditing()
+            for (row, l) in lines.enumerated() {
+                if l.kind == .fold {
+                    attr.addAttributes([.font: label, .foregroundColor: chrome.secondaryText,
+                                        .baselineOffset: (font.ascender + font.descender - label.ascender - label.descender) / 2 + 1],
+                                       range: NSRange(location: starts[row], length: l.text.utf16.count))
+                    continue
+                }
+                // Unchanged lines have a number in both versions and read the same in both.
+                let tokens = l.new.map { ($0, content?.newTokens) } ?? l.old.map { ($0, content?.oldTokens) }
+                if let (line, all) = tokens, let all, line < all.count {
+                    for t in all[line] {
+                        if let c = theme.colors[t.kind] {
+                            attr.addAttribute(.foregroundColor, value: c, range: NSRange(location: starts[row] + t.range.location, length: t.range.length))
+                        }
+                    }
+                }
+                if !l.spans.isEmpty, let strong = Self.color(l.kind, in: chrome, strong: true) {
+                    for span in l.spans { attr.addAttribute(.backgroundColor, value: strong, range: NSRange(location: starts[row] + span.lowerBound, length: span.count)) }
                 }
             }
-            var tints: [NSColor?] = []
-            for (i, l) in lines.enumerated() {
-                let tint = Self.color(l.kind, in: chrome)
-                tints.append(tint)
-                if let inline = l.inline, let strong = Self.color(l.kind, in: chrome, strong: true) {
-                    attr.addAttribute(.backgroundColor, value: strong, range: NSRange(location: starts[i] + inline.lowerBound, length: inline.count))
-                }
-            }
+            attr.endEditing()
+            return (attr, DiffPaneContent(lines: lines, starts: starts, tints: lines.map { Self.color($0.kind, in: chrome) }, rowHeight: rowHeight), widest)
+        }
+        let panes = [(render(model.left), leftView, leftGutter), (render(mode == .unified ? [] : model.right), rightView, rightGutter)]
+        let width = CGFloat(panes.map(\.0.widest).max() ?? 0) * advance + 24
+        filling = true
+        for ((text, rows, _), tv, gutter) in panes {
             tv.backgroundColor = theme.background
             tv.enclosingScrollView?.backgroundColor = theme.background
             tv.insertionPointColor = theme.foreground
             tv.selectedTextAttributes = [.backgroundColor: theme.selection]
-            tv.lineTints = tints
-            tv.lineStarts = starts
-            tv.textStorage?.setAttributedString(attr)
-            tv.needsDisplay = true
-            gutter.lines = lines
-            gutter.lineStarts = starts
-            gutter.tints = tints
+            tv.setSelectedRange(NSRange(location: 0, length: 0))
+            // A new storage, not new text in the old one: that takes seconds when both are long.
+            tv.layoutManager?.replaceTextStorage(NSTextStorage(attributedString: text))
+            tv.content = rows
+            tv.contentWidth = width   // the same on both sides, so they scroll together to the end
+            tv.setFrameSize(.zero)
             gutter.font = UI.Font.monoUI(max(9, font.pointSize - 2))
-            gutter.textColor = FolioTool.gutterText(chrome)
-            gutter.background = theme.gutterBackground
-            gutter.update()
+            gutter.content = rows
+            gutter.markedRow = nil
         }
-        render(model.left, into: leftView, gutter: leftGutter)
-        render(mode == .unified ? [] : model.right, into: rightView, gutter: rightGutter)
         current = -1
+        betweenRow = nil
         pendingGoTo = nil
+        filling = false
         if headSelectionActive { headSelectionActive = false; onHeadLineSelected?(nil) }
-        status = model.hunks.isEmpty ? "No differences" : "\(model.hunks.count) change\(model.hunks.count == 1 ? "" : "s")"
+        caretIsLatest = false
+        status = countText
+    }
+
+    private func openFold(at row: Int) {
+        guard model.left.indices.contains(row), let hidden = model.left[row].hidden else { return }
+        opened.insert(hidden.old.lowerBound)
+        redrawInPlace()
     }
 
     // MARK: Commenting
 
     /// The text view showing the head (new) version: the only pane when unified, the right pane side by side.
-    private var headView: DiffTextView { mode == .unified ? leftView : rightView }
+    private var headView: DiffTextView { drawnMode == .unified ? leftView : rightView }
+    private var headRows: [DiffLine] { drawnMode == .unified ? model.left : model.right }
 
     /// The one-based head line shown on a row of the head pane, or nil for rows that are not on the head side
     /// (deleted lines and fillers) or out of range.
     public func headLine(atRow row: Int) -> Int? {
-        let rows = mode == .unified ? model.left : model.right
-        guard row >= 0, row < rows.count, let new = rows[row].new else { return nil }
+        guard headRows.indices.contains(row), let new = headRows[row].new else { return nil }
         return new + 1
+    }
+
+    private func selectionMoved(onHead: Bool) {
+        headSelectionActive = onHead
+        caretIsLatest = onHead
+        let line = selectedHeadLine
+        (drawnMode == .unified ? leftGutter : rightGutter).markedRow = line == nil ? nil : headView.content.row(containing: headView.selectedRange().location)
+        onHeadLineSelected?(line)
     }
 
     /// The head line under the selection, when the selection was made on the head side.
     public var selectedHeadLine: Int? {
-        let tv = headView
-        guard headSelectionActive, !tv.lineStarts.isEmpty else { return nil }
-        let row = DiffGutterView.line(containing: tv.selectedRange().location, starts: tv.lineStarts)
-        return headLine(atRow: row)
+        guard headSelectionActive, !headView.lineStarts.isEmpty else { return nil }
+        return headLine(atRow: headView.content.row(containing: headView.selectedRange().location))
+    }
+
+    // MARK: Editor
+
+    var canOpenInEditor: Bool {
+        onOpenInEditor != nil && (body.isHidden ? messageOpens : !(content?.comparison.new.lines.isEmpty ?? true))
+    }
+
+    func openInEditor() { if let line = lineForEditor { onOpenInEditor?(line) } }
+
+    /// The line of the new version the reader is at: the one with the caret if they placed it since the last step, else
+    /// the change they are on, else the first one on screen. For removed lines, the one that follows them.
+    public var lineForEditor: Int? {
+        guard canOpenInEditor else { return nil }
+        if body.isHidden { return 1 }
+        if caretIsLatest, let line = selectedHeadLine { return line }
+        let row = betweenRow ?? (model.hunks.indices.contains(current) ? model.hunks[current].lowerBound : rowAtTop() ?? 0)
+        for r in headRows.indices where r >= row {
+            if let new = headRows[r].new ?? headRows[r].hidden?.new.lowerBound { return new + 1 }
+        }
+        return content.map { $0.comparison.new.lines.count }
     }
 
     // MARK: Navigation
 
+    /// The lines of a row in both versions.
+    private typealias LineNumbers = (old: Int?, new: Int?)
+    /// The first row on screen and how far from the top it is drawn, and the row next and previous continue from.
+    private struct ReadingPlace { var top: LineNumbers?, offset: CGFloat, change: LineNumbers? }
+
+    private func changePlace() -> LineNumbers? {
+        (betweenRow ?? (model.hunks.indices.contains(current) ? model.hunks[current].lowerBound : nil)).map(numbers)
+    }
+
+    private func readingPlace() -> ReadingPlace? {
+        guard leftScroll.contentView.bounds.height > 0, let row = rowAtTop() else { return nil }
+        return ReadingPlace(top: numbers(row), offset: leftScroll.contentView.bounds.minY - leftView.content.top(of: row), change: changePlace())
+    }
+
+    /// `sameOld`: the old version did not change, so its line numbers still name the same lines; the new version's may
+    /// have moved.
+    private func restore(_ place: ReadingPlace, sameOld: Bool) {
+        let change = place.change.flatMap { self.row($0, preferOld: sameOld) }
+        if let change { settle(at: change) }
+        if let top = place.top, let row = self.row(top, preferOld: sameOld) {
+            scroll(toY: leftView.content.top(of: row) + place.offset)
+        } else if place.top == nil, current >= 0 {
+            goTo(current)
+        }
+    }
+
+    private func numbers(_ row: Int) -> LineNumbers {
+        if let hidden = model.left[row].hidden { return (hidden.old.lowerBound, hidden.new.lowerBound) }
+        return (model.left[row].old, headRows[row].new)
+    }
+
+    /// The row showing that line, or the nearest one before it when the line is gone.
+    private func row(_ line: LineNumbers, preferOld: Bool) -> Int? {
+        func last(_ rows: [DiffLine], _ number: (DiffLine) -> Int?, upTo line: Int) -> Int? { rows.lastIndex { number($0).map { $0 <= line } ?? false } }
+        if let old = line.old, preferOld || line.new == nil { return last(model.left, { $0.old ?? $0.hidden?.old.lowerBound }, upTo: old) }
+        return line.new.flatMap { last(headRows, { $0.new ?? $0.hidden?.new.lowerBound }, upTo: $0) }
+    }
+
+    private func rowAtTop() -> Int? { model.left.isEmpty ? nil : leftView.content.row(at: leftScroll.contentView.bounds.minY) }
+
+    private func scroll(toY y: CGFloat, x: CGFloat? = nil) {
+        let visible = leftScroll.contentView.bounds
+        leftScroll.contentView.scroll(to: NSPoint(x: x ?? visible.minX, y: max(0, min(y, leftView.frame.height - visible.height))))
+        leftScroll.reflectScrolledClipView(leftScroll.contentView)
+    }
+
+    /// Scrolls a row to a comfortable distance from the top.
+    private func scroll(toRow row: Int) {
+        scroll(toY: leftView.content.top(of: row) - max(40, leftScroll.contentView.bounds.height / 4), x: 0)
+    }
+
+    /// Makes `row` the place next and previous continue from.
+    private func settle(at row: Int) {
+        current = model.hunks.firstIndex { $0.contains(row) } ?? -1
+        betweenRow = current < 0 ? row : nil
+        status = countText
+    }
+
+    private var countText: String {
+        let count = model.hunks.count
+        if count == 0 { return content?.comparison.statusWithoutChanges ?? "" }
+        return current >= 0 ? "Change \(current + 1) of \(count)" : "\(count) change\(count == 1 ? "" : "s")"
+    }
+
     private func goTo(_ idx: Int) {
         guard !model.hunks.isEmpty, idx >= 0 else { return }
+        betweenRow = nil
+        caretIsLatest = false
         current = (idx + model.hunks.count) % model.hunks.count
-        status = "Change \(current + 1) of \(model.hunks.count)"
+        status = countText
         // Not laid out yet: place it once the pane has its height.
         guard leftScroll.contentView.bounds.height > 0 else { pendingGoTo = current; needsLayout = true; return }
         pendingGoTo = nil
-        let line = model.hunks[current].lowerBound
-        guard line < leftView.lineStarts.count, let lm = leftView.layoutManager, let tc = leftView.textContainer else { return }
-        lm.ensureLayout(for: tc)
-        let glyph = lm.glyphIndexForCharacter(at: leftView.lineStarts[line])
-        let rect = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        let visible = leftScroll.contentView.bounds.height
-        let y = max(0, min(rect.minY - max(40, visible / 4), leftView.frame.height - visible))
-        leftScroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, y)))
-        leftScroll.reflectScrolledClipView(leftScroll.contentView)
+        scroll(toRow: model.hunks[current].lowerBound)
     }
 
     public override func layout() {
@@ -361,132 +614,43 @@ import MokaCore
         if let p = pendingGoTo, leftScroll.contentView.bounds.height > 0 { goTo(p) }
     }
 
-    /// Scrolls to a line of the new version (1-based) and selects it, e.g. the line a review finding is about.
-    /// Returns false when the line is not in the diff.
+    /// Scrolls to a line of the new version (1-based) and puts the caret there, e.g. the line a review finding is about, opening
+    /// the fold it is in. Returns false when the line is not in the diff.
     @discardableResult
     public func reveal(newLine: Int) -> Bool {
-        let rows = mode == .unified ? model.left : model.right
-        guard let row = rows.firstIndex(where: { $0.new == newLine - 1 }) else { return false }   // rows count from 0
-        let view = mode == .unified ? leftView : rightView
-        guard row < view.lineStarts.count, let lm = view.layoutManager, let tc = view.textContainer,
-              let scroll = view.enclosingScrollView else { return false }
+        if let loading, content == nil {
+            guard newLine >= 1, newLine <= DiffText(source.right).lines.count else { return false }
+            self.loading = (loading.token, .line(newLine), loading.task)
+            return true
+        }
+        let line = newLine - 1   // rows count from 0
+        if let fold = model.left.first(where: { $0.hidden?.new.contains(line) == true })?.hidden {
+            opened.insert(fold.old.lowerBound)
+            fill()
+        }
+        guard let row = headRows.firstIndex(where: { $0.new == line }) else { return false }
         pendingGoTo = nil
-        lm.ensureLayout(for: tc)
-        let start = view.lineStarts[row]
-        let rect = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: start), effectiveRange: nil)
-        let visible = scroll.contentView.bounds.height
-        let y = max(0, min(rect.minY - max(40, visible / 3), view.frame.height - visible))
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        view.setSelectedRange(NSRange(location: start, length: (rows[row].text as NSString).length))
+        settle(at: row)
+        scroll(toRow: row)
+        headView.setSelectedRange(NSRange(location: headView.lineStarts[row], length: 0))
+        selectionMoved(onHead: true)
         return true
     }
 
-    @objc public func nextChange() {
-        if let past = onNavigatePastEnd, current >= model.hunks.count - 1 { past(true); return }
-        goTo(current + 1)
-    }
+    @objc public func nextChange() { step(forward: true) }
+    @objc public func previousChange() { step(forward: false) }
 
-    @objc public func previousChange() {
-        if let past = onNavigatePastEnd, current <= 0 { past(false); return }
-        goTo(current < 0 ? model.hunks.count - 1 : current - 1)
-    }
-}
-
-/// Text view that paints each line's diff tint across the full width (not just behind the glyphs).
-final class DiffTextView: NSTextView {
-    var lineTints: [NSColor?] = []
-    var lineStarts: [Int] = []
-
-    /// Never narrower than the visible area, so tints reach the right edge of short files.
-    override func setFrameSize(_ newSize: NSSize) {
-        var size = newSize
-        if let clip = enclosingScrollView?.contentView { size.width = max(size.width, clip.bounds.width) }
-        super.setFrameSize(size)
-    }
-
-    override func drawBackground(in rect: NSRect) {
-        super.drawBackground(in: rect)
-        guard let lm = layoutManager, let tc = textContainer, !lineStarts.isEmpty else { return }
-        let origin = textContainerOrigin
-        let glyphs = lm.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: tc)
-        lm.enumerateLineFragments(forGlyphRange: glyphs) { frag, _, _, range, _ in
-            let char = lm.characterIndexForGlyph(at: range.location)
-            let line = DiffGutterView.line(containing: char, starts: self.lineStarts)
-            guard line < self.lineTints.count, let tint = self.lineTints[line] else { return }
-            tint.setFill()
-            NSRect(x: rect.minX, y: frag.minY + origin.y, width: rect.width, height: frag.height).fill(using: .sourceOver)
+    private func step(forward: Bool) {
+        guard loading == nil || content != nil else { return }   // the diff is on its way
+        let target: Int?
+        if let row = betweenRow {
+            target = forward ? model.hunks.firstIndex { $0.lowerBound > row } : model.hunks.lastIndex { $0.lowerBound < row }
+        } else if current < 0 {
+            target = forward ? 0 : nil
+        } else {
+            target = current + (forward ? 1 : -1)
         }
-    }
-}
-
-/// Line numbers beside a diff pane: the old number, the new one, or both (unified). A plain view next to the scroll
-/// view (an NSRulerView paints over the document on recent macOS), redrawn as the pane scrolls.
-final class DiffGutterView: NSView {
-    enum Column { case old, new }
-    var columns: [Column] = [.old] { didSet { update() } }
-    var lines: [DiffLine] = []
-    var lineStarts: [Int] = []
-    var tints: [NSColor?] = []
-    var font = UI.Font.monoUI(11)
-    var textColor = NSColor.secondaryLabelColor
-    var background = NSColor.textBackgroundColor
-    private weak var text: NSTextView?
-    private weak var scroll: NSScrollView?
-    private var width: NSLayoutConstraint!
-
-    init(text: NSTextView, scroll: NSScrollView) {
-        self.text = text; self.scroll = scroll
-        super.init(frame: NSRect(x: 0, y: 0, width: 40, height: 100))
-        width = widthAnchor.constraint(equalToConstant: 40)
-        width.isActive = true
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override var isFlipped: Bool { true }
-    override var isOpaque: Bool { true }
-
-    private var columnWidth: CGFloat {
-        let most = lines.reduce(0) { max($0, ($1.old ?? 0) + 1, ($1.new ?? 0) + 1) }
-        let digits = max(2, String(most).count)
-        return ceil(CGFloat(digits) * ("0" as NSString).size(withAttributes: [.font: font]).width)
-    }
-
-    func update() {
-        width.constant = CGFloat(columns.count) * (columnWidth + 10) + 8
-        needsDisplay = true
-    }
-
-    /// Index of the line whose start is the greatest one not after `char`.
-    static func line(containing char: Int, starts: [Int]) -> Int {
-        var lo = 0, hi = starts.count - 1
-        while lo < hi {
-            let mid = (lo + hi + 1) / 2
-            if starts[mid] <= char { lo = mid } else { hi = mid - 1 }
-        }
-        return max(0, lo)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        background.setFill(); bounds.fill()
-        guard let text, let scroll, let lm = text.layoutManager, let tc = text.textContainer, !lineStarts.isEmpty else { return }
-        let clip = scroll.contentView.bounds
-        let origin = text.textContainerOrigin
-        let glyphs = lm.glyphRange(forBoundingRect: clip.offsetBy(dx: -origin.x, dy: -origin.y), in: tc)
-        let colWidth = columnWidth
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor]
-        lm.enumerateLineFragments(forGlyphRange: glyphs) { frag, _, _, range, _ in
-            let char = lm.characterIndexForGlyph(at: range.location)
-            let i = Self.line(containing: char, starts: self.lineStarts)
-            guard i < self.lines.count else { return }
-            let y = frag.minY + origin.y - clip.minY
-            if i < self.tints.count, let tint = self.tints[i] { tint.setFill(); NSRect(x: 0, y: y, width: self.bounds.width, height: frag.height).fill(using: .sourceOver) }
-            for (c, column) in self.columns.enumerated() {
-                guard let n = column == .old ? self.lines[i].old : self.lines[i].new else { continue }
-                let s = String(n + 1) as NSString
-                let size = s.size(withAttributes: attrs)
-                let right = 6 + CGFloat(c + 1) * (colWidth + 10) - 6
-                s.draw(at: NSPoint(x: right - size.width, y: y + (frag.height - size.height) / 2), withAttributes: attrs)
-            }
-        }
+        if let target, model.hunks.indices.contains(target) { goTo(target); return }
+        if let onNavigatePastEnd { onNavigatePastEnd(forward) } else { goTo(forward ? 0 : model.hunks.count - 1) }
     }
 }

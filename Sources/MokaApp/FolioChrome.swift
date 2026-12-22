@@ -30,10 +30,7 @@ final class FolioBarButton: NSButton {
 
     init(symbol: String, tip: String, side: CGFloat = 28, pointSize: CGFloat = 14, tint: ((ChromeTheme) -> NSColor)? = nil) {
         source = {
-            let img = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?
-                .withSymbolConfiguration(.init(pointSize: pointSize, weight: .regular))
-            img?.isTemplate = true
-            return img
+            FolioIconButton.glyph(symbol, size: pointSize + 2, label: tip)
         }
         self.tint = tint; self.side = side
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
@@ -152,6 +149,7 @@ final class FolioCrumb: NSView {
     var stringValue: String { label.stringValue }
 
     func set(_ parts: [String]) {
+        guard parts != self.parts else { return }
         self.parts = parts
         render()
     }
@@ -225,14 +223,7 @@ final class FolioProjectHeader: NSButton {
         let maxWidth = bounds.width - 44 - chevronWidth
         title.draw(with: NSRect(x: 44, y: (bounds.height - title.size().height) / 2 + 2, width: max(0, maxWidth), height: title.size().height),
                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        if let chev = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium)) {
-            let tinted = NSImage(size: chev.size, flipped: false) { rect in
-                chev.draw(in: rect); t.secondaryText.set(); rect.fill(using: .sourceAtop); return true
-            }
-            tinted.draw(at: NSPoint(x: bounds.width - chevronWidth + (chevronWidth - chev.size.width) / 2 - 4,
-                                    y: (bounds.height - chev.size.height) / 2), from: .zero, operation: .sourceOver, fraction: 1)
-        }
+        FolioIcons.drawArrow(right: bounds.width - 9, midY: bounds.midY, size: 16, colour: t.secondaryText)
     }
 }
 

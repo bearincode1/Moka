@@ -63,6 +63,8 @@ public actor LSPClient {
     private var timers: [Int: Task<Void, Never>] = [:]
 
     private var versions: [String: Int] = [:]
+    /// What the server last got for each open file.
+    private var sentTexts: [String: String] = [:]
 
     private var diagnosticsHandler: (@Sendable (String, [Diagnostic]) -> Void)?
 
@@ -187,7 +189,7 @@ public actor LSPClient {
         for _ in 0..<10 where p.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
         terminateProcess()
         failAll(LSPError.notRunning)
-        versions.removeAll()
+        versions.removeAll(); sentTexts.removeAll()
         setStatus(.stopped)
     }
 
@@ -206,7 +208,7 @@ public actor LSPClient {
         connected = false
         let msg = failureMessage(prefix: "Language server exited with code \(code)")
         failAll(LSPError.failed(msg))
-        versions.removeAll()
+        versions.removeAll(); sentTexts.removeAll()
         process = nil
         try? stdinHandle?.close()
         stdinHandle = nil
@@ -373,14 +375,16 @@ public actor LSPClient {
         guard connected else { return }
         if versions[path] != nil { await didChange(path: path, text: text); return }
         versions[path] = 1
+        sentTexts[path] = text
         notify("textDocument/didOpen", ["textDocument": [
             "uri": .string(LSPMapping.uri(forPath: path)), "languageId": .string(language.lspIdentifier),
             "version": 1, "text": .string(text)]])
     }
 
     public func didChange(path: String, text: String) async {
-        guard connected, let v = versions[path] else { return }
+        guard connected, let v = versions[path], sentTexts[path] != text else { return }   // completion and the typing pause both send it
         versions[path] = v + 1
+        sentTexts[path] = text
         notify("textDocument/didChange", [
             "textDocument": ["uri": .string(LSPMapping.uri(forPath: path)), "version": .number(Double(v + 1))],
             "contentChanges": [["text": .string(text)]]])
@@ -393,6 +397,7 @@ public actor LSPClient {
 
     public func didClose(path: String) async {
         guard connected, versions.removeValue(forKey: path) != nil else { return }
+        sentTexts[path] = nil
         notify("textDocument/didClose", ["textDocument": textDocument(path)])
     }
 

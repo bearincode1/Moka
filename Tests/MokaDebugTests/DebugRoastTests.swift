@@ -70,9 +70,9 @@ final class DebugSurfaceTests: XCTestCase {
                 XCTAssertTrue(scrolls.allSatisfy { !$0.drawsBackground })
                 XCTAssertTrue(all(NSTableView.self, in: p).allSatisfy { $0.backgroundColor == .clear })
                 XCTAssertTrue(all(NSTextView.self, in: p).filter { !$0.isFieldEditor }.allSatisfy { !$0.drawsBackground })
-                let splits = all(NSSplitView.self, in: p)
+                let splits = all(PaneSplitView.self, in: p)
                 XCTAssertFalse(splits.isEmpty)
-                XCTAssertTrue(splits.allSatisfy { $0 is ThemedSplitView })
+                XCTAssertTrue(all(NSSplitView.self, in: p).isEmpty)
             }
         }
     }

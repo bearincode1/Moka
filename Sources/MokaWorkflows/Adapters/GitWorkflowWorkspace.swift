@@ -1,6 +1,7 @@
 import Foundation
 import MokaAgents
 import MokaCore
+import MokaGit
 
 public enum GitWorkflowWorkspaceError: Error, LocalizedError {
     case projectRoot(String)
@@ -55,24 +56,25 @@ public final class GitWorkflowWorkspace: WorkflowGit {
         let hidden = excluding(worktree)
         var files: [WorkflowChangedFile] = []
         var status: [String: String] = [:]
-        if let out = try? await Shell.output("git", ["diff", "--name-status", "--no-renames", "-z", base], cwd: worktree) {
-            let parts = out.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
-            var i = 0
-            while i + 1 < parts.count { status[parts[i + 1]] = String(parts[i].prefix(1)); i += 2 }
+        if let out = try? await Shell.output("git", ["diff", "--name-status", "--no-ext-diff", "-M", "-z", base], cwd: worktree) {
+            var fields = out.split(separator: "\0").map(String.init).makeIterator()
+            while let code = fields.next(), var path = fields.next() {
+                if code.hasPrefix("R") || code.hasPrefix("C"), let new = fields.next() { path = new }
+                status[path] = String(code.prefix(1))
+            }
         }
-        if let out = try? await Shell.output("git", ["diff", "--numstat", "--no-renames", "-z", base], cwd: worktree) {
-            for entry in out.split(separator: "\0", omittingEmptySubsequences: true) {
-                let cols = entry.split(separator: "\t", maxSplits: 2).map(String.init)
-                guard cols.count == 3, !hidden.contains(cols[2]) else { continue }
-                files.append(WorkflowChangedFile(status: status[cols[2]] ?? "M", path: cols[2],
-                                                 additions: Int(cols[0]) ?? 0, deletions: Int(cols[1]) ?? 0))
+        if let out = try? await Shell.output("git", ["diff", "--numstat", "--no-ext-diff", "-M", "-z", base], cwd: worktree) {
+            for file in GitPatch.fileCounts(out) where !hidden.contains(file.path) {
+                files.append(WorkflowChangedFile(status: file.oldPath != nil ? "R" : status[file.path] ?? "M", path: file.path, oldPath: file.oldPath,
+                                                 additions: file.added ?? 0, deletions: file.removed ?? 0, isBinary: file.isBinary))
             }
         }
         if let out = try? await Shell.output("git", ["ls-files", "--others", "--exclude-standard", "-z"], cwd: worktree) {
             for path in out.split(separator: "\0", omittingEmptySubsequences: true).map(String.init) where !hidden.contains(path) {
-                let text = (try? String(contentsOfFile: (worktree as NSString).appendingPathComponent(path), encoding: .utf8)) ?? ""
-                let lines = text.isEmpty ? 0 : text.components(separatedBy: "\n").count - (text.hasSuffix("\n") ? 1 : 0)
-                files.append(WorkflowChangedFile(status: "A", path: path, additions: lines, deletions: 0))
+                let text = Self.text(at: (worktree as NSString).appendingPathComponent(path))
+                let binary = UncomparedFile.reason(old: "", new: text) == .binary
+                files.append(WorkflowChangedFile(status: "A", path: path, additions: binary ? 0 : DiffText(text).lines.count, deletions: 0,
+                                                 isBinary: binary))
             }
         }
         return files.sorted { $0.path < $1.path }
@@ -80,7 +82,13 @@ public final class GitWorkflowWorkspace: WorkflowGit {
 
     public func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String) {
         let old = (try? await Shell.run("git", ["show", "\(base):\(path)"], cwd: worktree)).flatMap { $0.succeeded ? $0.stdout : nil } ?? ""
-        let new = (try? String(contentsOfFile: (worktree as NSString).appendingPathComponent(path), encoding: .utf8)) ?? ""
-        return (old, new)
+        return (old, Self.text(at: (worktree as NSString).appendingPathComponent(path)))
+    }
+
+    /// What Git would compare: a link is the path it points to, and other encodings and binary files are still content,
+    /// not an empty file.
+    private static func text(at path: String) -> String {
+        if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path) { return target }
+        return FileManager.default.contents(atPath: path).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 }

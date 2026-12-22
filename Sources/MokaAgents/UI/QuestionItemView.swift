@@ -5,7 +5,7 @@ import MokaCore
 /// agent takes one, a field for an answer of the user's own. Once answered it shrinks to the questions and answers.
 @MainActor final class QuestionItemView: CardView, TranscriptItemView, NSTextFieldDelegate {
     private let stack = NSStackView()
-    private let sendButton = FolioButton(.primary, title: "Send answer", compact: true)
+    private let sendButton = FolioButton(.primary, title: "Send Answer", compact: true)
     private let skipButton = FolioButton(.quiet, title: "Skip", compact: true)
     /// "NEEDS YOU" while the questions wait for the user.
     private let stamp = StatusStamp(text: "Needs you")
@@ -95,20 +95,17 @@ import MokaCore
             previews.append(preview)
             var field: NSTextField?
             if q.isTyped || q.allowsOwnAnswer {
-                let f: NSTextField = q.secret ? NSSecureTextField() : NSTextField()
-                f.font = UI.Font.ui(14)
-                f.bezelStyle = .roundedBezel
-                f.placeholderString = q.isTyped ? (q.kind == .text ? "Your answer" : "A number") : "Or write your own answer"
-                f.setAccessibilityLabel(q.text)
-                f.stringValue = answers[i].text
-                f.delegate = self
-                f.translatesAutoresizingMaskIntoConstraints = false
-                add(f)
-                field = f
+                let box = FieldTextBox(placeholder: q.isTyped ? (q.kind == .text ? "Your answer" : "A number") : "Or write your own answer",
+                                       secure: q.secret)
+                box.field.setAccessibilityLabel(q.text)
+                box.field.stringValue = answers[i].text
+                box.field.delegate = self
+                add(box)
+                field = box.field
             }
             fields.append(field)
         }
-        sendButton.title = form.questions.count == 1 ? "Send answer" : "Send answers"
+        sendButton.title = form.questions.count == 1 ? "Send Answer" : "Send Answers"
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -125,7 +122,7 @@ import MokaCore
             switch outcome {
             case .answered(let a): shown = a.indices.contains(i) && !a[i].isEmpty ? a[i] : "No answer"
             case .skipped: shown = "Skipped"
-            case .cancelled: shown = "Cancelled"
+            case .cancelled: shown = "Canceled"
             }
             add(label(shown, UI.Font.ui(13), TX.secondary), gap: TX.s1)
         }

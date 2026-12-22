@@ -83,15 +83,12 @@ final class WorkflowsPanelTests: XCTestCase {
     }
 
     func testDraggedSidebarWidthHoldsAcrossRelayoutAndReselection() throws {
-        // The drag is saved for the next launch; keep it from reaching the other tests.
-        addTeardownBlock { UserDefaults.standard.removeObject(forKey: "MokaWorkflowsSidebarWidth") }
         let a = run("Cart", minutesAgo: 1), b = run("Login", minutesAgo: 2)
-        let panel = WorkflowsPanel(runner: try runner([a, b]), library: library(), git: FakeGit())
+        let defaults = try scratchDefaults()
+        let panel = WorkflowsPanel(runner: try runner([a, b]), library: library(), git: FakeGit(), defaults: defaults)
         panel.layoutSubtreeIfNeeded()
-        let split = try XCTUnwrap(panel.subviews.compactMap { $0 as? NSSplitView }.first)
 
-        split.setPosition(400, ofDividerAt: 0)
-        panel.rememberSidebarWidth()   // what the end of a drag does
+        panel.split.dragForTesting(by: 400 - WorkflowsPanel.initialSidebarWidth)
         panel.layoutSubtreeIfNeeded()
         XCTAssertEqual(panel.sidebar.frame.width, 400, accuracy: 1, "the drag moves the divider")
 
@@ -100,6 +97,34 @@ final class WorkflowsPanelTests: XCTestCase {
         panel.select(run: a.id)
         panel.layoutSubtreeIfNeeded()
         XCTAssertEqual(panel.sidebar.frame.width, 400, accuracy: 1, "a new detail does not reset the width")
+
+        let next = WorkflowsPanel(runner: try runner([a, b]), library: library(), git: FakeGit(), defaults: defaults)
+        next.layoutSubtreeIfNeeded()
+        XCTAssertEqual(next.sidebar.frame.width, 400, accuracy: 1, "nor does the next launch")
+    }
+
+    func testTheLineBetweenRunsAndRecipesMovesAndStays() throws {
+        let defaults = try scratchDefaults()
+        func make() throws -> WorkflowsPanel {
+            let panel = WorkflowsPanel(runner: try runner([run("Cart", minutesAgo: 1)]), library: library(), git: FakeGit(), defaults: defaults)
+            panel.frame = NSRect(x: 0, y: 0, width: 1000, height: 800)
+            panel.layoutSubtreeIfNeeded()
+            return panel
+        }
+        let sidebar = try make().sidebar
+        XCTAssertEqual(sidebar.runsSection.frame.height, 400, accuracy: 1)
+        sidebar.split.dragForTesting(by: 150)
+        sidebar.layoutSubtreeIfNeeded()
+        XCTAssertEqual(sidebar.runsSection.frame.height, 550, accuracy: 1)
+        XCTAssertEqual(sidebar.recipesSection.frame.height, 250, accuracy: 1)
+        XCTAssertEqual(try make().sidebar.runsSection.frame.height, 550, accuracy: 1)
+    }
+
+    private func scratchDefaults() throws -> UserDefaults {
+        let suite = "WorkflowsPanelTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        return defaults
     }
 
     /// Expanding a run's nested steps keeps the list inside the sidebar instead of widening it by their indentation,
@@ -230,7 +255,7 @@ final class WorkflowsPanelTests: XCTestCase {
 
         // `+` creates project recipes: blank, or a copy of a built-in.
         let menu = panel.sidebar.newRecipeMenu()
-        XCTAssertEqual(menu.items.map(\.title), ["Blank recipe", "From built-in"])
+        XCTAssertEqual(menu.items.map(\.title), ["Blank Recipe", "From Built-in"])
         XCTAssertEqual(menu.items[1].submenu?.items.map(\.title), [
             "bugfix", "explore-plan-build", "feature-pipeline", "goal", "investigate", "openspec-change", "openspec-cli", "quick-fix", "tdd",
         ])

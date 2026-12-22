@@ -41,7 +41,7 @@ import MokaCore
     private let stack = NSStackView()
     private let scroll = FlatScrollView()
     private let stateLabel = lineLabel(font: WF.text(12), color: RV.secondary)
-    private let skipButton = WorkflowButton(title: "Skip the rest", target: nil, action: nil)
+    private let skipButton = WorkflowButton(title: "Skip the Rest", target: nil, action: nil)
     private let backButton = WorkflowButton(title: "Back", symbol: "chevron.left", target: nil, action: nil)
     private let nextButton = WorkflowButton(title: "Next", style: .primary, target: nil, action: nil)
     private lazy var followSwitch = WorkflowSwitch(title: "Let \(title) ask a follow-up round if it needs to",
@@ -153,7 +153,7 @@ import MokaCore
         progress.set(count: questions.count, current: page)
         backButton.isHidden = page == 0
         skipButton.isHidden = onReview
-        nextButton.title = onReview ? "Send answers" : "Next"
+        nextButton.title = onReview ? "Send Answers" : "Next"
         nextButton.symbol = onReview ? "paperplane.fill" : nil
 
         for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
@@ -193,7 +193,7 @@ import MokaCore
                           font: WF.text(12), color: RV.secondary), after: 14)
             add(field(askTexts[i], placeholder: "Ask \(title) something about this question"), after: 6)
         }
-        let ask = WorkflowButton(title: choices[i] == .askBack ? "Answer instead" : "Ask back instead",
+        let ask = WorkflowButton(title: choices[i] == .askBack ? "Answer Instead" : "Ask Back Instead",
                                  symbol: choices[i] == .askBack ? "arrow.uturn.backward" : "bubble.left",
                                  size: .small, target: self, action: #selector(askBackTapped))
         add(leading(ask), after: choices[i] == .askBack ? 8 : 14)
@@ -499,7 +499,7 @@ import MokaCore
         text.alignment = .width
         text.spacing = 3
         let edit = NSImageView()
-        edit.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: "Change")
+        edit.image = FolioIconButton.glyph("compose", size: 14, label: "Change")
         edit.contentTintColor = RV.secondary
         let row = NSStackView(views: [badgeBox, text, edit])
         row.orientation = .horizontal

@@ -21,12 +21,21 @@ final class TableEditTests: XCTestCase {
         XCTAssertEqual(parse("SELECT * FROM `db`.`t` LIMIT 200")?.database, "db")
     }
 
+    /// The writes name the table and its key, so another name in the query changes nothing.
+    func testAnAliasIsStillOneTable() {
+        for q in ["SELECT * FROM shop.t x", "SELECT * FROM shop.t AS x WHERE x.id = 1", "SELECT x.* FROM shop.t `x` ORDER BY x.id"] {
+            XCTAssertEqual(parse(q), SingleTableSelect(database: "shop", table: "t", columns: nil), q)
+        }
+        XCTAssertEqual(parse("SELECT o.id, o.total FROM orders o LIMIT 5"), SingleTableSelect(database: nil, table: "orders", columns: ["id", "total"]))
+    }
+
     func testNegativeSelects() {
         let bad = [
             "SELECT * FROM a JOIN b ON a.id = b.id", "SELECT * FROM a LEFT JOIN b USING (id)", "SELECT * FROM a, b",
             "SELECT id FROM a UNION SELECT id FROM b", "SELECT a, COUNT(*) FROM t GROUP BY a", "SELECT DISTINCT a FROM t",
             "SELECT * FROM (SELECT * FROM t) x", "SELECT COUNT(*) FROM t", "SELECT id AS i FROM t", "SELECT id + 1 FROM t",
-            "SELECT * FROM t x", "SELECT * FROM t AS x", "SELECT *, id FROM t", "SELECT 1", "UPDATE t SET a = 1",
+            "SELECT *, id FROM t", "SELECT * FROM t x, u", "SELECT * FROM t AS x JOIN u", "SELECT t.id FROM t x", "SELECT * FROM t x FOR UPDATE",
+            "SELECT * FROM t FORCE INDEX (a)", "SELECT * FROM t PARTITION (p0)", "SELECT * FROM t AS", "SELECT 1", "UPDATE t SET a = 1",
             "SELECT * FROM t; SELECT * FROM u", "SELECT * FROM t GROUP BY a HAVING COUNT(*) > 1", "SELECT other.id FROM t",
             "SELECT * FROM t INTO OUTFILE '/tmp/x'", "SELECT 'unterminated FROM t", "SELECT a b FROM t",
         ]

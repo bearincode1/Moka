@@ -257,7 +257,7 @@ final class AgentsPanelRoastTests: XCTestCase {
             for roast in [false, true] {
                 setTheme(roast: roast, panel)
                 XCTAssertEqual(panel.sources, [.mine, .workflows])
-                XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "Blend ▾")
+                XCTAssertEqual((panel.visibleSourcesButtonForTesting as? NSButton)?.title, "Blend")
                 XCTAssertNotNil(panel.visibleSourcesButtonForTesting as? RoastButton)
                 XCTAssertFalse(panel.bottomBarForTesting.isHidden)
                 XCTAssertEqual(panel.titleFontForTesting, UI.Font.heading(19))

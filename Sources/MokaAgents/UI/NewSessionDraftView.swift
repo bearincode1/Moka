@@ -156,7 +156,7 @@ public final class NewSessionDraftView: ThemedView {
         whereControl.heightAnchor.constraint(equalToConstant: QuietSegmentedControl.height + 4).isActive = true
         let whereColumn = column("Where", whereControl)
         busyLabel.font = UI.Font.ui(UI.Font.body)
-        busyLabel.textColor = .secondaryLabelColor
+        busyLabel.textColor = UI.secondaryText
         busyLabel.maximumNumberOfLines = 2
 
         chips.onRemove = { [weak self] i in
@@ -255,7 +255,7 @@ public final class NewSessionDraftView: ThemedView {
     private func column(_ title: String, _ field: NSView) -> NSStackView {
         let l = NSTextField(labelWithString: title)
         l.font = UI.Font.ui(12, .medium)
-        l.textColor = .secondaryLabelColor
+        l.textColor = UI.secondaryText
         let c = NSStackView(views: [l, field])
         c.orientation = .vertical; c.alignment = .leading; c.spacing = 6
         field.widthAnchor.constraint(equalTo: c.widthAnchor).isActive = true
@@ -270,12 +270,12 @@ public final class NewSessionDraftView: ThemedView {
             item.image = SessionBadgeView.image(provider: p.id, symbol: p.icon, diameter: 22, muted: !installed)
             item.toolTip = installed ? p.command : (p.installHint.isEmpty ? "“\(p.command)” is not on your PATH" : p.installHint)
             item.attributedTitle = installed ? nil : NSAttributedString(string: "\(p.name)  — not installed",
-                attributes: [.font: UI.Font.ui(13), .foregroundColor: NSColor.secondaryLabelColor])
+                attributes: [.font: UI.Font.ui(13), .foregroundColor: UI.secondaryText])
         }
         refreshModels()
         if let p = selectedProfile {
             if isInstalled(p) {
-                warning.textColor = .secondaryLabelColor
+                warning.textColor = UI.secondaryText
                 warning.stringValue = p.command == "npx" && !p.installHint.isEmpty ? "Fetched on first run if needed: \(p.installHint)" : ""
             } else {
                 warning.textColor = UI.Status.danger

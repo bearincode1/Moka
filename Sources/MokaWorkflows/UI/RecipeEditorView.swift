@@ -4,7 +4,7 @@ import MokaCore
 
 /// A recipe in the outline editor: the header (name, scope, Run…, Open JSON), the edit toolbar, the outline in edit mode
 /// beside the inspector of the selected node (or of the recipe), and the issues footer. Built-in recipes are read-only,
-/// with "Duplicate to project" instead of the edit tools; project and user recipes are edited in place. Every edit (the
+/// with "Duplicate to Project" instead of the edit tools; project and user recipes are edited in place. Every edit (the
 /// inspector's included) is a `RecipeEditing` operation on the recipe in memory, re-validated at once and saved to the
 /// recipe's file 300 ms after the last edit.
 /// A change to the file by anyone else reloads the editor; with edits not saved yet, the user chooses which to keep.
@@ -15,7 +15,7 @@ import MokaCore
     var onRun: ((RecipeEntry) -> Void)?
     /// Open JSON: the recipe's file.
     var onOpenJSON: ((URL) -> Void)?
-    /// "Duplicate to project" wrote a copy: its entry id (`project/<name>`).
+    /// "Duplicate to Project" wrote a copy: its entry id (`project/<name>`).
     var onDuplicated: ((String) -> Void)?
     /// The recipe's file was renamed (its name changed in the inspector): the new entry id.
     var onRenamed: ((String) -> Void)?
@@ -61,11 +61,13 @@ import MokaCore
     private let icon = RecipeIconTile()
     private let scopeTag = TagView("", color: RV.secondary, filled: true, font: WF.text(11, .semibold))
     private let subtitle = WrapLabel("", font: WF.text(13.5), color: RV.secondary)
-    private let editRow = NSStackView()
+    /// The edit tools; they go on to a second line when the panel is narrow.
+    private let editRow = FlowRow(spacing: 6)
     private let readOnlyNote = lineLabel("Built-in recipes are read-only. Duplicate one to the project to edit it.",
                                          font: WF.text(12.5), color: RV.secondary)
     private var buttons: [Tool: WorkflowButton] = [:]
-    private let split = ThemedSplitView()
+    /// The outline (or map) beside the inspector, whose width is the user's.
+    let split: PaneSplitView
     private let footer = IssuesFooter()
 
     private enum Tool: String, CaseIterable {
@@ -73,7 +75,7 @@ import MokaCore
         case addLoop = "+ Loop", addParallel = "+ Parallel"
         case duplicate = "Duplicate", delete = "Delete", wrapLoop = "Wrap in Loop", wrapParallel = "Wrap in Parallel"
         case unwrap = "Unwrap"
-        case duplicateToProject = "Duplicate to project", openJSON = "Open JSON", run = "Run…"
+        case duplicateToProject = "Duplicate to Project", openJSON = "Open JSON", run = "Run…"
 
         static let editing: [Tool] = [.addStep, .addReview, .addCommand, .addApproval, .addLoop, .addParallel,
                                       .duplicate, .delete, .wrapLoop, .wrapParallel, .unwrap]
@@ -111,6 +113,7 @@ import MokaCore
     init(entry: RecipeEntry, library: WorkflowLibrary, roles: @escaping () -> [WorkflowRole],
          agents: InspectorAgents = InspectorAgents(), defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        split = PaneSplitView(sideBySide: true, position: .second(Self.inspectorWidth), defaults: defaults)
         self.entry = entry
         self.library = library
         self.roles = roles
@@ -192,7 +195,7 @@ import MokaCore
         }
     }
 
-    /// "The file changed on disk": Keep mine writes the edits over the file; Use the file drops them.
+    /// "The file changed on disk": Keep Mine writes the edits over the file; Use the File drops them.
     private func askWhichToKeep() {
         pendingSave?.cancel()
         pendingSave = nil
@@ -248,10 +251,10 @@ import MokaCore
         let alert = NSAlert()
         alert.messageText = "The file changed on disk"
         alert.informativeText = "“\(entry.name)” was changed outside the editor while your edits were not saved yet."
-        alert.addButton(withTitle: "Keep mine")
-        alert.addButton(withTitle: "Use the file")
+        alert.addButton(withTitle: "Keep Mine")
+        alert.addButton(withTitle: "Use the File").hasDestructiveAction = true
         let finish: (NSApplication.ModalResponse) -> Void = { done($0 == .alertFirstButtonReturn ? .keepMine : .useFile) }
-        if let window { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
+        alert.beginInStyle(for: window, completion: finish)
     }
 
     // MARK: Edits
@@ -426,7 +429,7 @@ import MokaCore
                 let alert = NSAlert()
                 alert.messageText = "Could not duplicate the recipe"
                 alert.informativeText = error.localizedDescription
-                if let window { alert.beginSheetModal(for: window, completionHandler: nil) } else { alert.runModal() }
+                alert.beginInStyle(for: window)
                 return
             }
         }
@@ -658,12 +661,7 @@ import MokaCore
         titleRow.spacing = 8
         titleRow.setCustomSpacing(12, after: icon)
         titleRow.setCustomSpacing(12, after: titleLabel)
-        editRow.orientation = .horizontal
-        editRow.alignment = .centerY
-        editRow.spacing = 6
-        editRow.setViews(Tool.editing.compactMap { buttons[$0] }, in: .leading)
-        // Too narrow: the row is cut rather than widening the panel.
-        editRow.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        editRow.setViews(Tool.editing.compactMap { buttons[$0] })
         let header = NSStackView(views: [titleRow, subtitle, viewSwitch, editRow, readOnlyNote])
         header.orientation = .vertical
         header.alignment = .leading
@@ -673,12 +671,8 @@ import MokaCore
         header.edgeInsets = NSEdgeInsets(top: 18, left: 22, bottom: 14, right: 16)
         titleRow.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -38).isActive = true
         subtitle.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -38).isActive = true
-        editRow.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -38).isActive = true
+        editRow.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -38).isActive = true
 
-        split.isVertical = true
-        // The panes start at sizes their minimum widths fit in; at zero size the split's first layout breaks them.
-        split.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
-        leftPane.frame = NSRect(x: 0, y: 0, width: 480, height: 400)
         for v in [outline, map] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             leftPane.addSubview(v)
@@ -687,16 +681,9 @@ import MokaCore
                 v.leadingAnchor.constraint(equalTo: leftPane.leadingAnchor), v.trailingAnchor.constraint(equalTo: leftPane.trailingAnchor),
             ])
         }
-        inspector.frame = NSRect(x: 481, y: 0, width: 319, height: 400)
-        split.addArrangedSubview(leftPane)
-        split.addArrangedSubview(inspector)
-        split.setHoldingPriority(.init(240), forSubviewAt: 0)
-        split.setHoldingPriority(.init(260), forSubviewAt: 1)
-        NSLayoutConstraint.activate([
-            leftPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
-            inspector.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
-            inspector.widthAnchor.constraint(equalToConstant: 320).withPriority(.init(250)),
-        ])
+        split.minimums = (200, 180)
+        split.remember(as: "recipe.inspector")
+        split.setPanes(leftPane, inspector)
 
         for v in [header, split, footer] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -712,15 +699,6 @@ import MokaCore
         ])
     }
 
-    /// The inspector's width when the editor first has its size (later the user's divider stays).
+    /// The inspector's width until the user drags its divider.
     static let inspectorWidth: CGFloat = 320
-    private var placedDivider = false
-
-    override func layout() {
-        super.layout()
-        guard !placedDivider, split.bounds.width > Self.inspectorWidth + 240 else { return }
-        placedDivider = true
-        let position = split.bounds.width - Self.inspectorWidth - split.dividerThickness
-        DispatchQueue.main.async { [weak self] in self?.split.setPosition(position.rounded(), ofDividerAt: 0) }
-    }
 }

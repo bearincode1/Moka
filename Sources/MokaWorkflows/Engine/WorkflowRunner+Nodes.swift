@@ -598,6 +598,10 @@ extension WorkflowRunner {
     /// run's folder left out, under review key `workflow|<run id>|<execution key>`. Records the findings as the output
     /// (`reviewOutput`) and the verdict: `approved` when none is blocking (`isBlocking`), else `changesRequested`.
     ///
+    /// Only a review that read every change can approve. When a part of it failed, the node fails (Retry reviews again);
+    /// when it left files out, the run waits for the user, who accepts it as it is (`skip`) or reviews again. Blocking
+    /// findings request changes either way.
+    ///
     /// Nothing to review (no reviewable changes against the base: none yet, or only in the run's folder or in files the
     /// engine skips): the run waits for the user, who skips the review (`skip`) or asks the coder and reviews again
     /// (`reviewAgain`). The marker survives interruption and stop, so a re-walk waits again without reviewing. A stop or
@@ -610,9 +614,10 @@ extension WorkflowRunner {
         let fail = { (message: String) in self.failNode(ref, nodeID: node.id, message) }
 
         guard let run = run(id) else { throw CancellationError() }
-        if run.executions[key]?.needs == .nothingToReview {
+        if let choice = run.executions[key]?.needs, Self.reviewChoices.contains(choice) {
             launches[ref] = nil
-            try awaitNothingToReview(key: key, run: id, event: "\(node.id) has nothing to review")
+            try awaitReviewChoice(choice, key: key, run: id, detail: run.executions[key]?.error,
+                                  event: choice == .nothingToReview ? "\(node.id) has nothing to review" : "\(node.id) did not review every change")
         }
         guard let agent = run.agents[node.role] else { throw fail("No agent resolved for role \(node.role)") }
         guard let worktree = run.worktree else { throw fail("The run has no worktree") }
@@ -623,6 +628,8 @@ extension WorkflowRunner {
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
         let reviewKey = "workflow|\(id.uuidString)|\(key)"
+        // The same step in the loop's last pass: this one checks what became of its findings.
+        let previousReview = run.latest[node.id].flatMap { run.executions[$0]?.reviewKey }
         update(id, event: ("● \(node.id) reviewing", "info")) { r in
             Self.begin(&r, key: key, nodeID: node.id, at: now())
             r.executions[key]?.reviewKey = reviewKey
@@ -633,19 +640,26 @@ extension WorkflowRunner {
             guard let self, self.launches[ref] == token else { return }
             self.updateExecution(id, key: key, nodeID: node.id) { $0.tokens = earlier.map { $0 + tokens } ?? tokens }
         }
+        var brief = reviewBrief(node, run: self.run(id) ?? run, worktree: worktree)
+        brief.previousReview = previousReview
         let review: StoredReview
         do {
             review = try await reviewer.review(key: reviewKey, title: "\(run.title) · \(node.title ?? node.id)",
                                                base: run.baseCommit, worktree: worktree, agent: agent,
                                                excludedPaths: [Self.runDir(run.slug) + "/"],
-                                               brief: reviewBrief(node, run: self.run(id) ?? run, worktree: worktree),
+                                               brief: brief,
                                                level: node.level ?? reviewLevel(), onUsage: onUsage,
                                                onProgress: { _ in })
         } catch {
             guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
             if case ReviewEngineError.noReviewableFiles = error {
                 launches[ref] = nil
-                try awaitNothingToReview(key: key, run: id, event: "▲ \(node.id): nothing to review")
+                try awaitReviewChoice(.nothingToReview, key: key, run: id, event: "▲ \(node.id): nothing to review")
+            }
+            if case ReviewEngineError.nothingReviewed(let files) = error {
+                launches[ref] = nil
+                try awaitReviewChoice(.reviewIncomplete, key: key, run: id, detail: Self.unreadText(files),
+                                      event: "▲ \(node.id): \(Self.unreadText(files))")
             }
             throw fail(error.localizedDescription)
         }
@@ -654,19 +668,33 @@ extension WorkflowRunner {
         // A check that failed or gave no result blocks, whatever the reviewer made of it: tests that did not pass are
         // a blocking finding, so a loop does not approve until they do.
         let failedChecks = Self.failedChecks(node, run: self.run(id) ?? run)
-        let output = (failedChecks.map { "Check \($0)." } + [Self.reviewOutput(review.findings)])
+        let output = (failedChecks.map { "Check \($0)." } + [Self.reviewOutput(review.findings.filter { $0.status != .rejected })])
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
-        let hasOutput = save(output, run: id, key: key)
         let blocking = review.findings.filter { Self.isBlocking($0, node) }.count
-        let verdict: Verdict = blocking == 0 && failedChecks.isEmpty ? .approved : .changesRequested
+        let approved = blocking == 0 && failedChecks.isEmpty
+        if approved, !review.coverage.failedBatches.isEmpty {
+            throw fail("The review did not finish. \(review.coverage.failedBatches.joined(separator: " "))")
+        }
+        let hasOutput = save(output, run: id, key: key)
+        if approved, !review.coverage.unread.isEmpty {
+            let detail = Self.unreadText(review.coverage.unread)
+            launches[ref] = nil
+            updateExecution(id, key: key, nodeID: node.id) { $0.hasOutput = hasOutput }
+            try awaitReviewChoice(.reviewIncomplete, key: key, run: id, detail: detail, event: "▲ \(node.id): \(detail)")
+        }
         var parts = failedChecks
         if blocking > 0 { parts.append("\(blocking) blocking") }
         let event = (parts.isEmpty ? "no blocking findings → approved" : parts.joined(separator: ", ") + " → changes requested")
-            + (review.isDiffOnly ? " (diff only)" : "")
+            + (review.isDiffOnly ? " (diff only)" : "") + (review.coverage.isComplete ? "" : " (incomplete)")
         launches[ref] = nil
-        update(id, event: ("└ \(node.id): \(event)", blocking == 0 ? "ok" : "warn")) { r in
-            Self.finish(&r, key: key, nodeID: node.id, verdict: verdict, hasOutput: hasOutput, at: now())
+        update(id, event: ("└ \(node.id): \(event)", approved ? "ok" : "warn")) { r in
+            Self.finish(&r, key: key, nodeID: node.id, verdict: approved ? .approved : .changesRequested, hasOutput: hasOutput, at: now())
         }
+    }
+
+    /// "2 changed files were not reviewed: big.swift (diff too large), logo.png (binary file)."
+    static func unreadText(_ files: [ReviewCoverage.Skipped]) -> String {
+        "\(files.count) changed file\(files.count == 1 ? " was" : "s were") not reviewed: \(ReviewCoverage.list(files))."
     }
 
     /// The review's checks that ran and did not pass, as "<id> failed" or "<id> gave no result" (an agent step that
@@ -716,22 +744,24 @@ extension WorkflowRunner {
     }
 
     /// Leaves the review waiting for the user's choice (in a parallel branch the parallel waits once its other
-    /// branches settle).
-    private func awaitNothingToReview(key: String, run id: UUID, event: String) throws -> Never {
+    /// branches settle). `detail`: why it waits, shown with the choice.
+    private func awaitReviewChoice(_ choice: NeedsUserReason, key: String, run id: UUID, detail: String? = nil,
+                                   event: String) throws -> Never {
         update(id, event: (event, "warn")) { r in
             r.executions[key]?.state = .needsUser
-            r.executions[key]?.needs = .nothingToReview
+            r.executions[key]?.needs = choice
+            r.executions[key]?.error = detail
             r.executions[key]?.endedAt = nil
-            Self.setNeedsUser(&r, .nothingToReview)
+            Self.setNeedsUser(&r, choice)
         }
-        throw WalkStop.awaitingUser(.nothingToReview)
+        throw WalkStop.awaitingUser(choice)
     }
 
     /// One block per finding: `<file>:<line> [<severity>] <title>`, then the comment and the suggested change,
     /// indented; blocks separated by a blank line.
     static func reviewOutput(_ findings: [ReviewFinding]) -> String {
         findings.map { f in
-            "\(f.file):\(f.line) [\(f.severity.rawValue)] \(f.title)\n  \(f.comment)\n  Suggested change: \(f.nextAction)"
+            "\(f.file):\(f.line) \(f.oldLine == nil ? "" : "(about the code removed there) ")[\(f.severity.rawValue)] \(f.title)\n  \(f.comment)\n  Suggested change: \(f.nextAction)"
         }.joined(separator: "\n\n")
     }
 

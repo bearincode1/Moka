@@ -19,6 +19,7 @@ import AppKit
         drawsBackground = false
         focusRingType = .none
         font = UI.Font.ui(13)
+        OneLine.set(self)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
         observer = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
@@ -33,14 +34,20 @@ import AppKit
     open override var placeholderString: String? { didSet { refreshColours() } }
 
     private var isFocused: Bool { currentEditor() != nil && window?.isKeyWindow == true }
-    open override func becomeFirstResponder() -> Bool { let ok = super.becomeFirstResponder(); needsDisplay = true; return ok }
+    open override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        OneLine.inkCaret(of: self)
+        needsDisplay = true
+        return ok
+    }
     open override func textDidEndEditing(_ notification: Notification) { super.textDidEndEditing(notification); needsDisplay = true }
     open override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refreshColours() }
 
     private func refreshColours() {
         let t = ChromeTheme.current(for: self)
         textColor = t.text
-        if let p = placeholderString {
+        // Setting the coloured one clears the plain one.
+        if let p = placeholderString ?? placeholderAttributedString?.string {
             placeholderAttributedString = NSAttributedString(string: p, attributes: [.font: font ?? UI.Font.ui(13), .foregroundColor: t.secondaryText])
         }
         needsDisplay = true

@@ -92,6 +92,9 @@ final class GutterView: NSView {
         let normal: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: theme.gutterText]
         let current: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: theme.gutterCurrentText]
 
+        let marked = editor.markedRange.map { table.line(of: $0.location)...table.line(of: max($0.location, NSMaxRange($0) - 1)) }
+        let mark = ChromeTheme.current(for: self).accent.withAlphaComponent(0.7)
+
         func drawLine(_ line: Int, fragment: NSRect) {
             let y = fragment.minY + origin.y - visible.minY
             let h = fragment.height
@@ -114,16 +117,16 @@ final class GutterView: NSView {
             s.draw(at: NSPoint(x: w - 26 - size.width, y: y + (h - size.height) / 2), withAttributes: attrs)
             drawFoldMarker(line, y: y, h: h, w: w, theme: theme)
             if breakpoints.contains(line) {
-                NSColor.systemRed.setFill()
+                UI.Status.danger.setFill()
                 NSBezierPath(ovalIn: NSRect(x: 3, y: y + h / 2 - 5.5, width: 11, height: 11)).fill()
             } else if editor.executionLine == line {
-                NSColor.systemBlue.setFill()
+                UI.Status.info.setFill()
                 NSBezierPath(ovalIn: NSRect(x: 4, y: y + h / 2 - 4, width: 8, height: 8)).fill()
             }
             if editor.executionLine == line {
                 let p = NSBezierPath()
                 p.move(to: NSPoint(x: 15, y: y + h / 2 - 4)); p.line(to: NSPoint(x: 21, y: y + h / 2)); p.line(to: NSPoint(x: 15, y: y + h / 2 + 4))
-                p.close(); NSColor.systemBlue.setFill(); p.fill()
+                p.close(); UI.Status.info.setFill(); p.fill()
             }
             if !breakpoints.contains(line), let sev = severityByLine[line] {
                 color(for: sev, theme).setFill()
@@ -132,8 +135,12 @@ final class GutterView: NSView {
             if editor.onCommentRequested != nil, line == caretLine {
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: UI.Font.ui(13, .bold),
-                    .foregroundColor: NSColor.controlAccentColor]
+                    .foregroundColor: UI.dynamic { $0.accent }]
                 ("+" as NSString).draw(at: NSPoint(x: 4, y: y + (h - 15) / 2), withAttributes: attrs)
+            }
+            if marked?.contains(line) == true {
+                mark.setFill()
+                NSRect(x: w - 3, y: y, width: 2, height: h).fill()
             }
             for c in changes where c.kind != .deleted && line >= c.line && line < c.line + c.count {
                 (c.kind == .added ? theme.addedColor : theme.modifiedColor).setFill()

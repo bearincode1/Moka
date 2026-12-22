@@ -4,7 +4,7 @@ final class ClickHouseDriver: DatabaseConnection, @unchecked Sendable {
     let config: ConnectionConfig
     private let endpoint: ConnectionConfig   // host/port possibly rewritten to the SSH tunnel
     private let password: String
-    private var tunnel: SSHTunnel?
+    private var tunnel: TunnelLease?
     private let session: URLSession
     private let delegate: TrustDelegate
     private let stateLock = NSLock()
@@ -25,7 +25,7 @@ final class ClickHouseDriver: DatabaseConnection, @unchecked Sendable {
         }
     }
 
-    init(config effective: ConnectionConfig, original config: ConnectionConfig, password: String?, tunnel: SSHTunnel?) {
+    init(config effective: ConnectionConfig, original config: ConnectionConfig, password: String?, tunnel: TunnelLease?) {
         self.config = config
         self.endpoint = effective
         self.password = password ?? ""
@@ -60,8 +60,9 @@ final class ClickHouseDriver: DatabaseConnection, @unchecked Sendable {
 
     struct RawResponse { var data: Data; var summary: [String: String] }
 
-    func send(_ sql: String, params: [(String, String)], queryID: String? = nil) async throws -> RawResponse {
+    func send(_ sql: String, params: [(String, String)], queryID: String? = nil, timeout: TimeInterval? = nil) async throws -> RawResponse {
         var req = URLRequest(url: baseURL(params: params))
+        if let timeout { req.timeoutInterval = timeout }
         req.httpMethod = "POST"
         req.httpBody = Data(sql.utf8)
         req.setValue(config.user, forHTTPHeaderField: "X-ClickHouse-User")
@@ -151,7 +152,11 @@ final class ClickHouseDriver: DatabaseConnection, @unchecked Sendable {
 
     // MARK: DatabaseConnection
 
-    func ping() async throws { _ = try await send("SELECT 1", params: dbParams(config.database)) }
+    /// An unreachable server must not leave the caller waiting as long as a query may take.
+    func ping() async throws { _ = try await send("SELECT 1", params: dbParams(config.database), timeout: 15) }
+
+    /// Read-only connections say so with every query. Level 2 refuses writes and still allows the settings sent here.
+    static func readOnlyParameters(for config: ConnectionConfig) -> [(String, String)] { config.readOnly ? [("readonly", "2")] : [] }
 
     private func dbParams(_ db: String?) -> [(String, String)] {
         if let db, !db.isEmpty { return [("database", db)] }
@@ -178,7 +183,7 @@ final class ClickHouseDriver: DatabaseConnection, @unchecked Sendable {
         var params = dbParams(database)
         params += [("default_format", "JSONCompactEachRowWithNamesAndTypes"),
                    ("max_result_rows", String(maxRows + 1)), ("result_overflow_mode", "break"),
-                   ("query_id", qid), ("wait_end_of_query", "1")]
+                   ("query_id", qid), ("wait_end_of_query", "1")] + Self.readOnlyParameters(for: config)
         let raw = try await send(stmt, params: params, queryID: qid)
         let parsed = try ClickHouseDriver.parseResult(raw.data, maxRows: maxRows)
         var r = QueryResult(columns: parsed.columns, columnTypes: parsed.types, rows: parsed.rows,

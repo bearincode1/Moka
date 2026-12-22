@@ -8,19 +8,24 @@ struct ResultLine {
     var column: Int    // zero-based utf16
     var length: Int
     var text: String
+    /// A mark before the text (a problem's severity).
+    var mark: NSColor?
 }
 
 /// Bottom "Find" tool window: query field (for find in project) + grouped results.
 @MainActor
 final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
     var onOpen: ((String, Int, Int, Int) -> Void)?
-    var onClose: (() -> Void)?
     var onSearch: ((String, Bool, Bool) -> Void)?
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let search = ChromeSearchField()
-    private let caseBox = FlatToggleButton(title: "Aa", target: nil, action: nil)
-    private let regexBox = FlatToggleButton(title: ".*", target: nil, action: nil)
+    private let caseBox = FolioIconButton(toggle: "Aa", tip: "Match Case", target: nil, action: nil)
+    private let regexBox = FolioIconButton(toggle: ".*", tip: "Regular Expression", target: nil, action: nil)
+    private let empty = EmptyState(symbol: "magnifyingglass", title: "")
+    /// The search the empty list is about, or nil before the first one.
+    private var searched: String?
+    private var emptyTitle = "Nothing to show"
     private let outline = NSOutlineView()
     private var root = ""
     private var groups: [(path: String, lines: [ResultLine])] = []
@@ -39,10 +44,7 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
         search.sendsWholeSearchString = true
         search.target = self
         search.action = #selector(doSearch)
-        caseBox.controlSize = .small; regexBox.controlSize = .small
-        caseBox.toolTip = "Match case"; regexBox.toolTip = "Regular expression"
-        let close = ToolbarIconButton(symbol: "xmark", tip: "Close", target: self, action: #selector(closeTapped))
-        close.isHidden = true   // the tool window header has the hide button
+        for b in [caseBox, regexBox] { b.target = self; b.action = #selector(doSearch) }
 
         let col = NSTableColumn(identifier: .init("c"))
         outline.addTableColumn(col)
@@ -60,49 +62,76 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
-        let sep = NSBox(); sep.boxType = .separator
+        let sep = FolioHairline()
 
-        for v in [titleLabel, search, caseBox, regexBox, close, scroll, sep] as [NSView] {
+        for v in [titleLabel, search, caseBox, regexBox, scroll, sep] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
+        empty.center(in: scroll, of: self)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // The field gives way when the dock is narrow; the options and the count stay.
+        let searchWidth = search.widthAnchor.constraint(equalToConstant: 320)
+        searchWidth.priority = .defaultHigh
+        search.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        regexBox.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12).isActive = true
         NSLayoutConstraint.activate([
             sep.topAnchor.constraint(equalTo: topAnchor),
             sep.leadingAnchor.constraint(equalTo: leadingAnchor),
             sep.trailingAnchor.constraint(equalTo: trailingAnchor),
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            titleLabel.centerYAnchor.constraint(equalTo: search.centerYAnchor),
             search.topAnchor.constraint(equalTo: sep.bottomAnchor, constant: 4),
-            search.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 10),
-            search.widthAnchor.constraint(equalToConstant: 320),
-            caseBox.leadingAnchor.constraint(equalTo: search.trailingAnchor, constant: 8),
+            search.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            searchWidth,
+            caseBox.leadingAnchor.constraint(equalTo: search.trailingAnchor, constant: 6),
             caseBox.centerYAnchor.constraint(equalTo: search.centerYAnchor),
-            regexBox.leadingAnchor.constraint(equalTo: caseBox.trailingAnchor, constant: 6),
+            regexBox.leadingAnchor.constraint(equalTo: caseBox.trailingAnchor, constant: 2),
             regexBox.centerYAnchor.constraint(equalTo: search.centerYAnchor),
-            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            close.centerYAnchor.constraint(equalTo: search.centerYAnchor),
+            besideSearch,
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            titleLabel.centerYAnchor.constraint(equalTo: search.centerYAnchor),
             scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        updateEmpty()
     }
     required init?(coder: NSCoder) { fatalError() }
 
     func prepareFind(root: String, query: String) {
         self.root = root
-        titleLabel.stringValue = "FIND"
-        search.isHidden = false; caseBox.isHidden = false; regexBox.isHidden = false
+        titleLabel.stringValue = ""
+        showsSearch(true)
         if !query.isEmpty { search.stringValue = query }
         window?.makeFirstResponder(search)
         if !query.isEmpty { doSearch() }
     }
 
-    func show(title: String, root: String, results: [ResultLine]) {
+    /// A list with a title instead of the search field; `empty` is what it says when it has nothing.
+    func show(title: String, root: String, results: [ResultLine], empty: String = "Nothing to show") {
         self.root = root
         titleLabel.stringValue = title
-        search.isHidden = true; caseBox.isHidden = true; regexBox.isHidden = true
+        emptyTitle = empty
+        showsSearch(false)
         set(results: results)
+    }
+
+    private lazy var besideSearch = titleLabel.leadingAnchor.constraint(equalTo: regexBox.trailingAnchor, constant: 12)
+    private lazy var alone = titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
+    /// Find has its field; usages and problems are a title over their list.
+    private func showsSearch(_ on: Bool) {
+        for v in [search, caseBox, regexBox] as [NSView] { v.isHidden = !on }
+        (on ? alone : besideSearch).isActive = false
+        (on ? besideSearch : alone).isActive = true
+        updateEmpty()
+    }
+
+    private func updateEmpty() {
+        empty.isHidden = !groups.isEmpty
+        if search.isHidden { empty.set(title: emptyTitle) }
+        else if let searched { empty.set(title: "No results for “\(searched)”", hint: "Check the spelling, or turn off Match Case or Regular Expression.") }
+        else { empty.set(title: "Search the project", hint: "Type a text and press Return.") }
     }
 
     func set(results: [ResultLine], status: String? = nil) {
@@ -116,7 +145,10 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
         groupObjs = groups.indices.map { Group($0) }
         lineObjs = groups.indices.map { g in groups[g].lines.indices.map { Line(g, $0) } }
         if let status { titleLabel.stringValue = status }
-        else if search.isHidden == false { titleLabel.stringValue = "FIND · \(results.count) in \(groups.count) files" }
+        else if !search.isHidden {
+            titleLabel.stringValue = results.isEmpty ? "" : Self.count(results.count, "result") + " in " + Self.count(groups.count, "file")
+        }
+        updateEmpty()
         outline.reloadData()
         if groups.count <= 30 { outline.expandItem(nil, expandChildren: true) }
     }
@@ -124,11 +156,15 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
     @objc private func doSearch() {
         let q = search.stringValue
         guard !q.isEmpty else { return }
-        titleLabel.stringValue = "SEARCHING…"
+        searched = q
+        titleLabel.stringValue = "Searching…"
         onSearch?(q, caseBox.state == .on, regexBox.state == .on)
     }
 
-    @objc private func closeTapped() { onClose?() }
+    static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+
+    var emptyForTesting: EmptyState { empty }
+    var statusForTesting: String { titleLabel.stringValue }
 
     @objc private func clicked() {
         guard let l = outline.item(atRow: outline.clickedRow) as? Line else { return }
@@ -170,6 +206,7 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
             let lead = (r.text as NSString).length - (trimmed as NSString).length
             let s = NSMutableAttributedString(string: "\(r.line + 1)   ", attributes: [
                 .font: UI.Font.monoUI(11), .foregroundColor: UI.dynamic { $0.mutedText }])
+            if let mark = r.mark { s.append(NSAttributedString(string: "●  ", attributes: [.font: UI.Font.ui(10), .foregroundColor: mark])) }
             let body = NSMutableAttributedString(string: String(trimmed.prefix(300)),
                                                  attributes: [.font: UI.Font.monoUI(12), .foregroundColor: UI.dynamic { $0.text }])
             let hl = NSRange(location: r.column - lead, length: r.length)
@@ -192,10 +229,13 @@ enum ProjectSearch {
             if !regex { args.append("-F") }
             for e in excluded { args += ["-g", "!\(e)"] }
             args += ["-e", query, "."]
-            guard let r = try? await Shell.run("rg", args, cwd: root) else { return [] }
-            return parseRipgrep(r.stdout, root: root)
+            // A one-letter search prints hundreds of megabytes; the list stops at 5,000 lines anyway.
+            guard let r = try? await Shell.run("rg", args, cwd: root, stopsOnCancel: true, outputLimit: 16 << 20),
+                  !Task.isCancelled else { return [] }
+            return await Task.detached { parseRipgrep(r.stdout, root: root) }.value
         }
-        return await Task.detached { fallback(query: query, root: root, caseSensitive: caseSensitive, regex: regex, excluded: Set(excluded)) }.value
+        let scan = Task.detached { fallback(query: query, root: root, caseSensitive: caseSensitive, regex: regex, excluded: Set(excluded)) }
+        return await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
     }
 
     private static func parseRipgrep(_ out: String, root: String) -> [ResultLine] {
@@ -227,14 +267,11 @@ enum ProjectSearch {
         var results: [ResultLine] = []
         let opts: NSString.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
         let re = regex ? try? NSRegularExpression(pattern: query, options: caseSensitive ? [] : [.caseInsensitive]) : nil
-        guard let en = FileManager.default.enumerator(atPath: root) else { return [] }
-        while let rel = en.nextObject() as? String {
-            let name = (rel as NSString).lastPathComponent
-            if excluded.contains(name) || excluded.contains(rel) { en.skipDescendants(); continue }
+        FileWalk.files(in: root, excluded: excluded) { rel in
+            guard !Task.isCancelled else { return false }
             let path = root + "/" + rel
-            guard let attrs = en.fileAttributes, attrs[.type] as? FileAttributeType == .typeRegular,
-                  (attrs[.size] as? Int ?? 0) < 2_000_000,
-                  let text = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
+            guard let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int, size < 2_000_000,
+                  let text = try? String(contentsOfFile: path, encoding: .utf8) else { return true }
             for (i, l) in text.components(separatedBy: "\n").enumerated() {
                 let ns = l as NSString
                 if let re {
@@ -249,8 +286,9 @@ enum ProjectSearch {
                         r = ns.range(of: query, options: opts, range: NSRange(location: start, length: ns.length - start))
                     }
                 }
-                if results.count >= 5000 { return results }
+                if results.count >= 5000 { return false }
             }
+            return true
         }
         return results
     }

@@ -35,7 +35,12 @@ public final class SessionChangeThrottle {
 
     private func fire(_ id: UUID) {
         pending[id] = nil
-        nextFire[id] = .now() + .milliseconds(50)
+        nextFire[id] = nil
+        // A long conversation takes longer to lay out: the more it costs, the less often, so that typing in the editor
+        // keeps most of the main thread while an agent streams.
+        let start = DispatchTime.now()
         onChange(id)
+        let cost = DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds
+        nextFire[id] = .now() + .nanoseconds(Int(min(max(50_000_000, cost * 3), 400_000_000)))
     }
 }

@@ -117,7 +117,8 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
     private let panel: NSPanel
     private let table = NSTableView()
     private let copyBox = FlatToggleButton(title: "Copy saved passwords", target: nil, action: nil)
-    private let emptyLabel = NSTextField(wrappingLabelWithString: "")
+    private let empty = EmptyState(symbol: "cylinder", title: "No DataGrip or PhpStorm connections found",
+                                   hint: "Use Choose Folder… to pick a project.")
     private(set) var buttons: DialogButtonRow!
     private static var presented: [JetBrainsImportSheet] = []
     private var confirmed = false
@@ -142,7 +143,7 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
         let heading = SheetTitleLabel("Import from DataGrip / PhpStorm")
         let hint = NSTextField(wrappingLabelWithString: "Choose the connections to copy into Moka. JetBrains files are only read, never changed.")
         hint.font = UI.Font.ui(UI.Font.body)
-        hint.textColor = .secondaryLabelColor
+        hint.textColor = DBChrome.secondary
 
         let col = NSTableColumn(identifier: .init("c"))
         table.addTableColumn(col)
@@ -160,24 +161,22 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
         box.wantsLayer = true
         box.layer?.cornerRadius = UI.Radius.medium
         box.layer?.borderWidth = 1
-        box.layer?.borderColor = NSColor.separatorColor.cgColor
+        box.layer?.borderColor = ChromeTheme.current(for: root).hairline.cgColor
 
         copyBox.state = .on
         copyBox.target = self
         copyBox.action = #selector(copyToggled)
         let choose = RoastButton.folio("Choose Folder…", .secondary, compact: true, target: self, action: #selector(chooseFolder))
-        emptyLabel.font = UI.Font.ui(UI.Font.body)
-        emptyLabel.textColor = .secondaryLabelColor
-        emptyLabel.stringValue = "No DataGrip or PhpStorm connections found. Use Choose Folder… to pick a project."
         buttons = DialogButtonRow(confirm: "Import", target: self, confirmAction: #selector(importTapped), cancelAction: #selector(cancelTapped))
         let ok = buttons!
 
-        for v in [heading, hint, box, copyBox, choose, emptyLabel, ok] as [NSView] {
+        for v in [heading, hint, box, copyBox, choose, ok] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
         scroll.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(scroll)
+        empty.center(in: box, of: root)
         NSLayoutConstraint.activate([
             heading.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
             heading.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
@@ -190,9 +189,6 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
             box.bottomAnchor.constraint(equalTo: copyBox.topAnchor, constant: -12),
             scroll.topAnchor.constraint(equalTo: box.topAnchor, constant: 2), scroll.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -2),
             scroll.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 2), scroll.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -2),
-            emptyLabel.centerXAnchor.constraint(equalTo: box.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: box.widthAnchor, constant: -40),
             copyBox.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
             copyBox.bottomAnchor.constraint(equalTo: ok.topAnchor, constant: -14),
             choose.centerYAnchor.constraint(equalTo: copyBox.centerYAnchor),
@@ -222,7 +218,7 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
             items.append(.header(s.title))
             items += rows.map { .row($0) }
         }
-        emptyLabel.isHidden = !items.isEmpty
+        empty.isHidden = !items.isEmpty
         table.reloadData()
         buttons.confirm.isEnabled = model.canImport
     }
@@ -257,21 +253,18 @@ final class JetBrainsImportSheet: NSObject, NSTableViewDataSource, NSTableViewDe
         case .header(let title):
             let l = NSTextField(labelWithString: title)
             l.font = UI.Font.ui(UI.Font.body, .semibold)
-            l.textColor = .secondaryLabelColor
+            l.textColor = UI.dynamic { $0.secondaryText }
             return l
         case .row(let idx):
             let r = model.rows[idx]
-            let b = NSButton(checkboxWithTitle: "", target: self, action: #selector(rowToggled(_:)))
+            let b = FlatToggleButton(title: "", target: self, action: #selector(rowToggled(_:)))
             b.font = UI.Font.ui(UI.Font.base)
-            b.lineBreakMode = .byTruncatingTail
             b.tag = idx
             b.isEnabled = r.isSupported
             b.state = r.isChecked ? .on : .off
             let text = model.rowText(of: r)
-            let full = NSMutableAttributedString(string: text.title, attributes: [.font: UI.Font.ui(UI.Font.base)])
-            full.append(NSAttributedString(string: "   \(text.detail)", attributes: [
-                .font: UI.Font.ui(UI.Font.body), .foregroundColor: NSColor.secondaryLabelColor]))
-            b.attributedTitle = full
+            b.title = text.title
+            b.detail = text.detail
             return b
         }
     }

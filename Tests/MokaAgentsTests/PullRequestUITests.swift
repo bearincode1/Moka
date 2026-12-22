@@ -91,7 +91,7 @@ final class PullRequestUITests: SessionGitTestCase {
         panel.onLetGoOfRequest = { _, close in letGo.append(close) }
         panel.confirmDelete(id)
         let first = try XCTUnwrap(shown.first)
-        XCTAssertEqual(first.buttons.map(\.title), ["Close the PR too", "Leave it open", "Cancel"])
+        XCTAssertEqual(first.buttons.map(\.title), ["Close the PR Too", "Leave It Open", "Cancel"])
         try await waitFor("deleted") { m.sessions.isEmpty }
         XCTAssertEqual(letGo, [false])
 

@@ -108,12 +108,46 @@ final class RunFixRoundsTests: XCTestCase {
         let high = ReviewFinding.sample(severity: .high, title: "Wrong name")
         let low = ReviewFinding.sample(severity: .low, title: "Nit")
         reviewer.results = [.success([high, low]), .success([])]
-        let text = await runner.reviewRound(anchor: anchor, number: 1, base: "tip1")
-        XCTAssertEqual(text, WorkflowRunner.reviewOutput([high]))
+        let round = await runner.reviewRound(anchor: anchor, number: 1, base: "tip1")
+        XCTAssertEqual(round, RoundReview(findings: WorkflowRunner.reviewOutput([high])))
         XCTAssertEqual(reviewer.calls.last?.base, "tip1")
         XCTAssertEqual(reviewer.calls.last?.key, "workflow|\(id.uuidString)|fix-1|review")
         let none = await runner.reviewRound(anchor: anchor, number: 2, base: "tip2")
-        XCTAssertNil(none)
+        XCTAssertEqual(none, RoundReview())
+    }
+
+    func testAReviewRoundThatDidNotReadEverythingStopsTheRound() async throws {
+        let (runner, _, _, reviewer, _, _, id) = try await inReview(loopRecipe())
+        let anchor = try XCTUnwrap(runner.run(id)?.anchorSession)
+        func round(_ n: Int) async -> RoundReview { await runner.reviewRound(anchor: anchor, number: n, base: "tip") }
+
+        reviewer.results = [.failure(ReviewAgentError.timedOut(600))]
+        let failed = await round(1)
+        XCTAssertNil(failed.findings)
+        XCTAssertTrue(try XCTUnwrap(failed.stop).hasPrefix("review could not review round 1: "), failed.stop ?? "")
+
+        reviewer.coverages = [ReviewCoverage(totalFiles: 2, reviewedFiles: 1, skipped: [], failedBatches: ["Batch 2: no answer"])]
+        let lost = await round(2)
+        XCTAssertEqual(lost.stop, "review did not finish reviewing round 2. Batch 2: no answer")
+
+        let high = ReviewFinding.sample(severity: .high, title: "Wrong name")
+        reviewer.results = [.success([high])]
+        reviewer.coverages = [ReviewCoverage(totalFiles: 2, reviewedFiles: 1, skipped: [.init(path: "big.swift", reason: "diff too large")])]
+        let partial = await round(3)
+        XCTAssertEqual(partial.findings, WorkflowRunner.reviewOutput([high]), "what it found is still sent back")
+        XCTAssertEqual(partial.stop, "review did not review all of round 3: big.swift (diff too large).")
+
+        reviewer.results = [.failure(ReviewEngineError.nothingReviewed([.init(path: "big.swift", reason: "diff too large")]))]
+        let unread = await round(4)
+        XCTAssertEqual(unread.stop, "review did not review all of round 4: big.swift (diff too large).")
+
+        reviewer.results = [.failure(ReviewEngineError.noReviewableFiles)]
+        let nothing = await round(5)
+        XCTAssertEqual(nothing, RoundReview(), "nothing to review is no reason to stop")
+
+        runner.update(id) { $0.agents = [:] }
+        let noAgent = await round(6)
+        XCTAssertEqual(noAgent.stop, "No agent resolved for role reviewer, so round 6 was not reviewed.")
     }
 
     func testVerifyRunsLoopCommandsAndValidators() async throws {

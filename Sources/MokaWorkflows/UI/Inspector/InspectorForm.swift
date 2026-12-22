@@ -129,7 +129,7 @@ struct InspectorContext {
     }
 
     func stepper(_ name: String, range: ClosedRange<Int>, action: @escaping (Int) -> Void) -> NSStepper {
-        let stepper = NSStepper()
+        let stepper = FolioStepper()
         stepper.minValue = Double(range.lowerBound)
         stepper.maxValue = Double(range.upperBound)
         stepper.increment = 1
@@ -182,10 +182,8 @@ struct InspectorContext {
 
     private func configure(_ field: NSTextField, mono: Bool, placeholder: String?) {
         field.font = mono ? WF.mono(12.5) : WF.text(13)
-                field.placeholderString = placeholder
-        field.cell?.usesSingleLineMode = true
-        field.cell?.wraps = false
-        field.cell?.isScrollable = true
+        field.placeholderString = placeholder
+        OneLine.set(field)
         field.translatesAutoresizingMaskIntoConstraints = false
         field.setContentCompressionResistancePriority(.init(200), for: .horizontal)
     }

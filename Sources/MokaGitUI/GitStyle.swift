@@ -106,7 +106,8 @@ enum GitStyle {
         switch k {
         case .added, .copied: return "A"
         case .deleted: return "D"
-        case .modified, .renamed, .typeChanged: return "M"
+        case .renamed: return "R"
+        case .modified, .typeChanged: return "M"
         case .other: return "M"
         }
     }
@@ -131,50 +132,6 @@ enum GitStyle {
 }
 
 // MARK: - Shared views
-
-/// Panel-coloured row holding toolbar items (left) and trailing items (right); a hairline below when `border`.
-final class ToolbarRow: ThemedView {
-    private let hairline: Bool
-    init(left: [NSView], right: [NSView] = [], height: CGFloat = 36, border: Bool = false) {
-        hairline = border
-        super.init(frame: .zero)
-        let l = NSStackView(views: left), r = NSStackView(views: right)
-        for s in [l, r] { s.orientation = .horizontal; s.spacing = 2; s.alignment = .centerY; s.translatesAutoresizingMaskIntoConstraints = false; addSubview(s) }
-        r.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: height),
-            l.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            l.centerYAnchor.constraint(equalTo: centerYAnchor),
-            r.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            r.centerYAnchor.constraint(equalTo: centerYAnchor),
-            r.leadingAnchor.constraint(greaterThanOrEqualTo: l.trailingAnchor, constant: 8),
-        ])
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        guard hairline else { return }
-        ChromeTheme.current(for: self).hairline.setFill()
-        NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill(using: .sourceOver)
-    }
-}
-
-/// Plain clickable text ("Details…") in the accent colour.
-final class LinkButton: NSButton {
-    init(title: String, target: AnyObject?, action: Selector?) {
-        super.init(frame: .zero)
-        isBordered = false
-        self.title = title; self.target = target; self.action = action
-        translatesAutoresizingMaskIntoConstraints = false
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: UI.Font.ui(13), .foregroundColor: ChromeTheme.current(for: self).accent,
-            .underlineStyle: NSUnderlineStyle.single.rawValue])
-        super.draw(dirtyRect)
-    }
-}
 
 /// 1x16 vertical hairline used between toolbar groups.
 final class ToolbarSeparator: ThemedView {

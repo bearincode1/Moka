@@ -215,10 +215,10 @@ struct SettingsView: View {
             .accessibilityLabel("Settings categories")
             .frame(width: 216)   // fits "Language Servers" in the app's monospaced face
             .background(Color(nsColor: chrome.panel))
-            Rectangle().fill(Color(nsColor: chrome.border)).frame(width: 1)
+            Rectangle().fill(Color(nsColor: chrome.hairline)).frame(width: 1)
             VStack(alignment: .leading, spacing: 0) {
                 Text(destination.rawValue)
-                    .font(Font(DialogRoast.headingNSFont(dark: scheme == .dark, size: 22) ?? UI.Font.ui(18, .semibold)))
+                    .font(Font(DialogRoast.headingNSFont(dark: scheme == .dark, size: 20) ?? UI.Font.ui(18, .semibold)))
                     .foregroundStyle(Color(nsColor: chrome.text))
                     .padding(.horizontal, UI.Space.xl)
                     .padding(.top, UI.Space.l)
@@ -294,7 +294,7 @@ struct SettingsView: View {
                     HStack(alignment: .center, spacing: UI.Space.l) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.title).font(Font(UI.Font.ui(UI.Font.base, .medium)))
-                            Text(p.summary).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+                            Text(p.summary).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.secondaryText))
                                 .fixedSize(horizontal: false, vertical: true)
                             Text("Cost: \(p.cost)").font(Font(UI.Font.ui(10))).foregroundStyle(.tertiary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -316,11 +316,11 @@ struct SettingsView: View {
                 }
                 status(model.settings.phpServer.executable,
                        install: model.settings.phpServer == .intelephense ? "npm install -g intelephense" : "composer global require phpactor/phpactor")
-                SettingsRow("Intelephense licence key", caption: "Optional, enables premium features.") {
+                SettingsRow("Intelephense license key", caption: "Optional, enables premium features.") {
                     FieldText("Licence key", text: Binding(
                         get: { model.settings.intelephenseLicenceKey ?? "" },
                         set: { model.settings.intelephenseLicenceKey = $0.isEmpty ? nil : $0 }),
-                              label: "Intelephense licence key", secure: true)
+                              label: "Intelephense license key", secure: true)
                 }
                 status("php", install: "brew install php")
             }
@@ -353,13 +353,13 @@ struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             if model.installed[exe] != true {
                 Spacer(minLength: UI.Space.s)
-                Text(install).font(Font(UI.Font.monoUI(UI.Font.caption))).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(install).font(Font(UI.Font.monoUI(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.secondaryText)).textSelection(.enabled)
                 KitButton("Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(install, forType: .string)
                 }
             } else {
-                Text("installed").font(Font(UI.Font.ui(UI.Font.body))).foregroundStyle(.secondary)
+                Text("installed").font(Font(UI.Font.ui(UI.Font.body))).foregroundStyle(Color(nsColor: UI.secondaryText))
                 Spacer(minLength: 0)
             }
         }
@@ -430,7 +430,7 @@ struct AgentsSettingsView: View {
                 SettingsSwitch("Notify about agent sessions and recipe runs", isOn: $model.settings.agentNotifications)
                 SettingsSwitch("Resume interrupted sessions when a project opens", isOn: $model.settings.resumeAgentsOnOpen)
                 SettingsRow("Default finish action") {
-                    SettingsChoice(options: [("mr", "Open merge request"), ("merge", "Merge locally")],
+                    SettingsChoice(options: [("mr", "Open pull request"), ("merge", "Merge locally")],
                                    selection: $model.settings.defaultFinishAction, label: "Default finish action")
                 }
             }
@@ -439,7 +439,7 @@ struct AgentsSettingsView: View {
                 ForEach(model.settings.effectiveAgentProfiles) { p in
                     profileEditor(p)
                 }
-                KitButton("Reset to built-in profiles") { model.resetProfiles() }
+                KitButton("Reset to Built-in Profiles") { model.resetProfiles() }
                     .disabled(model.settings.agentProfiles == nil)
             }
         }
@@ -486,7 +486,7 @@ struct AgentsSettingsView: View {
                 if let r = results[p.id] {
                     Image(systemName: r == "OK" ? "checkmark.circle.fill" : "xmark.octagon.fill")
                         .foregroundStyle(r == "OK" ? Color(nsColor: UI.Status.success) : Color(nsColor: UI.Status.danger))
-                    Text(r).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    Text(r).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.secondaryText)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
             }
         }

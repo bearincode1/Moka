@@ -69,9 +69,9 @@ final class RolesSheetTests: XCTestCase {
         sheet.select("coder")
         XCTAssertFalse(sheet.isEnabled("name"), "built-in roles are read-only")
         XCTAssertFalse(sheet.isEnabled("instructions"))
-        XCTAssertEqual(sheet.actionTitles, ["Customize for project"])
+        XCTAssertEqual(sheet.actionTitles, ["Customize for Project"])
 
-        sheet.tap("Customize for project")
+        sheet.tap("Customize for Project")
 
         let builtIn = try XCTUnwrap(builtInRole("coder"))
         XCTAssertEqual(try savedRole("coder"), builtIn, "the project copy is the built-in role, same id")
@@ -82,7 +82,7 @@ final class RolesSheetTests: XCTestCase {
         XCTAssertTrue(sheet.rows.contains("Coder · coder · Project"))
         XCTAssertTrue(sheet.isEnabled("name"))
         XCTAssertTrue(sheet.isEnabled("instructions"))
-        XCTAssertEqual(sheet.actionTitles, ["Revert to built-in"])
+        XCTAssertEqual(sheet.actionTitles, ["Revert to Built-in"])
     }
 
     func testEditProjectRoleSaves() throws {
@@ -161,25 +161,25 @@ final class RolesSheetTests: XCTestCase {
         try writeProjectRole(coder)
         let sheet = sheet()
         sheet.select("coder")
-        XCTAssertEqual(sheet.actionTitles, ["Revert to built-in"])
+        XCTAssertEqual(sheet.actionTitles, ["Revert to Built-in"])
         var asked: [String] = []
         var answer = false
         sheet.confirm = { message, _, button, done in asked.append("\(message) [\(button)]"); done(answer) }
 
-        sheet.tap("Revert to built-in")
+        sheet.tap("Revert to Built-in")
         XCTAssertEqual(asked, ["Revert “coder” to the built-in role? [Revert]"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: rolesDir.appendingPathComponent("coder.role.json").path),
                       "cancelled: the copy stays")
 
         answer = true
-        sheet.tap("Revert to built-in")
+        sheet.tap("Revert to Built-in")
         XCTAssertFalse(FileManager.default.fileExists(atPath: rolesDir.appendingPathComponent("coder.role.json").path))
         XCTAssertEqual(library.roleScope("coder"), .builtIn)
         XCTAssertEqual(sheet.selectedRoleID, "coder")
         XCTAssertTrue(sheet.rows.contains("Coder · coder · Built-in"))
         XCTAssertEqual(sheet.text("instructions"), builtInRole("coder")?.instructions)
         XCTAssertFalse(sheet.isEnabled("instructions"))
-        XCTAssertEqual(sheet.actionTitles, ["Customize for project"])
+        XCTAssertEqual(sheet.actionTitles, ["Customize for Project"])
     }
 
     func testDeleteProjectRoleAsksFirst() throws {

@@ -78,6 +78,58 @@ final class SSHTunnel: @unchecked Sendable {
         return r == 0
     }
 
+    var isRunning: Bool { process.isRunning }
     func close() { if process.isRunning { process.terminate() } }
     deinit { close() }
+}
+
+/// One session's share of a tunnel. The tunnel closes with its last lease.
+final class TunnelLease: @unchecked Sendable {
+    let localPort: Int
+    private let release: @Sendable () -> Void
+    private let once = OnceFlag()
+    init(localPort: Int, release: @escaping @Sendable () -> Void) { self.localPort = localPort; self.release = release }
+    func close() { if once.claim() { release() } }
+    deinit { close() }
+}
+
+/// Shares one `ssh` process among all the sessions to the same server through the same host: every console has its own
+/// session, and an ssh login for each would be slow and may ask for a key again.
+actor TunnelPool {
+    static let shared = TunnelPool()
+
+    struct Key: Hashable { var ssh: SSHTunnelConfig; var host: String; var port: Int }
+    struct Tunnel: Sendable { var localPort: Int; var isRunning: @Sendable () -> Bool; var close: @Sendable () -> Void }
+
+    private final class Entry { let task: Task<Tunnel, Error>; var leases = 0; init(_ t: Task<Tunnel, Error>) { task = t } }
+    private var entries: [Key: Entry] = [:]
+    private let open: @Sendable (Key) async throws -> Tunnel
+
+    init(open: @escaping @Sendable (Key) async throws -> Tunnel = { key in
+        let t = try await SSHTunnel.open(key.ssh, remoteHost: key.host, remotePort: key.port)
+        return Tunnel(localPort: t.localPort, isRunning: { t.isRunning }, close: { t.close() })
+    }) { self.open = open }
+
+    func lease(_ key: Key) async throws -> TunnelLease {
+        if let e = entries[key], let t = try? await e.task.value, t.isRunning(), entries[key] === e { return lease(on: e, t, key) }
+        let open = self.open
+        let e: Entry
+        // Another caller may have started a fresh one while this one looked at the old.
+        if let current = entries[key], (try? await current.task.value)?.isRunning() == true, entries[key] === current { e = current }
+        else { e = Entry(Task { try await open(key) }); entries[key] = e }
+        do { return lease(on: e, try await e.task.value, key) }
+        catch { if entries[key] === e { entries[key] = nil }; throw error }
+    }
+
+    private func lease(on e: Entry, _ t: Tunnel, _ key: Key) -> TunnelLease {
+        e.leases += 1
+        return TunnelLease(localPort: t.localPort) { [weak self] in Task { await self?.release(e, t, key) } }
+    }
+
+    private func release(_ e: Entry, _ t: Tunnel, _ key: Key) {
+        e.leases -= 1
+        guard e.leases == 0 else { return }
+        if entries[key] === e { entries[key] = nil }
+        t.close()
+    }
 }

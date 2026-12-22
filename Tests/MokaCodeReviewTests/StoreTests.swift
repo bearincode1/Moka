@@ -85,4 +85,51 @@ final class StoreTests: XCTestCase {
         _ = ReviewGuidelines.load(from: url)
         XCTAssertTrue(ReviewGuidelines.defaultContent.contains("What to flag"))
     }
+
+    /// The file is written on first use, so an old default the user never touched would stay for ever.
+    func testAnUneditedOldDefaultIsReplaced() throws {
+        let url = URL(fileURLWithPath: dir + "/guidelines.md")
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let old = """
+        # AI Review Guidelines
+
+        Edit this file to customise how the AI reviewer behaves. The contents are sent with every review prompt.
+
+        ## Priorities
+
+        1. Be correct.
+        2. Be explicit about uncertainty — distinguish confirmed issues from suggestions, and label inferences as such.
+        3. Be efficient with the reader's time.
+        4. Preserve maintainability.
+        5. Avoid unnecessary risk.
+
+        ## What to flag
+
+        - **Bugs**: incorrect logic, off-by-one errors, wrong types, broken edge cases, race conditions, resource leaks.
+        - **Security**: injection, unsafe deserialization, missing authz, hard-coded secrets, unsafe defaults.
+        - **Correctness regressions**: behaviour changes that look unintentional, removed validation, weakened invariants.
+        - **API misuse**: wrong arguments, ignored return values, swallowed errors.
+        - **Concurrency**: data races, missing synchronisation, blocking on the main thread.
+        - **Tests**: missing coverage for the new behaviour, or tests that don't exercise what they claim to.
+
+        ## What NOT to flag
+
+        - Pure style preferences when the file is internally consistent.
+        - Hypothetical future requirements.
+        - Renamings or refactors not requested by the diff.
+        - Comments suggesting the author add comments.
+
+        ## Tone
+
+        - Write like a thoughtful colleague reviewing a teammate's work: clear, calm, constructive and specific.
+        - Start with the concrete observation, then explain the practical impact.
+        - Be candid about uncertainty. Say what would need checking rather than presenting an inference as fact.
+        - Keep one actionable concern per comment, with a respectful next step when one is clear.
+        """
+        try old.write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertEqual(ReviewGuidelines.load(from: url), ReviewGuidelines.defaultContent)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), ReviewGuidelines.defaultContent)
+        try (old + "\n- Mine.").write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertTrue(ReviewGuidelines.load(from: url).hasSuffix("- Mine."), "an edited one is the user's")
+    }
 }

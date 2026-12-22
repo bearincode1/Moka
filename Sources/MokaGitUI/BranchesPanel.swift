@@ -226,19 +226,8 @@ final class BranchCell: NSTableCellView {
     }
 
     private func showCompare(title: String, text: String) {
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 480),
-                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        win.title = title
-        win.isReleasedWhenClosed = false
-        let tv = NSTextView()
-        tv.isEditable = false
-        tv.font = UI.Font.monoUI(UI.Font.body)
-        tv.string = text
-        tv.textContainerInset = NSSize(width: 8, height: 8)
-        tv.autoresizingMask = [.width]
-        let sc = GitKit.scroll(tv)
-        sc.drawsBackground = true
-        win.contentView = sc
+        compareWindows.removeAll { !$0.isVisible && !$0.isMiniaturized }   // closed ones are not kept
+        let win = ReadingWindow(title: title, text: text, font: UI.Font.monoUI(UI.Font.body), size: NSSize(width: 760, height: 480))
         win.center()
         win.makeKeyAndOrderFront(nil)
         compareWindows.append(win)

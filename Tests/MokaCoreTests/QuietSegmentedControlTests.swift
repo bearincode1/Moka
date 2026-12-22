@@ -101,4 +101,16 @@ import AppKit
             }
         }
     }
+
+    func testALongTitleTakesRoomFromTheShortOnesWhenNarrow() {
+        let c = QuietSegmentedControl(titles: ["Open", "Mine", "Requested", "Closed"])
+        c.frame = NSRect(x: 0, y: 0, width: 600, height: 30)
+        XCTAssertEqual(c.segmentRect(0).width, c.segmentRect(2).width, accuracy: 0.5, "all alike while there is room")
+        c.frame.size.width = 290
+        let text = ("Requested" as NSString).size(withAttributes: [.font: UI.Font.ui(13, .medium)]).width
+        XCTAssertGreaterThanOrEqual(c.segmentRect(2).width, text + 4)
+        XCTAssertLessThan(c.segmentRect(0).width, c.segmentRect(2).width)
+        XCTAssertEqual(c.segmentRect(3).maxX, 290 - 3, accuracy: 0.5)
+        for i in 0..<4 { XCTAssertEqual(c.segment(at: NSPoint(x: c.segmentRect(i).midX, y: 15)), i) }
+    }
 }

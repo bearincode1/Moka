@@ -117,7 +117,7 @@ extension FrameworkNavigator {
     // MARK: Migrations
 
     func migrationColumns() -> [String: [MigrationColumn]] {
-        lock.lock(); if let r = _migrations { lock.unlock(); return r }; lock.unlock()
+        lock.lock(); if let r = _migrations { lock.unlock(); return r }; let started = generation; lock.unlock()
         var tables: [String: [MigrationColumn]] = [:]
         let createRe = rx(#"Schema::(create|table)\s*\(\s*(['"])(\w+)\2\s*,\s*(?:static\s+)?(function|fn)\b"#)
         let dropRe = rx(#"Schema::dropIfExists\s*\(\s*['"](\w+)['"]"#)
@@ -204,7 +204,7 @@ extension FrameworkNavigator {
                 tables[table] = cols
             }
         }
-        lock.lock(); _migrations = tables; lock.unlock()
+        lock.lock(); if started == generation { _migrations = tables }; lock.unlock()
         return tables
     }
 

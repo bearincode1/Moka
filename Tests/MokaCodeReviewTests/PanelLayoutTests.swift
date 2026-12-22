@@ -17,10 +17,10 @@ final class PanelLayoutTests: XCTestCase {
                                        storeDirectory: URL(fileURLWithPath: dir + "/store"))
             window.contentView = view
             for _ in 0..<15 { view.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 100_000_000) }
-            let split = try XCTUnwrap(view.subviews.compactMap { $0 as? NSSplitView }.first)
-            let (a, b) = (split.arrangedSubviews[0].frame, split.arrangedSubviews[1].frame)
+            let split = try XCTUnwrap(view.subviews.compactMap { $0 as? PaneSplitView }.first)
+            let (a, b) = (try XCTUnwrap(split.first).frame, try XCTUnwrap(split.second).frame)
             XCTAssertFalse(a.intersects(b), "\(name): list \(a) overlaps details \(b)")
-            XCTAssertEqual(split.isVertical, w >= 760, name)
+            XCTAssertEqual(split.sideBySide, w >= 760, name)
             XCTAssertLessThanOrEqual(max(a.maxX, b.maxX), w + 0.5, name)
             if let out = ProcessInfo.processInfo.environment["MOKA_SNAPSHOT_DIR"],
                let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {

@@ -71,4 +71,63 @@ final class CloneEditorTests: XCTestCase {
         XCTAssertEqual(p.text, "<?php\n")
         XCTAssertEqual(c.lineTable.lineCount, 2)
     }
+
+    /// A second view colours its text from the start, not only once something is typed in it.
+    func testASecondViewIsHighlightedWithoutAnEdit() throws {
+        let p = CodeEditorView(language: .swift, settings: AppSettings())
+        p.text = "import AppKit\n\npublic enum UI {\n    static let size = 11\n}\n"
+        let c = CodeEditorView(cloneOf: p)
+        c.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
+        c.layoutSubtreeIfNeeded()
+        c.refreshVisibleHighlight()
+        func ink(_ e: CodeEditorView) -> NSColor? {
+            e.editorTextView.layoutManager?.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil) as? NSColor
+        }
+        p.refreshVisibleHighlight()
+        XCTAssertNotNil(ink(p))
+        XCTAssertEqual(ink(c), ink(p))
+    }
+
+    /// A restored tab gets its caret before the editor has a size: the line must not end up cut at the top edge.
+    func testACaretSetBeforeTheEditorHasASizeIsShownWhole() {
+        for line in [0, 200] {
+            let e = CodeEditorView(language: .swift, settings: AppSettings())
+            e.text = (0..<400).map { "let a\($0) = 1" }.joined(separator: "\n")
+            e.revealOffset(e.lineTable.offset(line: line, character: 0))
+            e.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
+            e.layoutSubtreeIfNeeded()
+            let visible = e.editorTextView.visibleRect
+            if line == 0 { XCTAssertEqual(visible.minY, 0) }
+            let caret = e.editorTextView.layoutManager!.boundingRect(forGlyphRange: NSRange(location: e.selectedRange.location, length: 1), in: e.editorTextView.textContainer!)
+            if line > 0 { XCTAssertEqual(caret.midY + e.editorTextView.textContainerOrigin.y, visible.midY, accuracy: 2, "in the middle") }
+        }
+    }
+
+    /// The first view of the file may be in a tab that is not showing: no change of theme reaches it there.
+    func testASecondViewTakesTheNewThemeWhileTheFirstIsOutOfSight() {
+        let first = CodeEditorView(language: .swift, settings: AppSettings())
+        first.text = "value {}\n"
+        let second = CodeEditorView(cloneOf: first)
+        let other = EditorTheme.current(for: NSAppearance(named: first.theme.isDark ? .aqua : .darkAqua)!)
+        XCTAssertNotEqual(other.foreground, first.theme.foreground)
+        second.applyTheme(other)
+        XCTAssertEqual(second.textView.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, other.foreground)
+    }
+
+    /// A large file's fold regions are worked out in the background after a pause, and match what a fresh editor finds.
+    func testLargeFilesFindTheirRegionsAgainAfterAnEdit() async throws {
+        let e = CodeEditorView(language: .php, settings: AppSettings())
+        let unit = "function f() {\n    if (1) {\n        return 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';\n    }\n}\n"
+        e.text = "<?php\n" + String(repeating: unit, count: 4_000)
+        XCTAssertGreaterThan((e.text as NSString).length, CodeEditorView.backgroundRegionsLength)
+        let before = e.foldRegions().count
+        e.textView.setSelectedRange(NSRange(location: 6, length: 0))
+        e.textView.insertText("function first() {\n    return 2;\n}\n", replacementRange: NSRange(location: 6, length: 0))
+        let waited = ContinuousClock.now
+        while e.foldRegions().count != before + 1, ContinuousClock.now - waited < .seconds(10) { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(e.foldRegions().count, before + 1)
+        let fresh = CodeEditorView(language: .php, settings: AppSettings())
+        fresh.text = e.text
+        XCTAssertEqual(e.foldRegions().map(\.start), fresh.foldRegions().map(\.start))
+    }
 }

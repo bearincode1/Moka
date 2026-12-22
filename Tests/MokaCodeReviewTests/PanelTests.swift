@@ -2,6 +2,8 @@ import XCTest
 import AppKit
 import MokaAgents
 import MokaCore
+import MokaGit
+import MokaGitUI
 import MokaReview
 @testable import MokaCodeReview
 
@@ -165,18 +167,6 @@ final class PanelTests: XCTestCase {
         p.reviewLevel = .thorough
         guard case .choice(_, _, let selected2) = p.levelField().kind else { return XCTFail() }
         XCTAssertEqual(selected2, 2)
-    }
-
-    func testScoreCellShowsTheScoreOnlyForReviewedRequests() {
-        XCTAssertEqual(CodeReviewPanel.scoreCell(scorecard: nil).string, "")
-        XCTAssertEqual(CodeReviewPanel.scoreCell(scorecard: nil, running: true).string, "  …  ")
-        let card = ReviewScorecardBuilder.build(findings: [], summary: ReviewSummary(),
-                                                coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
-                                                stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),
-                                                ciStatus: "success")
-        XCTAssertEqual(CodeReviewPanel.scoreCell(scorecard: card).string, "  100  ")
-        let unscored = ReviewScorecardBuilder.build(findings: [], summary: nil, coverage: nil, stats: nil, ciStatus: nil)
-        XCTAssertEqual(CodeReviewPanel.scoreCell(scorecard: unscored).string, "–")
     }
 
 
@@ -401,11 +391,109 @@ final class PanelTests: XCTestCase {
         XCTAssertNil(view.focusedItemID)
     }
 
+    private func settled(_ view: ReviewChangesListView, on path: String) async throws {
+        for _ in 0..<100 where view.diffForTesting.headerPathForTesting != path || view.diffHiddenForTesting {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(view.diffForTesting.headerPathForTesting, path)
+        await view.diffForTesting.settleForTesting()
+    }
+
+    /// F7 runs through the whole request: past the last change of a file comes the next file, and back.
+    func testSteppingPastTheLastChangeGoesToTheNextFile() async throws {
+        let view = navView(findings: [navFinding("f", "src/b.php", 1)], comments: [])
+        view.select(0)
+        try await settled(view, on: "src/a.php")
+        view.diffForTesting.nextChange()
+        XCTAssertEqual(view.selectedIndex, 1)
+        try await settled(view, on: "src/b.php")
+        XCTAssertEqual(view.diffForTesting.status, "Change 1 of 1")
+        XCTAssertNil(view.lastRevealedLineForTesting, "at the change, not at the finding")
+        view.diffForTesting.previousChange()
+        XCTAssertEqual(view.selectedIndex, 0)
+    }
+
+    func testTheChangesListTellsRenamesAndTicksOffWhatWasViewed() {
+        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        view.loadContents = { _ in ("a\n", "b\n") }
+        func file(_ section: String) -> ReviewDiffFile {
+            ReviewDiffFile(oldPath: "old.php", newPath: "src/new.php", hunks: [], additions: 2, deletions: 1, isNew: false, isDeleted: false,
+                           isRenamed: true, isBinary: false, section: section)
+        }
+        view.update(diff: ReviewDiff(files: [file("1")]), findings: [], message: nil)
+        XCTAssertEqual(view.fileTextForTesting, ["R new.php  src +2 −1"])
+        view.setViewedForTesting(0, true)
+        XCTAssertEqual(view.viewedForTesting, ["src/new.php"])
+        view.update(diff: ReviewDiff(files: [file("1")]), findings: [navFinding("f", "src/new.php", 1)], message: nil)
+        XCTAssertEqual(view.viewedForTesting, ["src/new.php"], "a new finding does not change the file")
+        view.update(diff: ReviewDiff(files: [file("2")]), findings: [], message: nil)
+        XCTAssertEqual(view.viewedForTesting, [], "the file changed since")
+    }
+
+    func testAFileWithNothingToCompareSaysWhy() async throws {
+        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        view.loadContents = { $0.path == "src/a.php" ? nil : ("a\n", "\0") }
+        view.update(diff: ReviewDiffParser.parse(Self.twoFileDiff), findings: [], message: nil)
+        for _ in 0..<100 where view.messageForTesting != UncomparedFile.unreadable.message { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(view.messageForTesting, UncomparedFile.unreadable.message)
+        view.select(1)
+        for _ in 0..<100 where view.messageForTesting != UncomparedFile.binary.message { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(view.messageForTesting, UncomparedFile.binary.message)
+    }
+
+    func testOpeningAFileGoesToWhereTheReaderIs() async throws {
+        let view = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        let old = (1...40).map { "line \($0)\n" }.joined()
+        view.loadContents = { _ in (old, old.replacingOccurrences(of: "line 5\n", with: "five\n").replacingOccurrences(of: "line 30\n", with: "thirty\n")) }
+        var opened: [String] = []
+        view.onOpenFile = { opened.append("\($0):\($1)") }
+        view.update(diff: ReviewDiffParser.parse(Self.twoFileDiff), findings: [], message: nil)
+        view.layoutSubtreeIfNeeded()
+        try await settled(view, on: "src/a.php")
+        view.diffForTesting.nextChange()
+        view.openFile(0)
+        view.openFile(1)
+        XCTAssertEqual(opened, ["src/a.php:30", "src/b.php:2"], "a file that is not on show opens at its first change")
+    }
+
+    /// The findings under the diff keep the height the user gave them, whatever the file has.
+    func testTheFindingsPaneIsDividedByTheUser() async throws {
+        let key = "Moka.reviewNotesHeight"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let view = navView(findings: [navFinding("f", "src/b.php", 2)], comments: [])
+        XCTAssertTrue(view.notesSplit.isDivided)
+        view.notesSplit.moveDivider(toFirstLength: 200)
+        view.focusNext()
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.notesSplit.firstLength, 200)
+        view.select(0)
+        XCTAssertFalse(view.notesSplit.isDivided, "a file with nothing to read gives its room to the diff")
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.diffForTesting.frame.height, 500, "all of it")
+        view.select(1)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.notesSplit.firstLength, 200)
+    }
+
+    func testASnippetShowsTheFindingsOwnCode() throws {
+        let file = ReviewDiffFile(path: "a.php", old: "one\ntwo\nthree\n", new: "one\nthree\nfour\n")
+        XCTAssertEqual([file.additions, file.deletions], [1, 1])
+        XCTAssertEqual(file.hunks.first?.lines.map(\.kind), [.context, .deletion, .context, .addition])
+        var finding = navFinding("f", "a.php", 3)
+        finding.lineText = "four"
+        XCTAssertEqual(CodeSnippetView.lines(in: file, for: finding).filter(\.target).map(\.text), ["four"])
+        finding.lineText = "something else"
+        XCTAssertEqual(CodeSnippetView.lines(in: file, for: finding), [], "the file changed since the review")
+        finding.oldLine = 2; finding.lineText = "two"
+        XCTAssertEqual(CodeSnippetView.lines(in: file, for: finding).filter(\.target).map(\.text), ["two"], "removed code, on the old side")
+    }
+
     func testTabContentFillsTheDetailPane() throws {
         let p = panel()
-        let split = try XCTUnwrap(p.subviews.compactMap { $0 as? NSSplitView }.first)
+        let split = try XCTUnwrap(p.subviews.compactMap { $0 as? PaneSplitView }.first)
         // The detail stack sits on its rounded surface.
-        let right = try XCTUnwrap(split.arrangedSubviews.last?.subviews.compactMap { $0 as? NSStackView }.first)
+        let right = try XCTUnwrap(split.second?.subviews.compactMap { $0 as? NSStackView }.first)
         let diffView = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? ReviewChangesListView }.first)
         let overview = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? ReviewOverviewView }.first)
         p.layoutSubtreeIfNeeded()
@@ -419,7 +507,7 @@ final class PanelTests: XCTestCase {
 
         p.selectTab(2)
         p.layoutSubtreeIfNeeded()
-        let discussion = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? NSSplitView }.first)
+        let discussion = try XCTUnwrap(right.arrangedSubviews.compactMap { $0 as? PaneSplitView }.first)
         XCTAssertFalse(discussion.isHidden, "the Discussion tab stayed hidden")
         XCTAssertTrue(diffView.isHidden)
         XCTAssertGreaterThan(discussion.frame.height, 100, "the Discussion tab collapsed")

@@ -63,7 +63,7 @@ extension ProjectWindowController {
                 if st.behind > 0 { detail.append("↓\(st.behind)") }
             }
             let running = terminalPanel.runningCount(for: wt.path)
-            if running > 0 { detail.append("▶ \(running) terminal\(running == 1 ? "" : "s")") }
+            if running > 0 { detail.append("\(running) terminal\(running == 1 ? "" : "s")") }
             let dirtyTabs = contexts[wt.path]?.documents.filter(\.isDirty).count ?? 0
             if dirtyTabs > 0 { detail.append("\(dirtyTabs) unsaved") }
             if wt.isMain { detail.append("main checkout") }
@@ -77,7 +77,7 @@ extension ProjectWindowController {
             let title = NSMutableAttributedString(string: wt.displayName, attributes: [.font: UI.Font.ui(13)])
             if !detail.isEmpty {
                 title.append(NSAttributedString(string: "   " + detail.joined(separator: " · "),
-                                                attributes: [.font: UI.Font.ui(11), .foregroundColor: NSColor.secondaryLabelColor]))
+                                                attributes: [.font: UI.Font.ui(11), .foregroundColor: UI.secondaryText]))
             }
             item.attributedTitle = title
             item.toolTip = wt.path
@@ -165,7 +165,7 @@ extension ProjectWindowController {
             } catch {
                 statusBar.setBusy(false)
                 statusBar.progress.stringValue = ""
-                NSAlert(error: error).runModal()
+                NSAlert(error: error).runInStyle()
             }
         }
     }
@@ -179,9 +179,9 @@ extension ProjectWindowController {
         if dirty { info += "\n\n⚠︎ It has \(status!.changedCount) uncommitted change(s), which will be lost." }
         a.informativeText = info
         a.alertStyle = dirty ? .critical : .warning
-        a.addButton(withTitle: dirty ? "Remove Anyway" : "Remove")
+        a.addButton(withTitle: dirty ? "Remove Anyway" : "Remove").hasDestructiveAction = true
         a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard a.runInStyle() == .alertFirstButtonReturn else { return }
         if let ctx = contexts[wt.path] {
             guard confirmClose(ctx.documents) else { return }
             Task { await ctx.shutdown() }
@@ -196,7 +196,7 @@ extension ProjectWindowController {
                 state.worktrees[wt.path] = nil
                 scheduleStateSave()
             } catch {
-                NSAlert(error: error).runModal()
+                NSAlert(error: error).runInStyle()
             }
         }
     }
@@ -205,7 +205,7 @@ extension ProjectWindowController {
         guard current.activeDocument != nil else { return }
         let others = worktrees.filter { $0.path != current.path && !$0.isBare }
         guard !others.isEmpty else { NSSound.beep(); return }
-        palette.showList(over: window, title: "Compare current file with worktree", items: others.map { wt in
+        palette.showList(over: window, title: "Compare Current File with Worktree", items: others.map { wt in
             PaletteItem(title: wt.displayName, subtitle: wt.path, icon: "arrow.left.arrow.right") { [weak self] in
                 self?.compareActiveFile(with: wt)
             }

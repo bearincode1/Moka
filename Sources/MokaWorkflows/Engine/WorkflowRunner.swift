@@ -207,7 +207,7 @@ public final class WorkflowRunner {
     func contextPaths(_ run: WorkflowRun, step: StepNode, artifacts: [String]? = nil) async -> [String] {
         var paths: [String] = []
         if let worktree = run.worktree {
-            paths = await git.changedFiles(base: run.baseCommit, worktree: worktree).map(\.path)
+            paths = await git.changedFiles(base: run.baseCommit, worktree: worktree).flatMap { [$0.path] + [$0.oldPath].compactMap { $0 } }
         }
         let declared = artifacts ?? step.artifacts.keys.sorted().compactMap { run.artifacts[$0] }
         for p in declared where !paths.contains(p) { paths.append(p) }
@@ -473,17 +473,21 @@ public final class WorkflowRunner {
         return e
     }
 
-    /// At a review with nothing to review (see `canResolveReview`): marks it done with no verdict and goes on. Returns
-    /// whether the review was skipped.
+    /// At a review that waits for the user (see `canResolveReview`): goes on without reviewing (again). A review with
+    /// nothing to review ends with no verdict; an incomplete one ends approved, on the user's word. Returns whether it
+    /// was taken.
     @discardableResult
     public func skip(_ id: UUID, key: String) -> Bool {
         guard let e = waitingReview(id, key: key) else { return false }
         let t = now()
-        update(id, event: ("└ \(e.nodeID) skipped", "ok")) { r in
+        let approved = e.needs == .reviewIncomplete
+        let event = approved ? "└ \(e.nodeID) approved by you without a complete review" : "└ \(e.nodeID) skipped"
+        update(id, event: (event, approved ? "warn" : "ok")) { r in
             r.executions[key]?.state = .done
             r.executions[key]?.needs = nil
-            r.executions[key]?.verdict = nil
-            r.executions[key]?.hasOutput = false
+            r.executions[key]?.error = nil
+            r.executions[key]?.verdict = approved ? .approved : nil
+            if !approved { r.executions[key]?.hasOutput = false }
             r.executions[key]?.endedAt = t
             r.latest[e.nodeID] = key
             r.status = .running
@@ -492,7 +496,7 @@ public final class WorkflowRunner {
         return true
     }
 
-    /// At a review with nothing to review (see `canResolveReview`), once the user had the coder make the change in its
+    /// At a review that waits for the user (see `canResolveReview`), once they had the coder change the work in its
     /// session: runs the review again. Returns whether it was taken.
     @discardableResult
     public func reviewAgain(_ id: UUID, key: String) -> Bool {
@@ -500,6 +504,7 @@ public final class WorkflowRunner {
         update(id, event: ("↻ \(e.nodeID) reviewing again", "info")) { r in
             r.executions[key]?.state = .pending
             r.executions[key]?.needs = nil
+            r.executions[key]?.error = nil
             r.executions[key]?.endedAt = nil
             r.status = .running
         }
@@ -507,13 +512,16 @@ public final class WorkflowRunner {
         return true
     }
 
-    /// Whether the user can skip or repeat the review now: it has nothing to review and the run's walker has ended. A
+    /// What a review asks the user: whether to go on with nothing reviewed, or with only a part.
+    static let reviewChoices: Set<NeedsUserReason> = [.nothingToReview, .reviewIncomplete]
+
+    /// Whether the user can skip or repeat the review now: it waits for that choice and the run's walker has ended. A
     /// review in a parallel branch waits for its sibling branches to settle first.
     public func canResolveReview(_ id: UUID, key: String) -> Bool { waitingReview(id, key: key) != nil }
 
     private func waitingReview(_ id: UUID, key: String) -> NodeExecution? {
-        guard walkers[id] == nil, let e = run(id)?.executions[key], e.state == .needsUser, e.needs == .nothingToReview
-        else { return nil }
+        guard walkers[id] == nil, let e = run(id)?.executions[key], e.state == .needsUser,
+              let needs = e.needs, Self.reviewChoices.contains(needs) else { return nil }
         return e
     }
 
@@ -760,10 +768,10 @@ public final class WorkflowRunner {
                                      where filter: (String) -> Bool = { _ in true }) {
         for (key, e) in r.executions where busy.contains(e.state) && filter(key) {
             r.executions[key]?.state = state
-            // A repeat at its cap stays there, a step waiting for answers and a review with nothing to review keep
+            // A repeat at its cap stays there, a step waiting for answers and a review waiting for a choice keep
             // waiting: the next walk returns to the cap instead of running another pass, to the questions instead of
             // running the step again, to the choice instead of reviewing again.
-            if ![.loopCap, .questions, .nothingToReview].contains(e.needs) { r.executions[key]?.needs = nil }
+            if ![.loopCap, .questions, .nothingToReview, .reviewIncomplete].contains(e.needs) { r.executions[key]?.needs = nil }
             r.executions[key]?.endedAt = t
         }
     }

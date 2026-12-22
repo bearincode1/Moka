@@ -297,7 +297,35 @@ final class ToolDock: ThemedView {
     private lazy var headerHeight = header.heightAnchor.constraint(equalToConstant: anchor == .left ? 36 : UI.Control.header)
     /// Tools that draw their own Folio header (the terminal's Terminal / Tests / Problems tabs): the dock's title steps aside.
     static let ownHeaderTools: Set<StatusBar.Tool> = [.terminal]
+    /// The tools that share the terminal's tabs at the bottom, in the tabs' order: going from one to another keeps the
+    /// tabs where they are, instead of leaving a title with no way back.
+    static let tabbedTools: [StatusBar.Tool] = [.terminal, .tests, .problems]
+    /// A tab of `tabbedTools` was picked.
+    var onSelectTool: ((StatusBar.Tool) -> Void)?
+    private lazy var tabs: FolioTabStrip = {
+        let strip = FolioTabStrip(titles: Self.tabbedTools.map(\.rawValue), trailing: [hideButton()])
+        strip.fill = { $0.editor }
+        strip.hairlineEdge = .top
+        strip.onSelect = { [weak self] i in
+            guard let self else { return }
+            if let shown = self.tool.flatMap(Self.tabbedTools.firstIndex) { strip.select(shown, notify: false) }
+            self.onSelectTool?(Self.tabbedTools[i])
+        }
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(strip)
+        NSLayoutConstraint.activate([
+            strip.leadingAnchor.constraint(equalTo: header.leadingAnchor), strip.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            strip.topAnchor.constraint(equalTo: header.topAnchor),
+        ])
+        return strip
+    }()
+    private var showsTabs = false
     var headerHiddenForTesting: Bool { header.isHidden }
+    var tabsForTesting: FolioTabStrip? { showsTabs ? tabs : nil }
+
+    private func hideButton() -> FolioIconButton {
+        FolioIconButton(symbol: "minus", tip: "Hide (⇧⎋)", target: self, action: #selector(hideTapped))
+    }
 
     init(anchor: ToolAnchor) {
         self.anchor = anchor
@@ -315,13 +343,7 @@ final class ToolDock: ThemedView {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(titleLabel)
         if anchor != .left {
-            let image = NSImage(systemSymbolName: "minus", accessibilityDescription: "Hide")!
-                .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))!
-            let hide = NSButton(image: image, target: self, action: #selector(hideTapped))
-            hide.isBordered = false
-            hide.toolTip = "Hide (⇧⎋)"
-            hide.contentTintColor = .secondaryLabelColor
-            hide.translatesAutoresizingMaskIntoConstraints = false
+            let hide = hideButton()
             header.addSubview(hide)
             NSLayoutConstraint.activate([
                 hide.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -10),
@@ -360,7 +382,9 @@ final class ToolDock: ThemedView {
     /// The tool window's title: the heading face under a Roast theme (like the Project tree's), semibold UI font otherwise.
     private func refreshRoastHeader() {
         titleLabel.font = UI.Font.heading(anchor == .left ? 19 : 17)
-        titleLabel.textColor = ChromeTheme.current(for: self).text
+        titleLabel.textColor = UI.text
+        // At the bottom the title takes the place of the Terminal, Tests and Problems tabs: the same ground.
+        if anchor == .bottom { header.fill = { $0.editor } }
     }
 
     /// Installs the project header above the title and the footer below the content (Folio II navigation panel).
@@ -387,7 +411,10 @@ final class ToolDock: ThemedView {
         titleLabel.stringValue = tool.rawValue
         let own = Self.ownHeaderTools.contains(tool)
         header.isHidden = own
-        headerHeight.constant = own ? 0 : (anchor == .left ? 36 : UI.Control.header)
+        showsTabs = anchor == .bottom && !own && Self.tabbedTools.contains(tool)
+        if showsTabs, let i = Self.tabbedTools.firstIndex(of: tool) { tabs.select(i, notify: false) }
+        for v in header.subviews { v.isHidden = (v is FolioTabStrip) != showsTabs }
+        headerHeight.constant = own ? 0 : showsTabs ? FolioTool.tabHeaderHeight : (anchor == .left ? 36 : UI.Control.header)
         if view.superview !== content {
             content.subviews.forEach { $0.removeFromSuperview() }
             view.translatesAutoresizingMaskIntoConstraints = false

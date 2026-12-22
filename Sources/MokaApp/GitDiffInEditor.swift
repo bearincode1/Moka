@@ -20,10 +20,16 @@ extension ProjectWindowController {
         syncReviewCompare()
     }
 
+    /// The files or HEAD changed: the diff on show compares them as they are now.
+    func refreshGitDiff() {
+        guard let gitDiffPreview else { return }
+        Task { await gitDiffPreview.refresh() }
+    }
+
     private func makeGitDiffPreview() -> GitDiffPreview {
         let preview = GitDiffPreview(settings: settings)
         preview.onClose = { [weak self] in self?.closeGitDiff() }
-        preview.onOpenFile = { [weak self] path in self?.openFile(path) }
+        preview.onOpenFile = { [weak self] path, line in self?.openFile(path, line: line - 1) }
         return preview
     }
 }

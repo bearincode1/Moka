@@ -1,7 +1,7 @@
 import AppKit
 
 /// The Folio II segmented control: a `fill` track (radius 10) with the selected segment on raised `document` paper
-/// plus a 1-px `hairline`. Wired like `FlatTabBar` (`onSelect`, `select(_:notify:)`) and also sends its
+/// plus a 1-px `hairline`. Wired like `FolioTabStrip` (`onSelect`, `select(_:notify:)`) and also sends its
 /// target/action. A radio group for accessibility; Left/Right arrows move the selection when it has keyboard focus.
 /// Built from `symbols`, the segments show an SF Symbol each; their labels become tooltips and accessibility names.
 @MainActor public final class QuietSegmentedControl: NSControl, NSViewToolTipOwner {
@@ -71,21 +71,36 @@ import AppKit
     /// The segment under `p` (in this view's coordinates), nil outside the track.
     public func segment(at p: NSPoint) -> Int? {
         guard !titles.isEmpty, bounds.contains(p) else { return nil }
-        let w = bounds.width / CGFloat(titles.count)
-        return min(titles.count - 1, Int(p.x / w))
+        var end: CGFloat = 0
+        for (i, w) in segmentWidths.enumerated() {
+            end += w
+            if p.x < end { return i }
+        }
+        return titles.count - 1
     }
 
-    private func segmentRect(_ i: Int) -> NSRect {
-        let w = bounds.width / CGFloat(titles.count)
-        return NSRect(x: CGFloat(i) * w, y: 0, width: w, height: bounds.height).insetBy(dx: Self.inset, dy: Self.inset)
+    /// Equal segments while every title fits in one. In less room, what is left after the titles is shared equally, so a
+    /// long title is not cut while a short one has room to spare.
+    private var segmentWidths: [CGFloat] {
+        let n = CGFloat(titles.count)
+        guard symbols == nil, bounds.width < intrinsicContentSize.width else { return titles.map { _ in bounds.width / n } }
+        let texts = titles.map(titleWidth)
+        let spare = bounds.width - texts.reduce(0, +)
+        return spare >= 0 ? texts.map { $0 + spare / n } : texts.map { $0 / texts.reduce(0, +) * bounds.width }
+    }
+
+    func segmentRect(_ i: Int) -> NSRect {
+        let widths = segmentWidths
+        return NSRect(x: widths[..<i].reduce(0, +), y: 0, width: widths[i], height: bounds.height).insetBy(dx: Self.inset, dy: Self.inset)
     }
 
     // MARK: Size
 
     private var segmentFont: NSFont { UI.Font.ui(13, .medium) }
+    private func titleWidth(_ title: String) -> CGFloat { (title as NSString).size(withAttributes: [.font: segmentFont]).width }
     public override var intrinsicContentSize: NSSize {
         if symbols != nil { return NSSize(width: Self.symbolSegmentWidth * CGFloat(titles.count) + Self.inset * 2, height: Self.height) }
-        let widest = titles.map { ($0 as NSString).size(withAttributes: [.font: segmentFont]).width }.max() ?? 0
+        let widest = titles.map(titleWidth).max() ?? 0
         return NSSize(width: (ceil(widest) + 20) * CGFloat(titles.count) + Self.inset * 2, height: Self.height)
     }
     public override var isFlipped: Bool { true }

@@ -88,9 +88,12 @@ public enum Shell {
     nonisolated(unsafe) private static var xcrunCache: [String: String] = [:]
 
     /// Runs `executable` (name or absolute path) with arguments and returns its output.
+    ///
+    /// `stopsOnCancel` ends the program when the task is cancelled: for a search or an analysis nobody waits for any
+    /// more, never for one that changes something. `outputLimit` ends it once it has printed that many bytes.
     @discardableResult
-    public static func run(_ executable: String, _ args: [String], cwd: String? = nil,
-                           stdin: String? = nil) async throws -> ShellResult {
+    public static func run(_ executable: String, _ args: [String], cwd: String? = nil, stdin: String? = nil,
+                           stopsOnCancel: Bool = false, outputLimit: Int = .max) async throws -> ShellResult {
         guard let exe = which(executable) else { throw ShellError.launchFailed("\(executable) not found on PATH") }
         // NSTask raises an Objective-C exception, which Swift cannot catch (the app aborts), for more than 4096 arguments
         // ("too many arguments … limit is 4096"), and posix_spawn fails past ARG_MAX. Refuse such a command line here
@@ -107,7 +110,8 @@ public enum Shell {
                 throw ShellError.launchFailed("\(executable): the folder \(cwd) does not exist")
             }
         }
-        return try await withCheckedThrowingContinuation { cont in
+        let running = RunningProcess()
+        return try await withTaskCancellationHandler { try await withCheckedThrowingContinuation { cont in
             let p = Process()
             p.executableURL = URL(fileURLWithPath: exe)
             p.arguments = args
@@ -124,7 +128,17 @@ public enum Shell {
             let group = DispatchGroup()
             let outBox = DataBox(), errBox = DataBox()
             group.enter()
-            DispatchQueue.global().async { outBox.data = out.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+            DispatchQueue.global().async {
+                let handle = out.fileHandleForReading
+                if outputLimit == .max { outBox.data = handle.readDataToEndOfFile() }
+                else {
+                    while let part = try? handle.read(upToCount: 1 << 16), !part.isEmpty {
+                        outBox.data.append(part)
+                        if outBox.data.count >= outputLimit { running.stop(); break }
+                    }
+                }
+                group.leave()
+            }
             group.enter()
             DispatchQueue.global().async { errBox.data = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
             p.terminationHandler = { proc in
@@ -136,12 +150,13 @@ public enum Shell {
             }
             do {
                 try p.run()
+                running.started(p)
                 if let stdin { try? inPipe.fileHandleForWriting.write(contentsOf: Data(stdin.utf8)) }   // throws, unlike write(_:)
                 try? inPipe.fileHandleForWriting.close()
             } catch {
                 cont.resume(throwing: ShellError.launchFailed(error.localizedDescription))
             }
-        }
+        } } onCancel: { if stopsOnCancel { running.stop() } }
     }
 
     /// NSTask's own cap on the argument count (the executable path included).
@@ -160,3 +175,22 @@ public enum Shell {
 }
 
 private final class DataBox: @unchecked Sendable { var data = Data() }
+
+/// A program that can be told to stop from any thread, also before it has started.
+private final class RunningProcess: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var stopped = false
+
+    func started(_ p: Process) {
+        lock.lock(); defer { lock.unlock() }
+        process = p
+        if stopped, p.isRunning { p.terminate() }
+    }
+
+    func stop() {
+        lock.lock(); defer { lock.unlock() }
+        stopped = true
+        if let process, process.isRunning { process.terminate() }
+    }
+}

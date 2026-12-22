@@ -161,7 +161,7 @@ private let editRolesTag = 1
 
         prompt.show(s.prompt, force: force)
         references.removeAllItems()
-        references.addItem(withTitle: "Insert reference")
+        references.addItem(withTitle: "Insert Reference")
         for ref in ctx.references { references.addItem(withTitle: TemplateRenderer.template(ref)) }
         form.setAvailable("references", !ctx.references.isEmpty)
 

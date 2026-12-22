@@ -20,6 +20,10 @@ public enum ButtonKind {
     /// Title colour of a Roast text or primary button instead of the kind's own (e.g. the danger colour of a
     /// production terminal tab).
     public var titleColorOverride: NSColor? { didSet { needsDisplay = true } }
+    /// For a button that opens a menu: the arrow of the app's pop-ups after the title.
+    public var showsMenuArrow = false { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    private static let arrowSize: CGFloat = 13
+    private var arrowWidth: CGFloat { showsMenuArrow ? Self.arrowSize + 5 : 0 }
     static let leadingImageSize: CGFloat = 16
     private var leadingWidth: CGFloat { leadingImage == nil ? 0 : Self.leadingImageSize + 8 }
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
@@ -156,7 +160,7 @@ public enum ButtonKind {
             guard drawsItself else { return super.intrinsicContentSize }
             var w = (title as NSString).size(withAttributes: [.font: titleFont]).width
             if let s = shortcutText { w += 8 + (s as NSString).size(withAttributes: [.font: shortcutFont]).width }
-            return NSSize(width: ceil(w + leadingWidth) + 30, height: Self.height)
+            return NSSize(width: ceil(w + leadingWidth + arrowWidth) + 30, height: Self.height)
         }
     }
 
@@ -223,7 +227,7 @@ public enum ButtonKind {
             ss = (s as NSString).size(withAttributes: sAttr)
             total += 8 + ss.width
         }
-        total += leadingWidth
+        total += leadingWidth + arrowWidth
         var x = (bounds.width - total) / 2
         if let img = leadingImage {
             let d = Self.leadingImageSize
@@ -232,6 +236,7 @@ public enum ButtonKind {
             x += leadingWidth
         }
         (title as NSString).draw(at: NSPoint(x: x, y: (bounds.height - ts.height) / 2), withAttributes: titleAttr)
+        if showsMenuArrow { FolioIcons.drawArrow("down", right: (bounds.width + total) / 2, midY: bounds.midY, size: Self.arrowSize, colour: color) }
         if let s = shortcutText {
             x += ts.width + 8
             (s as NSString).draw(at: NSPoint(x: x, y: (bounds.height - ss.height) / 2), withAttributes: sAttr)

@@ -62,7 +62,7 @@ extension AgentsPanel {
         r.bottomBar.translatesAutoresizingMaskIntoConstraints = false
         r.bottomBar.fill = { $0.panel }
         r.bottomBar.isHidden = true
-        let newButton = RoastButton(kind: .primary(shortcut: AgentsRoastChrome.newSessionShortcut), title: "New session", target: self, action: #selector(newSession))
+        let newButton = RoastButton(kind: .primary(shortcut: AgentsRoastChrome.newSessionShortcut), title: "New Session", target: self, action: #selector(newSession))
         newButton.keyEquivalent = ""   // the shortcut is shown, not bound: Return must not start a session
         newButton.toolTip = "New Agent Session"
         newButton.leadingImage = IconCatalog.image(.newSession, for: ThemeRegistry.shared.resolvedTheme(dark: true))
@@ -76,6 +76,7 @@ extension AgentsPanel {
         src.translatesAutoresizingMaskIntoConstraints = false
         src.isHidden = true
         src.toolTip = "Which sessions to list"
+        src.showsMenuArrow = true
         r.tabsHost.addSubview(src)
         NSLayoutConstraint.activate([src.trailingAnchor.constraint(equalTo: r.tabsHost.trailingAnchor, constant: -12), src.centerYAnchor.constraint(equalTo: r.tabsHost.centerYAnchor), src.heightAnchor.constraint(equalToConstant: 30)])
         r.sources = src

@@ -2,6 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import MokaCore
+import MokaGit
 import MokaGitUI
 
 public struct PendingReviewFile: Equatable, Sendable {
@@ -11,6 +12,8 @@ public struct PendingReviewFile: Equatable, Sendable {
     public let version: String
     /// Set for a copied credential file that was committed on the session branch: Finish is blocked until it is removed.
     public var warning: String?
+    /// The lines added and removed against what the review compares the file with; nil when nobody could count them.
+    public var stats: ChangedFileItem.Stats?
 }
 
 enum ReviewWarning {
@@ -52,6 +55,14 @@ struct ReviewSnapshot: Codable, Equatable {
 
     /// The same snapshot without its bytes, for a review that is over its aggregate budget.
     var digestOnly: Self { var s = self; s.bytes = nil; if s.skip == nil, mode != 0, mode != 0o120000 { s.skip = .tooLarge }; return s }
+
+    /// The lines added and removed from `old` to this; nil when either is no stored text.
+    func lines(since old: Self) -> (added: Int, removed: Int)? {
+        func text(_ s: Self) -> String? { s.mode == 0 ? "" : s.bytes.flatMap { String(data: $0, encoding: .utf8) } }
+        guard let before = text(old), let after = text(self) else { return nil }
+        let hunks = LineDiff.compare(old: DiffText(before), new: DiffText(after))
+        return (hunks.reduce(0) { $0 + $1.new.count }, hunks.reduce(0) { $0 + $1.old.count })
+    }
 
     static let missing = Self(mode: 0)
     var version: String { "\(mode):\(digest)" }
@@ -110,6 +121,66 @@ struct ReviewSnapshot: Codable, Equatable {
     }
 }
 
+extension ReviewSnapshot {
+    struct NotStored: LocalizedError {
+        let skip: Skip?
+        var errorDescription: String? {
+            let why = switch skip {
+            case .binary?: "it is a binary file"
+            case .tooLarge?: "it was too large"
+            default: "it could not be read"
+            }
+            return "Moka did not store the kept version, because \(why)."
+        }
+    }
+
+    /// Puts this state back at `path`: its content and mode, a symbolic link, or no file at all. Like `read`, it never
+    /// goes through a linked folder, and it replaces a link instead of writing to what the link points to.
+    func write(root: String, path: String) throws {
+        let parts = path.components(separatedBy: "/")
+        guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0 == ".git" }) else { throw CocoaError(.fileWriteInvalidFileName) }
+        guard mode == 0 || bytes != nil else { throw NotStored(skip: skip) }
+        func failure() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var dir = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dir >= 0 else { throw failure() }
+        defer { close(dir) }
+        for part in parts.dropLast() {
+            var next = openat(dir, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            if next < 0, errno == ENOENT {
+                if mode == 0 { return }
+                guard mkdirat(dir, part, 0o755) == 0 else { throw failure() }
+                next = openat(dir, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            }
+            guard next >= 0 else { throw failure() }
+            close(dir); dir = next
+        }
+        let name = parts.last!
+        guard mode != 0, let bytes else {
+            guard unlinkat(dir, name, 0) == 0 || errno == ENOENT else { throw failure() }
+            return
+        }
+        // Written next to the file and moved over it, so a failure half way leaves the file as it was.
+        let temporary = ".moka-\(UUID().uuidString)"
+        do {
+            if mode == 0o120000 {
+                guard symlinkat(String(decoding: bytes, as: UTF8.self), dir, temporary) == 0 else { throw failure() }
+            } else {
+                let permissions: mode_t = mode == 0o100755 ? 0o755 : 0o644
+                let fd = openat(dir, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, permissions)
+                guard fd >= 0 else { throw failure() }
+                let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+                defer { try? handle.close() }
+                try handle.write(contentsOf: bytes)
+                guard fchmod(fd, permissions) == 0 else { throw failure() }
+            }
+            guard renameat(dir, temporary, dir, name) == 0 else { throw failure() }
+        } catch {
+            unlinkat(dir, temporary, 0)
+            throw error
+        }
+    }
+}
+
 struct ReviewEntry: Codable, Equatable {
     let path: String
     let oldPath: String?
@@ -118,8 +189,11 @@ struct ReviewEntry: Codable, Equatable {
     let version: String
     var last: Bool
     var warning: String?
+    var added: Int?
+    var removed: Int?
     var file: PendingReviewFile {
-        PendingReviewFile(isLastTurn: last, change: SessionChange(path: path, oldPath: oldPath, kind: ChangedFile.Kind(rawValue: kind) ?? .other), version: version, warning: warning)
+        PendingReviewFile(isLastTurn: last, change: SessionChange(path: path, oldPath: oldPath, kind: ChangedFile.Kind(rawValue: kind) ?? .other), version: version, warning: warning,
+                          stats: added.flatMap { a in removed.map { .init(added: a, removed: $0) } })
     }
 }
 
@@ -143,6 +217,8 @@ struct FileReview: Codable, Equatable {
         let base = try await Shell.output("git", ["merge-base", rec.baseBranch, "HEAD"], cwd: root).trimmingCharacters(in: .whitespacesAndNewlines)
         let diff = try await Shell.output("git", ["diff", "--name-status", "--no-ext-diff", "-z", "-M", base, "--"], cwd: root)
         let others = try await Shell.output("git", ["ls-files", "--others", "--exclude-standard", "-z"], cwd: root)
+        let numbers = try await Shell.output("git", ["diff", "--numstat", "--no-ext-diff", "-z", "-M", base, "--"], cwd: root)
+        let counts = Dictionary(GitPatch.fileCounts(numbers).map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         var changes: [String: SessionChange] = [:]
         var fields = diff.split(separator: "\0").map(String.init).makeIterator()
         while let status = fields.next(), let name = fields.next() {
@@ -185,9 +261,41 @@ struct FileReview: Codable, Equatable {
             }
             let version = value.version
             let last = turnStart.map { $0[path] != version } ?? previous.pending[path]?.last ?? false
+            let lines: (added: Int, removed: Int)?
+            if let kept = previous.kept[path] {
+                lines = previous.pending[path].flatMap { e in e.version == version ? e.added.flatMap { a in e.removed.map { (a, $0) } } : nil }
+                    ?? value.lines(since: kept)
+            } else {
+                lines = counts[path].map { c in c.added.flatMap { a in c.removed.map { (a, $0) } } } ?? value.lines(since: .missing)
+            }
             result.pending[path] = ReviewEntry(path: path, oldPath: change.oldPath, kind: change.kind.rawValue, base: base, version: version, last: last,
-                                                warning: committedCredentials.contains(path) ? ReviewWarning.committedCredential : nil)
+                                                warning: committedCredentials.contains(path) ? ReviewWarning.committedCredential : nil,
+                                                added: lines?.added, removed: lines?.removed)
         }
         return result
+    }
+}
+
+/// A set of left-out files as one command-line argument, for the helper process that serves a review's tools.
+extension CopiedFileSet {
+    private struct Encoded: Codable {
+        var paths: [String]?
+        var patterns: [String]
+        var files: [String]
+        var directories: [String]
+    }
+
+    public var isEmpty: Bool { (paths ?? patterns).isEmpty && extraFiles.isEmpty && directories.isEmpty }
+
+    public var encoded: String {
+        let value = Encoded(paths: paths, patterns: patterns, files: extraFiles, directories: directories)
+        return (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+
+    public init?(encoded: String) {
+        guard let value = try? JSONDecoder().decode(Encoded.self, from: Data(encoded.utf8)) else { return nil }
+        self.init(paths: value.paths, patterns: value.patterns)
+        extraFiles = value.files
+        directories = value.directories
     }
 }

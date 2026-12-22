@@ -224,6 +224,8 @@ public protocol ReviewBackend: Sendable {
     func revisions(number: Int) async throws -> (base: String?, head: String)
     func comment(number: Int, body: String) async throws
     func lineComment(number: Int, path: String, line: Int, body: String) async throws
+    /// A comment on a line the request removes; `line` counts in the base version.
+    func removedLineComment(number: Int, path: String, line: Int, body: String) async throws
     func approve(number: Int) async throws
     func merge(number: Int, method: MergeMethod) async throws
     func checkout(number: Int) async throws
@@ -249,6 +251,9 @@ public protocol ReviewBackend: Sendable {
 
 public extension ReviewBackend {
     func checks(number: Int) async throws -> [ReviewCheck] { [] }
+    func removedLineComment(number: Int, path: String, line: Int, body: String) async throws {
+        throw ReviewError.failed("\(provider.displayName) does not support comments on removed lines here.")
+    }
     func createDraftRequest(title: String, body: String, source: String, target: String) async throws -> String {
         throw ReviewError.failed("\(provider.displayName) does not support draft requests here.")
     }

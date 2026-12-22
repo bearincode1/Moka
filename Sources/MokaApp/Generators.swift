@@ -44,7 +44,7 @@ extension ProjectWindowController {
         else {
             let a = NSAlert(); a.messageText = "No Laravel or Symfony console found"
             a.informativeText = "Generators use `php artisan make:*` (Laravel) or `php bin/console make:*` (Symfony MakerBundle)."
-            a.runModal(); return
+            a.runInStyle(); return
         }
         statusBar.progress.stringValue = "Loading generators…"
         Task { [self] in
@@ -54,7 +54,7 @@ extension ProjectWindowController {
             guard !cmds.isEmpty else {
                 let a = NSAlert(); a.messageText = "No make: commands available"
                 a.informativeText = console == ["bin/console"] ? "Install MakerBundle: composer require --dev symfony/maker-bundle" : (r?.stderr ?? "")
-                a.runModal(); return
+                a.runInStyle(); return
             }
             palette.showList(over: window, title: "New \(console == ["artisan"] ? "Laravel" : "Symfony") Class", items: cmds.map { c in
                 PaletteItem(title: c.name, subtitle: c.description, icon: "hammer") { [weak self] in
@@ -88,7 +88,7 @@ extension ProjectWindowController {
             } else {
                 let b = NSAlert(); b.messageText = r?.succeeded == true ? "\(command) finished" : "\(command) failed"
                 b.informativeText = String(out.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1500))
-                b.runModal()
+                b.runInStyle()
             }
         }
     }

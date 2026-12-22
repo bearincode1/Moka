@@ -2,9 +2,32 @@ import Foundation
 
 /// Exports (a subset of) a query result to text formats.
 public enum ResultExport {
-    private static func rowsToExport(_ r: QueryResult, _ idx: [Int]?) -> [[String?]] {
-        guard let idx else { return r.rows }
-        return idx.filter { $0 >= 0 && $0 < r.rows.count }.map { r.rows[$0] }
+    /// The rows to write. `bytes`: long binary values as a full `0x…` literal instead of their placeholder.
+    private static func rowsToExport(_ r: QueryResult, _ idx: [Int]?, bytes: Bool = true) -> [[String?]] {
+        let picked = idx.map { $0.filter { $0 >= 0 && $0 < r.rows.count } }
+        guard bytes, !r.blobs.isEmpty else { return picked.map { $0.map { r.rows[$0] } } ?? r.rows }
+        return (picked ?? Array(r.rows.indices)).map { i in
+            guard let blobs = r.blobs[i] else { return r.rows[i] }
+            var row = r.rows[i]
+            for (col, data) in blobs where row.indices.contains(col) { row[col] = hexLiteral(data) }
+            return row
+        }
+    }
+
+    /// `0x…` with two upper-case digits per byte.
+    static func hexLiteral(_ data: Data) -> String {
+        let digits = Array("0123456789ABCDEF".utf8)
+        var out = [UInt8]("0x".utf8)
+        out.reserveCapacity(2 + data.count * 2)
+        for b in data { out.append(digits[Int(b >> 4)]); out.append(digits[Int(b & 15)]) }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// True for `0x` followed by whole bytes: how binary values are shown and how MySQL takes them.
+    static func isHexLiteral(_ s: String) -> Bool {
+        let u = s.utf8
+        guard u.count >= 4, u.count.isMultiple(of: 2), s.hasPrefix("0x") else { return false }
+        return u.dropFirst(2).allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 70) || ($0 >= 97 && $0 <= 102) }
     }
 
     public static func tsv(_ r: QueryResult, rows: [Int]? = nil, header: Bool = true) -> String {
@@ -42,7 +65,7 @@ public enum ResultExport {
             return flat.count > 60 ? String(flat.prefix(59)) + "…" : flat
         }
         let head = r.columns.map { cell($0) }
-        let body = rowsToExport(r, rows).map { row in r.columns.indices.map { cell($0 < row.count ? row[$0] : nil) } }
+        let body = rowsToExport(r, rows, bytes: false).map { row in r.columns.indices.map { cell($0 < row.count ? row[$0] : nil) } }
         let widths = r.columns.indices.map { i in ([head[i].count] + body.map { $0[i].count }).max() ?? 0 }
         func line(_ cells: [String]) -> String {
             let padded = cells.enumerated().map { i, c in c + String(repeating: " ", count: widths[i] - c.count) }
@@ -67,9 +90,7 @@ public enum ResultExport {
         return ["int", "decimal", "numeric", "float", "double", "real", "serial", "bit", "year"].contains { l.contains($0) }
     }
 
-    private static func looksNumeric(_ s: String) -> Bool {
-        s.range(of: #"^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil
-    }
+    private static func looksNumeric(_ s: String) -> Bool { NumberText.isNumber(s, strict: true) }
 
     static func jsonString(_ s: String) -> String {
         var out = "\""
@@ -105,14 +126,45 @@ public enum ResultExport {
 
     public static func insertSQL(_ r: QueryResult, table: String, rows: [Int]? = nil) -> String {
         let cols = r.columns.map { $0.sqlIdent }.joined(separator: ", ")
-        let numeric = (0..<r.columns.count).map { $0 < r.columnTypes.count && isNumericType(r.columnTypes[$0]) }
-        return rowsToExport(r, rows).map { row in
+        let types = r.columns.indices.map { $0 < r.columnTypes.count ? r.columnTypes[$0] : "" }
+        let numeric = types.map(isNumericType), binary = types.map(SQLLiteral.isBinary(type:))
+        let picked = (rows ?? Array(r.rows.indices)).filter { r.rows.indices.contains($0) }
+        return zip(picked, rowsToExport(r, picked)).map { index, row in
             let vals = row.enumerated().map { (i, v) -> String in
+                if let keyword = r.sqlKeywords[index]?[i] { return keyword }
                 guard let v else { return "NULL" }
+                // Binary values go as hex literals: quoted, the server would store the characters "0x…".
+                if i < binary.count, binary[i], isHexLiteral(v) { return v }
                 return (i < numeric.count && numeric[i] && looksNumeric(v)) ? v : v.sqlLiteral
             }.joined(separator: ", ")
             return "INSERT INTO \(table.sqlIdent) (\(cols)) VALUES (\(vals));"
         }.joined(separator: "\n")
+    }
+}
+
+/// Whether a text is a number that can go unquoted into SQL or JSON. Asked for every exported cell, so it reads bytes.
+enum NumberText {
+    /// `strict`: as JSON writes numbers, so no plus sign, no leading zeros and digits on both sides of the point.
+    static func isNumber(_ s: String, strict: Bool = false) -> Bool {
+        var it = s.utf8.makeIterator()
+        var c = it.next()
+        func isDigit(_ b: UInt8?) -> Bool { b.map { $0 >= 48 && $0 <= 57 } ?? false }
+        func digits() -> Int { var n = 0; while isDigit(c) { n += 1; c = it.next() }; return n }
+        if c == 45 || (c == 43 && !strict) { c = it.next() }
+        let startsWithZero = c == 48
+        let whole = digits()
+        if strict, whole == 0 || (startsWithZero && whole > 1) { return false }
+        if c == 46 {
+            c = it.next()
+            let part = digits()
+            if part == 0, strict || whole == 0 { return false }
+        } else if whole == 0 { return false }
+        if c == 101 || c == 69 {
+            c = it.next()
+            if c == 45 || c == 43 { c = it.next() }
+            if digits() == 0 { return false }
+        }
+        return c == nil
     }
 }
 

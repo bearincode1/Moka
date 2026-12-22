@@ -14,7 +14,7 @@ import MokaGit
 
     private let head = CodeEditorView(language: .plain, settings: AppSettings())
     private let base = CodeEditorView(language: .plain, settings: AppSettings())
-    private let split = ThemedSplitView()
+    private let split = PaneSplitView(sideBySide: true, position: .fraction(0.5))
     private var mode: Mode = .unified
     private var findings: [ReviewFinding] = []
     private var composer: ClosedRange<Int>?
@@ -23,10 +23,7 @@ import MokaGit
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        split.isVertical = true
-        split.dividerStyle = .thin
-        split.addArrangedSubview(base)
-        split.addArrangedSubview(head)
+        split.setPanes(base, head)
         split.translatesAutoresizingMaskIntoConstraints = false
         addSubview(split)
         NSLayoutConstraint.activate([
@@ -80,6 +77,7 @@ import MokaGit
         base.apply(settings: settings)
         head.setLineChanges(GitRepository.lineChanges(old: baseText, new: headText))
         base.isHidden = mode == .unified
+        split.panesChanged()
         applyAnnotations()
     }
 
@@ -165,7 +163,7 @@ import MokaGit
         scroll.documentView = text
         scroll.hasVerticalScroller = true
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        let add = RoastButton.folio("Add comment", .primary, compact: true, target: self, action: #selector(submit))
+        let add = RoastButton.folio("Add Comment", .primary, compact: true, target: self, action: #selector(submit))
         let cancel = RoastButton.folio("Cancel", .secondary, compact: true, target: self, action: #selector(cancel))
         addButton = add; cancelButton = cancel
         errorLabel.isHidden = true
@@ -201,7 +199,7 @@ import MokaGit
 
     /// `submitTitle` names the action ("Post comment" where it goes to the forge at once); `location` is shown
     /// before the line, for a composer that is not under the line it is about.
-    func configure(start: Int, end: Int, submitTitle: String = "Add comment", location: String? = nil) {
+    func configure(start: Int, end: Int, submitTitle: String = "Add Comment", location: String? = nil) {
         let s = NSMutableAttributedString()
         s.append(RV.attributed("✎ ", RV.mono(11), RV.accent))
         let place = location.map { "\($0) · " } ?? ""
@@ -209,7 +207,7 @@ import MokaGit
                                RV.mono(11), RV.secondary))
         title.attributedStringValue = s
         addButton?.title = submitTitle
-        hint.stringValue = "⌘↩ to " + (submitTitle == "Add comment" ? "add" : "post")
+        hint.stringValue = "⌘↩ to " + (submitTitle == "Add Comment" ? "add" : "post")
         text.string = ""
         DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(self?.text) }
     }

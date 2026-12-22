@@ -4,7 +4,7 @@ import MokaCore
 
 // MARK: - Repeat at its cap
 
-/// A repeat waiting at its cap: "code-loop reached 3 passes without approval", and Run one more pass, Continue anyway
+/// A repeat waiting at its cap: "code-loop reached 3 passes without approval", and Run One More Pass, Continue Anyway
 /// and Stop, enabled while the runner takes the choice (a repeat in a parallel branch waits for its siblings first).
 @MainActor final class CapDetailView: NSView {
     let key: String
@@ -14,9 +14,9 @@ import MokaCore
     private let captionLabel = detailTitle()
     private let messageLabel = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.text)
     private let noteLabel = WrapLabel(waitingForBranchesNote, font: RV.sans(UI.Font.body), color: RV.secondary)
-    private let anotherButton = WorkflowButton(title: "Run one more pass", style: .primary, size: .small, target: nil,
+    private let anotherButton = WorkflowButton(title: "Run One More Pass", style: .primary, size: .small, target: nil,
                                            action: nil)
-    private let continueButton = WorkflowButton(title: "Continue anyway", style: .secondary, size: .small, target: nil,
+    private let continueButton = WorkflowButton(title: "Continue Anyway", style: .secondary, size: .small, target: nil,
                                             action: nil)
     private let stopButton = WorkflowButton(title: "Stop", style: .secondary, size: .small, target: nil, action: nil)
 

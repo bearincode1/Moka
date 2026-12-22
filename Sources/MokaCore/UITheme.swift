@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 // MARK: - Design tokens
 
@@ -61,6 +62,19 @@ public enum UI {
         /// asked) when the family is nil, not installed, or resolves to a different family.
         static func make(family: String?, size: CGFloat, weight: NSFont.Weight, monospacedFallback: Bool = false) -> NSFont {
             let size = scaled(size)
+            let key = Key(family: family, size: size, weight: weight.rawValue, mono: monospacedFallback)
+            if let known = cache.withLock({ $0[key] }) { return known }
+            let font = resolve(family: family, size: size, weight: weight, monospacedFallback: monospacedFallback)
+            // A family that is not there yet may be registered later: only what was found is kept.
+            if family == nil || font.familyName == family { cache.withLock { $0[key] = font } }
+            return font
+        }
+
+        private struct Key: Hashable { var family: String?, size: CGFloat, weight: CGFloat, mono: Bool }
+        /// Cells ask for the same few fonts on every draw, and matching a descriptor is slow.
+        private static let cache = OSAllocatedUnfairLock<[Key: NSFont]>(uncheckedState: [:])
+
+        private static func resolve(family: String?, size: CGFloat, weight: NSFont.Weight, monospacedFallback: Bool) -> NSFont {
             let fallback: NSFont = monospacedFallback ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
             guard let family else { return fallback }
             if family == UITokens.appFamily {
@@ -99,6 +113,9 @@ public enum UI {
     public static func dynamic(_ pick: @escaping (ChromeTheme) -> NSColor) -> NSColor {
         NSColor(name: nil) { ap in pick(ThemeRegistry.shared.resolvedChrome(dark: ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)) }
     }
+    /// The theme's text inks, for labels and icons outside a `draw(_:)`.
+    public static let text = dynamic { $0.text }
+    public static let secondaryText = dynamic { $0.secondaryText }
     /// Semantic status colours (success / danger / warning / info / neutral): the theme's own inks, so a passed test,
     /// a failed check or a warning reads in the same Folio colours as the rest of the window.
     public enum Status {
@@ -387,11 +404,13 @@ public final class ThemedSplitView: NSSplitView {
 
 /// Row view with New UI selection colours (instead of the system accent highlight).
 public final class FlatRowView: NSTableRowView {
+    /// For a list whose window never takes the keyboard (completion): its selection is the one the keys move.
+    public var isAlwaysFocused = false
     public override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
         let t = ChromeTheme.current(for: self)
         // Every list in an active window uses the same selection colour; grey only when the window is inactive.
-        let focused = window?.isKeyWindow ?? true
+        let focused = isAlwaysFocused || (window?.isKeyWindow ?? true)
         (focused ? t.treeSelection : t.hoverWash.blended(withFraction: 0.5, of: t.selected) ?? t.selected).setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill()
     }
@@ -497,72 +516,6 @@ open class FlatButton: NSButton {
     }
 }
 
-/// Flat text tabs (Commit / Log / Branches, Find results…) with an accent underline, like New UI tool window tabs.
-public final class FlatTabBar: ThemedView {
-    public var onSelect: ((Int) -> Void)?
-    public private(set) var selectedIndex = 0
-    private var buttons: [NSButton] = []
-    private let stack = NSStackView()
-
-    public init(titles: [String]) {
-        super.init(frame: .zero)
-        bottomBorder = true
-        stack.orientation = .horizontal
-        stack.spacing = 2
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: UI.Control.header),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UI.Space.s),
-            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        for (i, t) in titles.enumerated() {
-            let b = NSButton(title: t, target: self, action: #selector(tapped(_:)))
-            b.isBordered = false
-            b.tag = i
-            b.font = UI.Font.base()
-            b.translatesAutoresizingMaskIntoConstraints = false
-            b.widthAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
-            buttons.append(b)
-            stack.addArrangedSubview(b)
-        }
-        select(0, notify: false)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    @objc private func tapped(_ sender: NSButton) { select(sender.tag, notify: true) }
-
-    /// Renames a tab, e.g. to show a count ("Changes  12").
-    public func setTitle(_ title: String, at i: Int) {
-        guard buttons.indices.contains(i), buttons[i].title != title else { return }
-        buttons[i].title = title
-        select(selectedIndex, notify: false)
-    }
-
-    public func select(_ i: Int, notify: Bool = true) {
-        selectedIndex = i
-        let t = ChromeTheme.current(for: self)
-        for (j, b) in buttons.enumerated() {
-            b.contentTintColor = j == i ? t.text : t.secondaryText
-            b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-                .font: UI.Font.base(j == i ? .semibold : .regular),
-                .foregroundColor: j == i ? t.text : t.secondaryText])
-        }
-        needsDisplay = true
-        if notify { onSelect?(i) }
-    }
-
-    public override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        guard buttons.indices.contains(selectedIndex) else { return }
-        let b = buttons[selectedIndex]
-        let f = convert(b.bounds, from: b)
-        ChromeTheme.current(for: self).accent.setFill()
-        NSRect(x: f.minX + 4, y: isFlipped ? bounds.maxY - 2 : 0, width: f.width - 8, height: 2).fill()
-    }
-    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); select(selectedIndex, notify: false) }
-}
-
 /// Section header text ("CHANGES  3 files") and status colours shared by tool windows.
 public enum UIStyle {
     /// Colour of a file's VCS status ("M", "A", "D", "?", "C", "R") from the theme's palette, so change lists match
@@ -654,11 +607,7 @@ open class FlatPopUpButton: NSPopUpButton {
         let f = font ?? UI.Font.body()
         let h = ceil(f.ascender - f.descender)
         (shownTitle as NSString).draw(in: NSRect(x: 10, y: (bounds.height - h) / 2, width: max(0, bounds.width - 10 - 26), height: h), withAttributes: attrs)
-        let name = pullsDown ? "chevron.down" : "chevron.up.chevron.down"
-        if let chev = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 9, weight: .semibold)) {
-            let tinted = NSImage(size: chev.size, flipped: false) { r in chev.draw(in: r); t.secondaryText.setFill(); r.fill(using: .sourceIn); return true }
-            tinted.draw(in: NSRect(x: bounds.width - 10 - chev.size.width, y: (bounds.height - chev.size.height) / 2, width: chev.size.width, height: chev.size.height))
-        }
+        FolioIcons.drawArrow(pullsDown ? "down" : "both", right: bounds.width - 8, midY: bounds.midY, colour: t.secondaryText)
     }
     open override func updateTrackingAreas() {
         if let tracking { removeTrackingArea(tracking) }
@@ -673,10 +622,7 @@ open class FlatPopUpButton: NSPopUpButton {
         if hovering && isEnabled { t.hover.setFill(); NSBezierPath(roundedRect: bounds, xRadius: UI.Radius.medium, yRadius: UI.Radius.medium).fill() }
         let h = (font ?? UI.Font.body()).boundingRectForFont.height
         (shownTitle as NSString).draw(in: NSRect(x: UI.Space.s, y: (bounds.height - h) / 2, width: max(0, bounds.width - UI.Space.s - UI.Space.xl + UI.Space.xs), height: h), withAttributes: attrs)
-        if let chev = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 8, weight: .semibold)) {
-            let tinted = NSImage(size: chev.size, flipped: false) { r in chev.draw(in: r); t.secondaryText.setFill(); r.fill(using: .sourceIn); return true }
-            tinted.draw(in: NSRect(x: bounds.width - UI.Space.l - 2, y: (bounds.height - 8) / 2, width: 10, height: 8))
-        }
+        FolioIcons.drawArrow("down", right: bounds.width - 5, midY: bounds.midY, size: 12, colour: t.secondaryText)
     }
     open override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
@@ -686,6 +632,8 @@ open class FlatToggleButton: NSButton {
     private var hovering = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
     public let isRadio: Bool
+    /// Quiet text after the title; shortened when there is no room.
+    public var detail = "" { didSet { needsDisplay = true } }
     public init(title: String, radio: Bool = false, target: AnyObject?, action: Selector?) {
         isRadio = radio
         super.init(frame: .zero)
@@ -699,6 +647,7 @@ open class FlatToggleButton: NSButton {
     }
     public required init?(coder: NSCoder) { fatalError() }
     open override var intrinsicContentSize: NSSize {
+        if title.isEmpty { return NSSize(width: UI.Icon.small + 2 * UI.Space.xs, height: UI.Control.small) }
         let w = (title as NSString).size(withAttributes: [.font: font ?? UI.Font.body()]).width
         return NSSize(width: ceil(w) + UI.Icon.small + UI.Space.m + UI.Space.xs, height: UI.Control.small)
     }
@@ -721,7 +670,7 @@ open class FlatToggleButton: NSButton {
     }
     open override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
-        let on = state == .on
+        let on = state != .off
         let box = NSRect(x: UI.Space.xs, y: (bounds.height - UI.Icon.small) / 2, width: UI.Icon.small, height: UI.Icon.small)
         let path = isRadio ? NSBezierPath(ovalIn: box.insetBy(dx: 0.5, dy: 0.5)) : NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: Self.checkboxRadius, yRadius: Self.checkboxRadius)
         if on && isRadio {
@@ -730,12 +679,22 @@ open class FlatToggleButton: NSButton {
         } else if on { t.accent.setFill(); path.fill() } else { (hovering ? t.hover : NSColor.clear).setFill(); path.fill(); t.secondaryText.setStroke(); path.lineWidth = 1; path.stroke() }
         if on && !isRadio {
             let c = NSBezierPath()
-            let p = Self.tickPoints(in: box, flipped: isFlipped)
-            c.move(to: p[0]); c.line(to: p[1]); c.line(to: p[2])
+            if state == .mixed {   // some of what it stands for
+                c.move(to: NSPoint(x: box.minX + 4, y: box.midY)); c.line(to: NSPoint(x: box.maxX - 4, y: box.midY))
+            } else {
+                let p = Self.tickPoints(in: box, flipped: isFlipped)
+                c.move(to: p[0]); c.line(to: p[1]); c.line(to: p[2])
+            }
             NSColor.white.setStroke(); c.lineWidth = 1.6; c.lineCapStyle = .round; c.lineJoinStyle = .round; c.stroke()
         }
-        let h = (font ?? UI.Font.body()).boundingRectForFont.height
-        (title as NSString).draw(at: NSPoint(x: box.maxX + UI.Space.s - 2, y: (bounds.height - h) / 2), withAttributes: [.font: font ?? UI.Font.body(), .foregroundColor: isEnabled ? t.text : t.secondaryText])
+        let font = font ?? UI.Font.body(), h = font.boundingRectForFont.height
+        let x = box.maxX + UI.Space.s - 2
+        (title as NSString).draw(at: NSPoint(x: x, y: (bounds.height - h) / 2), withAttributes: [.font: font, .foregroundColor: isEnabled ? t.text : t.secondaryText])
+        guard !detail.isEmpty else { return }
+        let after = x + ceil((title as NSString).size(withAttributes: [.font: font]).width) + UI.Space.m
+        let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
+        (detail as NSString).draw(in: NSRect(x: after, y: (bounds.height - h) / 2, width: max(0, bounds.width - after - UI.Space.s), height: h),
+                                  withAttributes: [.font: font, .foregroundColor: t.secondaryText, .paragraphStyle: p])
     }
 }
 

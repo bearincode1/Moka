@@ -36,8 +36,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     // Views
     let fileTree = FileTreeView()
-    let editorArea = EditorArea()
-    let editorArea2 = EditorArea()
+    /// The tab strip and editor of each pane; `editorArea` is the one the user works in.
+    var editorAreas: [Int: EditorArea] = [:]
+    var editorArea: EditorArea { editorArea(forPane: current?.panes.focused ?? 0) }
     let workspace = NSView()
     /// Shown above the editor while a review worktree is the active one.
     let reviewBanner = ReviewBannerView()
@@ -51,8 +52,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// How a review file is shown: the unified diff, the side-by-side diff, or the plain editor.
     var reviewViewMode: ReviewViewMode = .unified
     /// The centre (editor or conversation) beside a session's details or review.
-    let conversationReviewSplit = ThemedSplitView()
-    let editorSplit = ThemedSplitView()
+    let conversationReviewSplit = PaneSplitView(sideBySide: true, position: .fraction(0.5))
+    let editorSplit = PaneTreeView()
     let statusBar = StatusBar()
     /// leftDock | center | rightDock
     let mainSplit = ThemedSplitView()
@@ -117,7 +118,12 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var agentSuggestionsWork: DispatchWorkItem?
     private var boardVisible: Bool { mainSplit.isHidden && taskManagerController?.panel.superview != nil }
     /// The Workflows tool with an editor beside it: the split, the editor and its pane.
-    private let workflowSplit = ThemedSplitView()
+    let workflowSplit: PaneSplitView = {
+        let split = PaneSplitView(sideBySide: true, position: .fraction(0.5))
+        split.minimums = (420, 240)
+        split.remember(as: "recipes.editor")
+        return split
+    }()
     private let workflowEditor = EditorArea()
     private let workflowEditorPane = NSView()
     /// The files open beside Workflows.
@@ -156,6 +162,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var watcher: FileWatcher?
     var gitRefreshTask: Task<Void, Never>?
     private(set) var gitRefreshCount = 0
+    private var projectSearchTask: Task<Void, Never>?
     var saveStateTask: Task<Void, Never>?
     var changeTasks: [String: Task<Void, Never>] = [:]
     var lintTasks: [String: Task<Void, Never>] = [:]
@@ -209,6 +216,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Latest blame request per file; older results are dropped.
     var blameGeneration: [String: Int] = [:]
     var blameTasks: [String: Task<Void, Never>] = [:]
+    /// The blame running for each file; an edit stops it, as its answer would be for older text.
+    var blameRuns: [String: Task<Void, Never>] = [:]
     /// Editor line count of the text each cached blame was made for; an edit that changes it makes the blame stale.
     var blameLineCount: [String: Int] = [:]
     /// Files whose cached blame no longer lines up with the buffer: no annotations or status until the next blame.
@@ -231,6 +240,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         window.delegate = self
         buildLayout()
         updateAgentsStripe()
+        FileDiffView.editorSettings = settings
         codeReviewSettingsChanged()
         workflowsSettingsChanged()
         startFollowingPullRequests()
@@ -278,12 +288,12 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         rightSplit.delegate = self
 
         fileTree.delegate = self
-        editorSplit.isVertical = true
-        editorSplit.dividerStyle = .thin
-        editorSplit.delegate = self
-        editorSplit.addArrangedSubview(editorArea)
-        editorSplit.addArrangedSubview(editorArea2)
-        editorArea2.isHidden = true
+        editorSplit.viewForPane = { [weak self] pane in self?.editorArea(forPane: pane) ?? NSView() }
+        editorSplit.onFractionChange = { [weak self] path, fraction in
+            self?.current.panes.setFraction(fraction, at: path)
+            self?.scheduleStateSave()
+        }
+        editorSplit.show(PaneTree())
         editorSplit.translatesAutoresizingMaskIntoConstraints = false
         workspace.addSubview(editorSplit)
         reviewBanner.translatesAutoresizingMaskIntoConstraints = false
@@ -308,9 +318,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             editorSplit.trailingAnchor.constraint(equalTo: workspace.trailingAnchor),
             editorSplit.bottomAnchor.constraint(equalTo: workspace.bottomAnchor),
         ])
-        conversationReviewSplit.isVertical = true
-        conversationReviewSplit.dividerStyle = .thin
-        conversationReviewSplit.addArrangedSubview(workspace)
+        conversationReviewSplit.setPanes(workspace, nil)
         rightSplit.addArrangedSubview(conversationReviewSplit)
         rightSplit.addArrangedSubview(bottomDock)
         mainSurface.fill = { $0.editor }
@@ -337,6 +345,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let savedWidth = UserDefaults.standard.double(forKey: rightDockWidthKey)
         if savedWidth > 100 { rightDockWidth = savedWidth }
         bottomDock.isHidden = true
+        bottomDock.onSelectTool = { [weak self] in self?.setBottomTool($0) }
         for d in [rightDock, bottomDock] { let a = d; a.onHide = { [weak self, weak a] in
             guard let self, let t = a?.tool else { return }
             self.hideDock(t.anchor)
@@ -368,7 +377,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         ])
 
         islandLayout = IslandLayout(backdrop: content, chrome: [leftStripe, rightStripe],
-                                    splits: [mainSplit, workflowSplit],
+                                    splits: [mainSplit],
                                     toolIslands: [leftDock, rightDock],
                                     editorIslands: [mainSurface],
                                     edges: [(splitTop, 0), (splitLeading, 1), (splitTrailing, -1), (splitBottom, -1),
@@ -380,37 +389,30 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             MainActor.assumeIsolated { self?.applyIslands() }
         }
 
-        for (split, editor, pane) in [(workflowSplit, workflowEditor, workflowEditorPane)] {
-            split.isVertical = true
-            split.dividerStyle = .thin
-            split.delegate = self
-            let close = NSButton(title: "Close Editor", target: self, action: #selector(closeSideEditor))
+        for (editor, pane) in [(workflowEditor, workflowEditorPane)] {
+            let close = FlatButton(title: "Close Editor", style: .secondary, size: .small, target: self, action: #selector(closeSideEditor))
             for view in [close, editor] {
                 view.translatesAutoresizingMaskIntoConstraints = false
                 pane.addSubview(view)
             }
             NSLayoutConstraint.activate([
-                close.topAnchor.constraint(equalTo: pane.topAnchor),
-                close.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-                editor.topAnchor.constraint(equalTo: close.bottomAnchor),
+                close.topAnchor.constraint(equalTo: pane.topAnchor, constant: 6),
+                close.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -8),
+                editor.topAnchor.constraint(equalTo: close.bottomAnchor, constant: 6),
                 editor.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
                 editor.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
                 editor.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
             ])
             wireEditorArea(editor, pane: nil)
         }
-        wireEditorArea(editorArea, pane: 0)
-        wireEditorArea(editorArea2, pane: 1)
 
         installNavigationAccessories()
         statusBar.onBranchClick = { [weak self] in self?.showWorktreeSwitcher(nil) }
         statusBar.onServerClick = { [weak self] in self?.showServerStatus() }
 
         findPanel.onOpen = { [weak self] p, l, c, len in self?.openFile(p, line: l, column: c, length: len) }
-        findPanel.onClose = { [weak self] in self?.setBottomTool(nil) }
         findPanel.onSearch = { [weak self] q, cs, re in self?.runProjectSearch(q, caseSensitive: cs, regex: re) }
         problemsPanel.onOpen = findPanel.onOpen
-        problemsPanel.onClose = findPanel.onClose
         fileTree.onToggleStructure = { [weak self] in self?.showStructureTool(nil) }
         fileTree.structurePanel.onOpen = { [weak self] sym in
             self?.openFile(sym.location.path, line: sym.location.range.start.line, column: sym.location.range.start.character)
@@ -452,6 +454,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         // The workspace tools (Tasks, Recipes, Reviews) take the centre over the backdrop: islands of their own.
         let gap: CGFloat? = style.islands ? CGFloat(style.gap) : nil
         taskManagerController?.panel.cornerRadius = radius
+        workflowSplit.gap = gap
         workflowsPanel?.applyIslands(radius: radius, gap: gap)
         reviewPanel?.applyIslands(radius: radius, gap: gap)
         reviewBanner.cornerRadius = 0
@@ -546,7 +549,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         worktreeButton.imagePosition = .imageLeading
         worktreeButton.imageHugsTitle = true
         worktreeButton.alignment = .left
-        worktreeButton.contentTintColor = ChromeTheme.current(for: leftDock).secondaryText
+        worktreeButton.contentTintColor = UI.secondaryText
         worktreeButton.target = self
         worktreeButton.action = #selector(showWorktreeSwitcher(_:))
         worktreeButton.toolTip = "Branches & worktrees (⌃⌘T)"
@@ -577,13 +580,14 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     /// Updates the top bar's crumb: the surface in front, then the file or run it shows.
     func updateToolbarCrumb() {
-        let surface = workspaceTool?.rawValue ?? (current?.activeDocument != nil ? "Project" : (leftTool?.rawValue ?? "Project"))
+        let front = workspaceTool ?? (conversationVisible ? .agents : nil)
+        let surface = front?.rawValue ?? (current?.activeDocument != nil ? "Project" : (leftTool?.rawValue ?? "Project"))
         var parts = [surface]
-        if let doc = current?.activeDocument, workspaceTool == nil {
+        if let doc = current?.activeDocument, front == nil {
             let rel = relativePath(doc.path).split(separator: "/").map(String.init)
             if rel.count > 1 { parts.append(rel[rel.count - 2]) }
             parts.append(rel.last ?? doc.path)
-        } else if workspaceTool == nil {
+        } else if front == nil {
             parts.append(project.name)
         }
         toolbarCrumb.set(parts)
@@ -654,7 +658,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         case "vcs":
             worktreeButton.isBordered = false
             worktreeButton.font = UI.Font.ui(UI.Font.base)
-            worktreeButton.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)
+            worktreeButton.image = FolioIconButton.glyph("arrow.triangle.branch", size: 14)
             worktreeButton.imagePosition = .imageLeading
             worktreeButton.target = self
             worktreeButton.action = #selector(showWorktreeSwitcher(_:))
@@ -764,11 +768,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     private func newSessionToolbarControl() -> NSView {
         let button = toolbarButton(.newSession, "plus.bubble", "New Agent Session (⌃⇧⌘N)", #selector(showNewSessionMenu(_:)))
         button.setAccessibilityLabel("New Agent Session")
-        let chevron = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Choose agent")!
-            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))!, target: self, action: #selector(showNewSessionMenu(_:)))
+        let chevron = NSButton(image: FolioIconButton.glyph("chevron.down", size: 10) ?? NSImage(), target: self, action: #selector(showNewSessionMenu(_:)))
         chevron.isBordered = false
-        chevron.contentTintColor = .secondaryLabelColor
+        chevron.contentTintColor = UI.secondaryText
         chevron.toolTip = "New session with…"
+        chevron.setAccessibilityLabel("Choose Agent")
         chevron.widthAnchor.constraint(equalToConstant: 14).isActive = true
         let stack = NSStackView(views: [button, chevron])
         stack.spacing = 0
@@ -815,8 +819,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                     let alert = NSAlert()
                     alert.messageText = "Enable AI Agent Sessions to start work on a task"
                     alert.informativeText = "Turn on the AI Agent Sessions plugin in Settings › Plugins."
-                    if let window = self.window { alert.beginSheetModal(for: window) { _ in } }
-                    else { alert.runModal() }
+                    if let window = self.window { alert.beginInStyle(for: window) }
+                    else { alert.runInStyle() }
                     return
                 }
                 let linked = task.sourceURL.map { "\nTask URL: \($0.absoluteString)" } ?? ""
@@ -940,6 +944,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 _ = openDocument(p, in: ctx, activate: false)
             }
             ctx.cursorOffsets = saved.cursorOffsets
+            if let panes = saved.editorPanes, panes.isConsistent { ctx.panes = panes }
+            ctx.syncPanes()
             if let a = saved.activeFile, let i = ctx.documents.firstIndex(where: { $0.path == a }) { ctx.activeIndex = i }
             else if !ctx.documents.isEmpty { ctx.activeIndex = 0 }
             for d in ctx.documents {
@@ -967,7 +973,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         guard let window else { return }
         let wt = current.title
         worktreeButton.attributedTitle = NSAttributedString(string: repository == nil ? "No Git" : wt, attributes: [
-            .font: UI.Font.ui(14), .foregroundColor: ChromeTheme.current(for: leftDock).secondaryText])
+            .font: UI.Font.ui(14), .foregroundColor: UI.secondaryText])
         let file = current.activeDocument.map { " — " + relativePath($0.path) } ?? ""
         window.title = "\(project.name) [\(wt)]\(file)"
         window.representedURL = current.activeDocument.map { URL(fileURLWithPath: $0.path) }
@@ -995,14 +1001,14 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         doc.onDirtyChange = { [weak self] in
             guard let self else { return }
             self.workflowEditor.updateDirty(documents: self.sideDocuments)
-            self.editorArea.updateDirty(documents: self.current.documents(inPane: 0))
-            self.editorArea2.updateDirty(documents: self.current.documents(inPane: 1))
-            for (p, area) in [(0, self.editorArea), (1, self.editorArea2)] {
-                self.showDiskConflict(self.current.documents(inPane: p).first { $0.path == self.current.paneActive[p] }, in: area)
+            for (p, area) in self.editorAreas {
+                let docs = self.current.documents(inPane: p)
+                area.updateDirty(documents: docs)
+                self.showDiskConflict(docs.first { $0.path == self.current.panes.selected(in: p) }, in: area)
             }
             self.window?.isDocumentEdited = self.contexts.values.contains { $0.documents.contains { $0.isDirty } }
         }
-        ctx.pane[path] = ctx.focusedPane
+        ctx.panes.open(path, select: activate)
         let insertAt = ctx.activeIndex >= 0 ? min(ctx.activeIndex + 1, ctx.documents.count) : ctx.documents.count
         ctx.documents.insert(doc, at: insertAt)
         if activate { ctx.activeIndex = insertAt } else if ctx.activeIndex >= insertAt { ctx.activeIndex += 1 }
@@ -1035,45 +1041,39 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func refreshEditorArea(preferredPane: Int? = nil) {
         if let d = current.activeDocument {
             current.touchRecent(d.path)
-            let pane = preferredPane ?? current.focusedPane
-            current.focusedPane = current.mirrored.contains(d.path) ? pane : (current.pane[d.path] ?? 0)
-            current.paneActive[current.focusedPane] = d.path
         }
+        current.syncPanes()
+        if let d = current.activeDocument {
+            if let preferredPane, current.panes.tabs(in: preferredPane).contains(d.path) {
+                current.panes.select(d.path, in: preferredPane)
+            } else {
+                current.panes.reveal(d.path)
+            }
+        }
+        defer { checkShownDocuments() }
         if sideEditor != nil {
             refreshSideEditor()
             updateWindowTitle()
             updateStatusBar()
             return
         }
-        for (p, area) in [(0, editorArea), (1, editorArea2)] {
+        syncEditorViews()
+        editorSplit.show(current.panes.tree)
+        for p in current.panes.tree.panes {
+            let area = editorArea(forPane: p)
             let docs = current.documents(inPane: p)
-            let active = docs.firstIndex { $0.path == current.paneActive[p] } ?? (docs.isEmpty ? -1 : 0)
-            let ctx = current!
+            let active = docs.firstIndex { $0.path == current.panes.selected(in: p) } ?? (docs.isEmpty ? -1 : 0)
             area.show(documents: docs, active: active, editorFor: { [weak self] d in
-                let v = ctx.view(of: d, inPane: p)
+                let v = d.view(inPane: p)
                 // Markdown files get the Editor | Split | Preview container (primary view only).
                 if v === d.editor, let md = d.markdownContainer(onOpen: { path in self?.openFile(path) }) { return md }
                 return v
             })
             showDiskConflict(docs.indices.contains(active) ? docs[active] : nil, in: area)
         }
+        dropUnusedEditorAreas()
+        showFocusedPane()
         syncReviewCompare()
-        let showSecond = !current.documents(inPane: 1).isEmpty
-        let orientationChanged = editorSplit.isVertical != current.splitIsVertical
-        if editorArea2.isHidden == showSecond || orientationChanged {
-            editorSplit.isVertical = current.splitIsVertical
-            editorArea2.isHidden = !showSecond
-            editorSplit.adjustSubviews()
-            if showSecond {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, !self.editorArea2.isHidden else { return }
-                    self.editorSplit.layoutSubtreeIfNeeded()
-                    let bounds = self.editorSplit.bounds
-                    let length = self.editorSplit.isVertical ? bounds.width : bounds.height
-                    self.editorSplit.setPosition(length / 2, ofDividerAt: 0)
-                }
-            }
-        }
         updateWindowTitle()
         updateStatusBar()
         updateBlame()
@@ -1102,8 +1102,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         a.informativeText = "Your changes will be lost if you don't save them."
         a.addButton(withTitle: "Save")
         a.addButton(withTitle: "Cancel")
-        a.addButton(withTitle: "Don't Save")
-        switch a.runModal() {
+        a.addButton(withTitle: "Don't Save").hasDestructiveAction = true
+        switch a.runInStyle() {
         case .alertFirstButtonReturn:
             for d in dirty { save(d) }
             return true
@@ -1112,40 +1112,25 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
     }
 
-    func closeTab(at i: Int) {
-        guard current.documents.indices.contains(i) else { return }
-        let doc = current.documents[i]
-        guard confirmClose([doc]) else { return }
-        sideFiles.remove(doc.path)
-        current.documents.remove(at: i)
-        current.closedTabs.append(doc.path)
-        current.cursorOffsets[doc.path] = doc.editor.selectedRange.location
-        documentClosed(doc, in: current)
-        if current.activeIndex >= current.documents.count { current.activeIndex = current.documents.count - 1 }
-        else if i < current.activeIndex { current.activeIndex -= 1 }
-        refreshEditorArea()
-        current.activeDocument?.editor.focus()
-        scheduleStateSave()
-    }
-
-    func closeOthers(keeping i: Int) {
-        guard current.documents.indices.contains(i) else { return }
-        let keep = current.documents[i]
-        let others = current.documents.filter { $0 !== keep }
-        guard confirmClose(others) else { return }
-        others.forEach { documentClosed($0, in: current) }
-        current.documents = [keep]
-        current.activeIndex = 0
-        refreshEditorArea()
-        scheduleStateSave()
-    }
-
-    func closeAllTabs() {
-        guard confirmClose(current.documents) else { return }
-        current.documents.forEach { documentClosed($0, in: current) }
-        current.documents = []
-        current.activeIndex = -1
-        refreshEditorArea()
+    /// Closes tabs in `pane` (the focused one unless given). A file another pane still shows stays open there, so only
+    /// those leaving their last pane are asked about and closed. The editor beside a workspace tool has no panes: its
+    /// files close everywhere.
+    func close(_ docs: [Document], inPane pane: Int? = nil) {
+        let pane = sideEditor == nil ? pane ?? current.panes.focused : nil
+        let gone = docs.filter { d in pane == nil || !current.panes.panes(showing: d.path).contains { $0 != pane } }
+        guard !docs.isEmpty, confirmClose(gone) else { return }
+        for d in gone {
+            sideFiles.remove(d.path)
+            current.documents.removeAll { $0 === d }
+            current.closedTabs.append(d.path)
+            current.cursorOffsets[d.path] = d.editor.selectedRange.location
+            documentClosed(d, in: current)
+            current.panes.close(d.path)
+        }
+        if let pane { for d in docs { current.panes.close(d.path, in: pane) } }
+        current.activatePaneTab()
+        refreshEditorArea(preferredPane: current.panes.focused)
+        focusedEditor?.focus()
         scheduleStateSave()
     }
 
@@ -1156,7 +1141,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             documentSaved(doc)
             agentFileSaved(doc.path)
         } catch {
-            NSAlert(error: error).runModal()
+            NSAlert(error: error).runInStyle()
         }
     }
 
@@ -1164,7 +1149,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func pushHistory() {
         guard let d = current.activeDocument else { return }
-        let entry = (d.path, d.editor.selectedRange.location)
+        let entry = (d.path, (focusedEditor ?? d.editor).selectedRange.location)
         if let last = current.backStack.last, last.0 == entry.0, abs(last.1 - entry.1) < 3 { return }
         current.backStack.append(entry)
         if current.backStack.count > 100 { current.backStack.removeFirst() }
@@ -1289,7 +1274,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 let panel: NSView
                 if let split = sideEditorSplit(for: tool) {
                     previousSideContext = current.map { ($0.path, $0.activeDocument?.path) }
-                    split.addArrangedSubview(view(for: tool))
+                    split.setPanes(view(for: tool), nil)
                     panel = split
                 } else {
                     panel = view(for: tool)
@@ -1338,8 +1323,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             mainSplit.adjustSubviews()
             rightSplit.adjustSubviews()
             DispatchQueue.main.async { [weak self] in self?.applyDockSizes(anchor) }
-        } else if anchor == .bottom, [.database, .git, .debug, .tests, .review].contains(tool) {
-            DispatchQueue.main.async { [weak self] in self?.applyDockSizes(.bottom, minFraction: 0.4) }
+        } else if anchor == .bottom {
+            // Each bottom tool has its own height: the one the user gave it, or its first one.
+            DispatchQueue.main.async { [weak self] in self?.applyDockSizes(.bottom) }
         }
         if tool == .terminal { terminalPanel.focusActive() }
 
@@ -1354,7 +1340,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     /// The split that holds a workspace tool with an editor beside it (Workflows); nil for the others.
-    private func sideEditorSplit(for tool: StatusBar.Tool?) -> ThemedSplitView? {
+    private func sideEditorSplit(for tool: StatusBar.Tool?) -> PaneSplitView? {
         switch tool {
         case .workflows: return workflowSplit
         default: return nil
@@ -1362,7 +1348,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     /// The split, editor and editor pane of the workspace tool shown, when it keeps an editor beside it.
-    var sideEditor: (split: ThemedSplitView, area: EditorArea, pane: NSView)? {
+    var sideEditor: (split: PaneSplitView, area: EditorArea, pane: NSView)? {
         switch workspaceTool {
         case .workflows: return (workflowSplit, workflowEditor, workflowEditorPane)
         default: return nil
@@ -1383,28 +1369,20 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let active = docs.firstIndex { $0 === current.activeDocument } ?? 0
         let doc = docs[active]
         current.activeIndex = current.documents.firstIndex { $0 === doc }!
-        current.focusedPane = current.pane[doc.path] ?? 0
+        current.panes.reveal(doc.path)
         // Release the project editors' view references before mounting the same document here.
-        editorArea.show(documents: [], active: -1)
-        editorArea2.show(documents: [], active: -1)
+        editorAreas.values.forEach { $0.show(documents: [], active: -1) }
         let opening = side.pane.superview == nil
-        if opening { side.split.addArrangedSubview(side.pane) }
+        if opening { side.split.setPanes(side.split.first, side.pane) }
         side.area.show(documents: docs, active: active) { [weak self] doc in
             doc.markdownContainer(onOpen: { path in self?.openFile(path) }) ?? doc.editor
-        }
-        if opening {
-            side.split.superview?.layoutSubtreeIfNeeded()
-            side.split.setPosition(side.split.bounds.width / 2, ofDividerAt: 0)
         }
     }
 
     @objc private func closeSideEditor() {
         sideFiles.removeAll()
-        for (split, area, pane) in [(workflowSplit, workflowEditor, workflowEditorPane)] {
-            area.show(documents: [], active: -1)
-            pane.removeFromSuperview()
-            split.adjustSubviews()
-        }
+        workflowEditor.show(documents: [], active: -1)
+        workflowSplit.setPanes(workflowSplit.first, nil)
     }
 
     /// Removes the workspace tool (review, task board, workflows) and shows the split again. The dock sizes are
@@ -1438,7 +1416,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             }
             if !rightDock.isHidden {
                 let position = mainSplit.bounds.width - sizes.right - mainSplit.dividerThickness
-                mainSplit.setPosition(position, ofDividerAt: leftDock.isHidden ? 0 : 1)
+                mainSplit.setPosition(position, ofDividerAt: 1)
             }
             if !bottomDock.isHidden {
                 let position = rightSplit.bounds.height - sizes.bottom - rightSplit.dividerThickness
@@ -1476,22 +1454,32 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         current?.activeDocument?.editor.focus()
     }
 
-    private func applyDockSizes(_ anchor: ToolAnchor, minFraction: CGFloat = 0) {
+    private func applyDockSizes(_ anchor: ToolAnchor) {
         switch anchor {
         case .left:
             guard !leftDock.isHidden else { return }
             mainSplit.setPosition(CGFloat(min(max(state.sidebarWidth, 200), 520)), ofDividerAt: 0)
         case .right:
             let total = mainSplit.bounds.width
-            let idx = leftDock.isHidden ? 0 : 1
-            mainSplit.setPosition(total - rightDockWidth, ofDividerAt: idx)
+            // Dividers count hidden panes too: 1 is the right dock's with the left dock open or closed. Moving 0 with
+            // it closed brought the left dock back and left the editor no width.
+            mainSplit.setPosition(total - rightDockWidth - mainSplit.dividerThickness, ofDividerAt: 1)
         case .bottom:
             let total = rightSplit.bounds.height
-            var h = CGFloat(state.terminalHeight)
-            if minFraction > 0 { h = max(h, total * minFraction) }
-            if [.database, .git, .debug, .tests, .review].contains(activeTool ?? .terminal) { h = max(h, total * 0.4) }
-            rightSplit.setPosition(total - h, ofDividerAt: 0)
+            rightSplit.setPosition(total - bottomHeight(for: activeTool ?? .terminal, total: total) - rightSplit.dividerThickness, ofDividerAt: 0)
         }
+    }
+
+    /// The bottom dock's height for a tool: what the user last dragged it to. The tools that share the dock's tabs share
+    /// it too, so going from one to another never moves the divider. Until then the debugger, with its lists, starts at
+    /// 40 % of the window and the others at the terminal's height.
+    func bottomHeight(for tool: StatusBar.Tool, total: CGFloat) -> CGFloat {
+        if let kept = state.bottomHeights?[Self.heightKey(tool)] { return min(CGFloat(kept), max(80, total - 120)) }
+        let height = CGFloat(state.terminalHeight)
+        return tool == .debug ? max(height, total * 0.4) : height
+    }
+    private static func heightKey(_ tool: StatusBar.Tool) -> String {
+        (ToolDock.tabbedTools.contains(tool) ? .terminal : tool).rawValue
     }
 
     private var isLeftPanelHidden: Bool {
@@ -1528,6 +1516,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func updateStripes() {
+        updateToolbarCrumb()
         let active: Set<StatusBar.Tool> = workspaceTool.map { [$0] } ?? Set([visibleTool(at: .left), rightTool, activeTool].compactMap { $0 })
         leftStripe.setActive(active)
         rightStripe.setActive(active)
@@ -1581,14 +1570,25 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func splitViewDidResizeSubviews(_ notification: Notification) {
         guard didInitialLayout, let split = notification.object as? NSSplitView,
               split === mainSplit || split === rightSplit else { return }
+        // Only the user's drags: the window's own resizes and `applyDockSizes` pass here too, and a window made small
+        // for a while would otherwise leave the docks narrow.
+        let event = NSApp.currentEvent?.type
+        guard event == .leftMouseDragged || event == .leftMouseUp else { return }
         if !leftDock.isHidden, leftDock.frame.width > 100 { state.sidebarWidth = Double(leftDock.frame.width) }
         if !rightDock.isHidden, rightDock.frame.width > 100, rightDock.frame.width != rightDockWidth {
             rightDockWidth = rightDock.frame.width
             UserDefaults.standard.set(Double(rightDockWidth), forKey: rightDockWidthKey)
         }
-        if !bottomDock.isHidden, bottomDock.frame.height > 60, activeTool == .terminal || activeTool == .find || activeTool == .problems {
-            state.terminalHeight = Double(bottomDock.frame.height)
-        }
+        if split === rightSplit { rememberBottomHeight() }
+    }
+
+    /// Keeps the bottom dock at its present height for the tool in it.
+    func rememberBottomHeight() {
+        guard !bottomDock.isHidden, bottomDock.frame.height > 60, let tool = activeTool else { return }
+        let height = Double(bottomDock.frame.height)
+        state.bottomHeights = (state.bottomHeights ?? [:]).merging([Self.heightKey(tool): height]) { $1 }
+        if Self.heightKey(tool) == Self.heightKey(.terminal) { state.terminalHeight = height }
+        scheduleStateSave()
     }
 
     // MARK: FileTreeDelegate
@@ -1598,7 +1598,6 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         setBottomTool(.terminal)
         terminalPanel.send("cd \(shellQuote(path))\n")
     }
-    func fileTreeDidChangeFiles(_ tree: FileTreeView) { current.invalidateFileList() }
 
     func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
@@ -1621,31 +1620,27 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func filesChanged(_ rawPaths: [String]) {
         let root = canonicalPath(current.path)
         let excluded = Set(settings.excludedFolders + projectSettings.excludedFolders)
-        let paths = rawPaths.map(canonicalPath).filter { !Self.isIgnoredChange($0, root: root, excluded: excluded) }
+        // Resolving links touches the disk for each path: drop what a build or an install streams before that.
+        var seen = Set<String>()
+        let paths = rawPaths.filter { seen.insert($0).inserted && !Self.isIgnoredChange($0, root: root, excluded: excluded) }
+            .map(canonicalPath).filter { !Self.isIgnoredChange($0, root: root, excluded: excluded) }
         guard !paths.isEmpty else { return }
         let relevant = paths.filter { !$0.contains("/.git/") || $0.hasSuffix("/HEAD") || $0.hasSuffix("/index") }
         let gitInternal = paths.contains { $0.contains("/.git/") || $0.contains("/.git") }
         let visible = relevant.filter { !$0.contains("/.git/") }
         if !visible.isEmpty {
             fileTree.refresh(changedPaths: visible)
-            current.invalidateFileList()
+            current.updateFileList(changed: visible)
         }
+        let php = visible.filter { $0.hasSuffix(".php") }
+        if !php.isEmpty, let index = current.index { Task { await index.refresh(paths: php) } }
         for p in visible {
             if let doc = current.document(for: p), doc.reloadFromDiskIfClean() {
                 documentReloaded(doc)
             }
-            if p.hasSuffix(".php"), let index = current.index {
-                if FileManager.default.fileExists(atPath: p) {
-                    if let text = Document.read(p) { Task { await index.update(path: p, text: text) } }
-                } else {
-                    Task { await index.remove(path: p) }
-                }
-            }
         }
-        if visible.contains(where: { $0.hasSuffix(".php") || $0.hasSuffix(".yaml") || $0.hasSuffix(".yml") || $0.hasSuffix(".twig") || $0.contains("/.env") }) {
-            current.navigator?.refresh()
-        }
-        if !visible.isEmpty || gitInternal { refreshGitStatus(debounce: 0.8) }
+        current.navigator?.refresh(changed: visible)
+        if !visible.isEmpty || gitInternal { refreshGitStatus(debounce: 0.8); refreshGitDiff() }
     }
 
     func repositoryChanged() {
@@ -1653,7 +1648,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             if let repo = repository { worktrees = await loadWorktrees(repo) ?? worktrees }
             current.title = title(forWorktree: current.path)
             updateWindowTitle()
-            for d in current.documents { d.headLoaded = false; refreshLineChanges(d) }
+            reloadLineChanges()
             refreshGitStatus()
         }
     }
@@ -1663,7 +1658,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func headChanged(to branch: String?) {
         let path = current.path
         if let branch { current.title = branch; updateWindowTitle() }
-        for d in current.documents { d.headLoaded = false; refreshLineChanges(d) }
+        reloadLineChanges()
+        refreshGitDiff()
         Task {
             guard let repo = repository, let loaded = await loadWorktrees(repo) else { return }
             worktrees = loaded
@@ -1720,7 +1716,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func updateStatusBar() {
         updateToolbarCrumb()
         guard let current else { return }
-        for area in [editorArea, editorArea2] { area.pathRoot = current.path }
+        editorAreas.values.forEach { $0.pathRoot = current.path }
         if repository != nil {
             let st = current.gitStatus
             let others = worktrees.count > 1 ? "  (\(worktrees.count) worktrees)" : ""
@@ -1741,7 +1737,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
         if let d = current.activeDocument {
             statusBar.setBreadcrumb([project.name] + relativePath(d.path).split(separator: "/").map(String.init))
-            let pos = d.editor.cursorPosition
+            let pos = (focusedEditor ?? d.editor).cursorPosition
             statusBar.position.stringValue = "Ln \(pos.line + 1), Col \(pos.character + 1)"
             statusBar.language.stringValue = d.language.displayName
             statusBar.indent.stringValue = settings.insertSpaces ? "\(settings.tabWidth) spaces" : "Tab"
@@ -1751,7 +1747,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             let st = current.lsp.status(for: d.language)
             switch st {
             case .running: statusBar.server.title = "● \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.Status.success
-            case .starting: statusBar.server.title = "◌ \(serverName(for: d.language))"; statusBar.server.contentTintColor = .secondaryLabelColor
+            case .starting: statusBar.server.title = "◌ \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.secondaryText
             case .notInstalled: statusBar.server.title = "⚠︎ \(serverName(for: d.language)) not installed"; statusBar.server.contentTintColor = UI.Status.warning
             case .failed: statusBar.server.title = "✕ \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.Status.danger
             case .stopped: statusBar.server.title = ""
@@ -1783,7 +1779,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             a.informativeText = "Not installed. Install it with:\n\n\(hint)\n\nThen reopen the file. You can switch servers or turn intelligence off in Settings → Plugins."
             a.addButton(withTitle: "Install in Terminal")
             a.addButton(withTitle: "Close")
-            if a.runModal() == .alertFirstButtonReturn {
+            if a.runInStyle() == .alertFirstButtonReturn {
                 setBottomTool(.terminal)
                 terminalPanel.send(hint + "\n")
             }
@@ -1793,13 +1789,14 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         case .starting: a.informativeText = "Starting…"
         case .stopped: a.informativeText = "Stopped. It starts automatically when you open a file."
         }
-        a.runModal()
+        a.runInStyle()
     }
 
     // MARK: Settings & persistence
 
     func settingsChanged() {
         let s = settings
+        FileDiffView.editorSettings = s
         applyIslands()
         for ctx in contexts.values {
             for d in ctx.documents { d.allEditors.forEach { $0.apply(settings: s) } }
@@ -1842,7 +1839,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     // MARK: Window lifecycle
 
     func confirmCloseAll() -> Bool {
-        confirmClose(contexts.values.flatMap(\.documents))
+        confirmClose(contexts.values.flatMap(\.documents)) && databasePanel?.confirmClose() ?? true
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -1876,6 +1873,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if let autoSaveObserver { NotificationCenter.default.removeObserver(autoSaveObserver) }
         let ctxs = Array(contexts.values)
         let db = databasePanel
+        db?.saveConsoles()
         debugSession?.stopListening()
         shutdownWorkflows()
         shutdownAgents()
@@ -1901,6 +1899,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if item.action == #selector(openInOtherSplit(_:)) || item.action == #selector(openInSplitDown(_:))
             || item.action == #selector(splitRight(_:)) || item.action == #selector(splitDown(_:)) {
             return sideEditor == nil && current?.activeDocument != nil
+        }
+        if [#selector(unsplit(_:)), #selector(focusOtherSplit(_:)), #selector(moveToOtherSplit(_:)), #selector(rotateSplit(_:))].contains(item.action) {
+            return sideEditor == nil && current?.panes.tree.isSplit == true
         }
         let editorActions: Set<Selector> = [
             #selector(goToLine(_:)), #selector(editorFind(_:)), #selector(editorReplace(_:)), #selector(toggleLineComment(_:)),
@@ -1950,7 +1951,7 @@ extension ProjectWindowController: @MainActor ProjectActions {
         if !editorHasFocus, activeTool == .terminal, let fr = window?.firstResponder as? NSView, fr.isDescendant(of: terminalPanel) {
             terminalPanel.closeActiveSession(); return
         }
-        closeTab(at: current.activeIndex)
+        if let d = current.activeDocument { close([d]) }
     }
     @objc func reopenClosedTab(_ sender: Any?) { if let p = current.closedTabs.popLast() { openFile(p) } }
     @objc func goToLine(_ sender: Any?) { focusedEditor?.showGoToLine() }
@@ -1976,21 +1977,19 @@ extension ProjectWindowController: @MainActor ProjectActions {
 
     @objc func navigateBack(_ sender: Any?) {
         guard let entry = current.backStack.popLast() else { return }
-        if let d = current.activeDocument { current.forwardStack.append((d.path, d.editor.selectedRange.location)) }
+        if let d = current.activeDocument { current.forwardStack.append((d.path, (focusedEditor ?? d.editor).selectedRange.location)) }
         jump(to: entry)
     }
     @objc func navigateForward(_ sender: Any?) {
         guard let entry = current.forwardStack.popLast() else { return }
-        if let d = current.activeDocument { current.backStack.append((d.path, d.editor.selectedRange.location)) }
+        if let d = current.activeDocument { current.backStack.append((d.path, (focusedEditor ?? d.editor).selectedRange.location)) }
         jump(to: entry)
     }
     @objc func nextTab(_ sender: Any?) {
-        guard !current.documents.isEmpty else { return }
-        activateTab((current.activeIndex + 1) % current.documents.count)
+        stepTab(1)
     }
     @objc func previousTab(_ sender: Any?) {
-        guard !current.documents.isEmpty else { return }
-        activateTab((current.activeIndex - 1 + current.documents.count) % current.documents.count)
+        stepTab(-1)
     }
 
     @objc func findInProject(_ sender: Any?) {
@@ -2005,9 +2004,11 @@ extension ProjectWindowController: @MainActor ProjectActions {
     func runProjectSearch(_ q: String, caseSensitive: Bool, regex: Bool) {
         let root = current.path
         let excluded = settings.excludedFolders + projectSettings.excludedFolders
-        Task {
+        projectSearchTask?.cancel()   // a slow earlier search must not land over this one
+        projectSearchTask = Task { [weak self] in
             let results = await ProjectSearch.run(query: q, root: root, caseSensitive: caseSensitive, regex: regex, excluded: excluded)
-            findPanel.set(results: results)
+            guard !Task.isCancelled else { return }
+            self?.findPanel.set(results: results)
         }
     }
 

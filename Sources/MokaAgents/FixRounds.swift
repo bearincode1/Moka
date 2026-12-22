@@ -10,6 +10,17 @@ public enum FixNotice: Equatable, Sendable {
     case needsYou(String)
 }
 
+/// What a run's reviewer made of a round's changes.
+public struct RoundReview: Equatable, Sendable {
+    /// The blocking findings as text, for one more turn of the agent; nil when there is nothing to send back.
+    public var findings: String?
+    /// Why the round waits for the user instead of being pushed: the reviewer failed or did not read every change. Nil
+    /// when it read them all, or there was nothing to review.
+    public var stop: String?
+
+    public init(findings: String? = nil, stop: String? = nil) { self.findings = findings; self.stop = stop }
+}
+
 /// What a workflow run adds to the review rounds of its anchor session. Implemented by MokaWorkflows' runner.
 @MainActor public protocol FixRoundRunHooks: AnyObject {
     /// Whether `anchor` is the anchor session of a run in review.
@@ -19,9 +30,8 @@ public enum FixNotice: Equatable, Sendable {
     /// Before round `number`: makes the run's worktree writable and returns the session the round goes to (starting a
     /// seeded one when needed). Throws with the reason the round cannot run.
     func prepareRound(anchor: UUID, number: Int) async throws -> UUID
-    /// The run's reviewer on the round's changes since `base`: the blocking findings as text, nil when there is nothing
-    /// to send back (approved, no review in the code loop, nothing reviewable).
-    func reviewRound(anchor: UUID, number: Int, base: String) async -> String?
+    /// The run's reviewer on the round's changes since `base` (a commit or a tree). Empty when the code loop has no review.
+    func reviewRound(anchor: UUID, number: Int, base: String) async -> RoundReview
     /// The run's checks: the reason the round stops, nil when all passed or there are none.
     func verifyRound(anchor: UUID, number: Int) async -> String?
     /// The round ended in `round.phase`; `reason` is the stop reason when there is one.
@@ -268,12 +278,17 @@ public final class FixRounds {
             }
             if let h = runHooks {
                 // The run's reviewer on what the agent changed, then one more turn for its blocking findings.
-                if needsAgent, let findings = await h.reviewRound(anchor: id, number: number, base: roundBase) {
+                var review = RoundReview()
+                if needsAgent {
+                    review = await h.reviewRound(anchor: id, number: number, base: await reviewBase(git, tip: roundBase, target: "origin/\(base)"))
+                }
+                if let findings = review.findings {
                     let turn = await agentTurn(agent, FixRoundText.findings(number: number, findings: findings), worktree: r)
                     if let reason = turn.stop { return stop(id, reason) }
                     keepReplies(id, turn.text, items)
                 }
                 if let reason = await h.verifyRound(anchor: id, number: number) { return stop(id, reason) }
+                if let reason = review.stop { return stop(id, reason) }
             }
             let summary = FixRoundText.summary(items)
             if automatic { manager.updateFixes(id) { p in p.autoRounds = (p.autoRounds ?? 0) + 1 } }
@@ -309,6 +324,24 @@ public final class FixRounds {
         } catch {
             stop(id, error.localizedDescription)
         }
+    }
+
+    /// What a round's changes are compared with for its review: the branch as it was pushed or, when the round merged the
+    /// target in, that merge as git makes it. The target's own changes were reviewed there; what is left is the agent's
+    /// work, how it resolved the conflicts included.
+    private func reviewBase(_ git: GitOperations, tip: String, target: String) async -> String {
+        func read(_ args: [String]) async -> String? {
+            (try? await git.run(args))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var merged = await read(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+        if merged == nil { merged = await read(["merge-base", "HEAD", target]) }
+        guard let merged, !merged.isEmpty else { return tip }
+        let known = try? await Shell.run("git", ["merge-base", "--is-ancestor", merged, tip], cwd: git.root)
+        guard known?.exitCode == 1 else { return tip }   // 0: the target brought nothing new
+        // 1 is a merge with conflicts: its tree holds them marked, so their resolution shows as the agent's work.
+        guard let merge = try? await Shell.run("git", ["merge-tree", "--write-tree", tip, merged], cwd: git.root),
+              merge.exitCode <= 1, let tree = merge.stdout.split(separator: "\n").first, tree.allSatisfy(\.isHexDigit) else { return tip }
+        return String(tree)
     }
 
     private func stop(_ id: UUID, _ reason: String) {

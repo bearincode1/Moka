@@ -104,7 +104,7 @@ extension ProjectWindowController {
                 a.messageText = "Push “\(branch)” to origin first?"
                 a.informativeText = "The branch has no upstream yet. Moka will run `git push -u origin \(branch)` in the terminal, then open the \(remote.host == .github ? "pull request" : "merge request") page."
                 a.addButton(withTitle: "Push and Open"); a.addButton(withTitle: "Just Open"); a.addButton(withTitle: "Cancel")
-                let r = a.runModal()
+                let r = a.runInStyle()
                 if r == .alertThirdButtonReturn { return }
                 if r == .alertFirstButtonReturn {
                     runInTerminal("git push -u origin \(shellQuote(branch))", label: "Push")

@@ -91,7 +91,7 @@ struct WelcomeView: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .contextMenu {
-                            Button("Show in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: r.rootPath) }
+                            Button("Reveal in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: r.rootPath) }
                             Button("Remove from Recent Projects") {
                                 AppEnvironment.shared.store.removeProject(id: r.id)
                                 model.reload()

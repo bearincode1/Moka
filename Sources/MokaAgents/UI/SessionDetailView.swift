@@ -127,7 +127,7 @@ import MokaTasks
     public var besideShown = false {
         didSet {
             besideButton.active = besideShown
-            besideButton.toolTip = besideShown ? "Show in Centre" : "Show Beside Editor"
+            besideButton.toolTip = besideShown ? "Show in Center" : "Show Beside Editor"
             besideButton.setAccessibilityLabel(besideButton.toolTip)
             syncHeaderButtons()
         }
@@ -151,7 +151,7 @@ import MokaTasks
     let worktreeTextButton = FolioButton(.quiet, title: "Switch to Worktree", compact: true)
     /// The worktree Moka is on (the host keeps it up to date).
     public var currentWorktree: String? { didSet { if currentWorktree != oldValue { syncWorktreeButton() } } }
-    private let placeholder = oneLineLabel(size: 13)
+    private let placeholder = EmptyState(symbol: "cup", title: "Select a session")
     private let headerBox = ThemedView()
     private let headerRule = HairlineView()
     private let content: ThemedView = { let v = ThemedView(); v.fill = { $0.editor }; return v }()
@@ -199,10 +199,8 @@ import MokaTasks
     private func build() {
         headerBox.fill = { $0.editor }
         composerBox.fill = { $0.editor }
-        for v in [headerBox, headerRule, content, composerBox, placeholder] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
-        placeholder.stringValue = "Select a session"
-        placeholder.textColor = TX.secondary
-        placeholder.alignment = .center
+        for v in [headerBox, headerRule, content, composerBox] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        placeholder.center(in: self, of: self)
 
         reviewButton.target = self; reviewButton.action = #selector(review)
         reviewButton.toolTip = "Review changes"
@@ -339,8 +337,6 @@ import MokaTasks
             composerScroll.topAnchor.constraint(equalTo: composerFrame.topAnchor, constant: 14), composerHeight,
             bar.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 8), bar.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor, constant: -14),
             bar.topAnchor.constraint(equalTo: composerScroll.bottomAnchor, constant: 8), bar.bottomAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: -12),
-            placeholder.centerXAnchor.constraint(equalTo: centerXAnchor), placeholder.centerYAnchor.constraint(equalTo: centerYAnchor),
-            placeholder.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
         ])
         let wide = composerFrame.leadingAnchor.constraint(equalTo: composerBox.leadingAnchor, constant: Self.composerInset)
         wide.priority = .init(490); wide.isActive = true   // below the window's stay-put 500: the composer never resizes its window
@@ -652,7 +648,7 @@ import MokaTasks
         func add(_ title: String, _ symbol: String, _ sel: Selector, enabled: Bool = true) {
             let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
             it.target = self; it.isEnabled = enabled
-            it.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            it.image = MokaCore.FolioIconButton.glyph(symbol, size: 15)
             menu.addItem(it)
         }
         menu.autoenablesItems = false

@@ -15,7 +15,7 @@ final class ModelTests: XCTestCase {
     func testLenientEnumParsing() {
         XCTAssertEqual(FindingSeverity(rawAIValue: "HIGH"), .high)
         XCTAssertEqual(FindingSeverity(rawAIValue: " high "), .high)
-        XCTAssertEqual(FindingSeverity(rawAIValue: "blocker"), .unknown)
+        XCTAssertEqual(FindingSeverity(rawAIValue: "whatever"), .unknown)
         XCTAssertEqual(FindingSeverity(rawAIValue: nil), .unknown)
         XCTAssertEqual(FindingCategory(rawAIValue: "Security"), .security)
         XCTAssertEqual(ReviewVerdict(rawAIValue: "needs-changes"), .needsChanges)

@@ -1,6 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 import MokaCore
+import MokaGit
 
 /// A Folio card: the document fill, a hairline rim, radius 12.
 @MainActor class CardView: NSView {
@@ -210,8 +211,10 @@ func stripCodeFences(_ text: String) -> String {
             let abs = path.hasPrefix("/") ? path : (path.hasPrefix("~") ? (path as NSString).expandingTildeInPath : worktree + "/" + path)
             open(abs, line)
         }
-        text.attributedStringValue = MarkdownRenderer.render(t, font: context.font, codeFont: context.codeFont)
+        text.attributedStringValue = MarkdownRenderer.render(t, font: context.font, codeFont: context.codeFont, blocks: blocks)
     }
+    /// A reply grows many times a second: only its last block is new.
+    private let blocks = MarkdownRenderer.BlockCache()
 }
 
 /// A collapsible activity line (thinking, project instructions): icon, label, chevron; the text under it when open.
@@ -404,18 +407,15 @@ func stripCodeFences(_ text: String) -> String {
         }
     }
 
+    /// The changed lines of an edit, found as the review's diff finds them. An edit is a piece of a file, so whether
+    /// its text ends with a line break says nothing about the file.
+    private static func changes(old: String?, new: String) -> (old: DiffText, new: DiffText, blocks: [LineDiff.Hunk]) {
+        let old = DiffText(old ?? ""), new = DiffText(new)
+        return (old, new, LineDiff.compare(old: old, new: new, ignoringLastNewline: true))
+    }
+
     static func counts(old: String?, new: String) -> (added: Int, removed: Int) {
-        func lines(_ s: String) -> [Substring] {
-            var p = s.split(separator: "\n", omittingEmptySubsequences: false)
-            if p.last == "" { p.removeLast() }
-            return p
-        }
-        let o = old.map(lines) ?? [], n = lines(new)
-        var p = 0
-        while p < o.count, p < n.count, o[p] == n[p] { p += 1 }
-        var s = 0
-        while s < o.count - p, s < n.count - p, o[o.count - 1 - s] == n[n.count - 1 - s] { s += 1 }
-        return (n.count - p - s, o.count - p - s)
+        changes(old: old, new: new).blocks.reduce(into: (0, 0)) { $0.0 += $1.new.count; $0.1 += $1.old.count }
     }
 
     static func summaryText(_ t: ToolCallInfo) -> String {
@@ -528,9 +528,9 @@ func stripCodeFences(_ text: String) -> String {
             add(OutputBlockView(content: l))
         }
         if total > cap, !showAll {
-            let b = NSButton(title: "Show all \(total) lines", target: self, action: #selector(revealAll))
+            let b = NSButton(title: "Show All \(total) Lines", target: self, action: #selector(revealAll))
             b.isBordered = false; b.alignment = .left
-            b.attributedTitle = NSAttributedString(string: "Show all \(total) lines", attributes: [.font: UI.Font.ui(12.5), .foregroundColor: context.style.chrome.accent])
+            b.attributedTitle = NSAttributedString(string: "Show All \(total) Lines", attributes: [.font: UI.Font.ui(12.5), .foregroundColor: context.style.chrome.accent])
             add(b)
         }
         body.isHidden = body.arrangedSubviews.isEmpty
@@ -541,24 +541,20 @@ func stripCodeFences(_ text: String) -> String {
         if let t = linkTargets[b.title] { ctx?.onOpenFile(t.0, t.1) }
     }
 
-    /// −/+ lines of a diff (changed region only), whole removed lines in poppy and added in meadow.
+    /// −/+ lines of an edit's changes, whole removed lines in poppy and added in meadow, with a mark between changes
+    /// that have unchanged lines between them.
     static func diffLines(old: String?, new: String, font: NSFont, style: TranscriptStyle? = nil) -> [NSAttributedString] {
         let colours = style?.diffColours ?? (added: TX.added, deleted: TX.deleted)
-        func split(_ s: String) -> [Substring] {
-            var parts = s.split(separator: "\n", omittingEmptySubsequences: false)
-            if parts.last == "" { parts.removeLast() }
-            return parts
-        }
-        let oldLines = old.map(split) ?? [], newLines = split(new)
-        var p = 0
-        while p < oldLines.count, p < newLines.count, oldLines[p] == newLines[p] { p += 1 }
-        var s = 0
-        while s < oldLines.count - p, s < newLines.count - p, oldLines[oldLines.count - 1 - s] == newLines[newLines.count - 1 - s] { s += 1 }
-        let removed = oldLines[p..<(oldLines.count - s)], added = newLines[p..<(newLines.count - s)]
         func line(_ prefix: String, _ l: Substring, _ c: NSColor) -> NSAttributedString {
             NSAttributedString(string: prefix + l, attributes: [.font: font, .foregroundColor: c, .backgroundColor: c.withAlphaComponent(0.12)])
         }
-        return removed.map { line("− ", $0, colours.deleted) } + added.map { line("+ ", $0, colours.added) }
+        let (old, new, blocks) = changes(old: old, new: new)
+        var out: [NSAttributedString] = []
+        for block in blocks {
+            if !out.isEmpty { out.append(NSAttributedString(string: "⋯", attributes: [.font: font, .foregroundColor: style?.chrome.mutedText ?? TX.dim])) }
+            out += block.old.map { line("− ", old.lines[$0], colours.deleted) } + block.new.map { line("+ ", new.lines[$0], colours.added) }
+        }
+        return out
     }
 }
 
@@ -649,7 +645,7 @@ func stripCodeFences(_ text: String) -> String {
             buttons.isHidden = true
             result.isHidden = false
             let name = req.options.first { $0.id == answer }?.name
-            result.stringValue = answer == "cancelled" ? "Cancelled" : (name.map { "Answered: \($0)" } ?? "Answered")
+            result.stringValue = answer == "cancelled" ? "Canceled" : (name.map { "Answered: \($0)" } ?? "Answered")
         } else {
             buttons.isHidden = false
             result.isHidden = true
@@ -714,7 +710,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
     private let scroll = NSScrollView()
     private let doc = FlippedView()
     private let stack = NSStackView()
-    private let notice = oneLineLabel(size: 11, color: .secondaryLabelColor)
+    private let notice = oneLineLabel(size: 11, color: UI.secondaryText)
     private var views: [String: NSView] = [:]
     private var prints: [String: Int] = [:]
     private var kinds: [String: String] = [:]
@@ -951,7 +947,8 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         for (i, v) in desired.enumerated() where i + 1 < desired.count {
             let a = entries.indices.contains(i - (hidden > 0 ? 1 : 0)) ? entries[i - (hidden > 0 ? 1 : 0)].kind : ""
             let b = entries.indices.contains(i + 1 - (hidden > 0 ? 1 : 0)) ? entries[i + 1 - (hidden > 0 ? 1 : 0)].kind : ""
-            stack.setCustomSpacing(Self.spacing(after: a, before: b), after: v)
+            let gap = Self.spacing(after: a, before: b)
+            if stack.customSpacing(after: v) != gap { stack.setCustomSpacing(gap, after: v) }
         }
         if wasAtBottom {
             // Layout settles over a pass or two; scroll after it.

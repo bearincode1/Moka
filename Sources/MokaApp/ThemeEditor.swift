@@ -80,7 +80,7 @@ final class ThemeEditorModel: ObservableObject {
         let panel = color(section: .chrome, key: "panel"), editor = color(section: .editor, key: "background")
         let worst = min(Contrast.ratio(w, panel), Contrast.ratio(w, editor))
         guard worst < ThemeDerivation.backdropFloor else { return nil }
-        return String(format: "The window backdrop is too close to the panel or editor colour (%.2f:1, needs %.2f:1); Moka will adjust it when islands are on.",
+        return String(format: "The window backdrop is too close to the panel or editor color (%.2f:1, needs %.2f:1); Moka will adjust it when islands are on.",
                       worst, ThemeDerivation.backdropFloor)
     }
 
@@ -154,11 +154,15 @@ struct ThemeEditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            DialogHeader(title: "Edit Theme").frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 14)
             HStack(alignment: .top, spacing: 16) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        TextField("Name", text: Binding(get: { model.name }, set: { model.name = $0 }))
-                            .textFieldStyle(.roundedBorder)
+                        VStack(alignment: .leading, spacing: 6) {
+                            FieldLabel("Name")
+                            FieldText("Theme name", text: Binding(get: { model.name }, set: { model.name = $0 }), label: "Name")
+                        }
                         section("Chrome", .chrome, ThemeEditorModel.chromeKeys)
                         backdropRow
                         if let w = model.backdropWarning { warning(w) }
@@ -170,23 +174,23 @@ struct ThemeEditorView: View {
                 .frame(width: 400)
                 ThemePreview(view: model.preview)
                     .frame(width: 380, height: 300)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                    .clipShape(RoundedRectangle(cornerRadius: UI.Radius.large, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: UI.Radius.large, style: .continuous).strokeBorder(Color(nsColor: UI.dynamic { $0.hairline })))
             }
-            .padding(16)
-            Divider()
-            HStack {
+            .padding(.horizontal, 20).padding(.bottom, 14)
+            Rectangle().fill(Color(nsColor: UI.dynamic { $0.hairline })).frame(height: 1)
+            HStack(spacing: UI.Space.s) {
                 if let e = model.lastError { Text(e).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.danger)) }
                 Spacer()
                 if model.canReset {
-                    Button("Reset to original") { model.resetToOriginal() }
+                    RoastButtonView(kind: .text(quiet: false), title: "Reset to Original") { model.resetToOriginal() }
                 }
-                Button("Done") { model.flush(); onDone() }.keyboardShortcut(.defaultAction)
+                RoastButtonView(kind: .primary(shortcut: "↩"), title: "Done", key: "\r") { model.flush(); onDone() }
             }
-            .padding(12)
+            .padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .frame(width: 830, height: 560)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(width: 840, height: 620)
+        .background(Color(nsColor: UI.dynamic { $0.panel }))
     }
 
     private func section(_ title: String, _ s: ThemeEditorModel.Section, _ keys: [String]) -> some View {
@@ -195,11 +199,14 @@ struct ThemeEditorView: View {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
                 ForEach(keys, id: \.self) { k in
                     HStack(spacing: 6) {
+                        // Wells first, so they line up in a column whatever the length of the names.
                         ColorPicker(ThemeEditorModel.label(k), selection: Binding(
                             get: { Color(nsColor: model.color(section: s, key: k)) },
                             set: { model.setColor(NSColor($0), section: s, key: k) }))
+                            .labelsHidden()
+                        Text(ThemeEditorModel.label(k)).lineLimit(1)
                         if s == .tokens, let r = model.tokenWarnings[k] {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            FolioGlyph("exclamationmark.triangle", size: 13).foregroundStyle(Color(nsColor: UI.Status.warning))
                                 .help(String(format: "Hard to read: %.1f:1 against the editor background (aim for %.0f:1).", r, ThemeEditorModel.tokenFloor(k)))
                         }
                     }
@@ -214,15 +221,15 @@ struct ThemeEditorView: View {
                 get: { Color(nsColor: model.backdrop ?? ThemeColor.parse(model.completed.style.windowBackground ?? "") ?? .gray) },
                 set: { model.setBackdrop(NSColor($0)) }))
             if model.backdrop != nil {
-                Button("Use derived") { model.setBackdrop(nil) }.controlSize(.small)
+                KitButton("Use Derived") { model.setBackdrop(nil) }
             } else {
-                Text("derived").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+                Text("Derived").font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.secondaryText))
             }
         }
     }
 
     private func warning(_ s: String) -> some View {
-        Label(s, systemImage: "exclamationmark.triangle.fill")
+        Label { Text(s) } icon: { FolioGlyph("exclamationmark.triangle", size: 12) }
             .font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.Status.warning))
     }
 }

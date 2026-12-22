@@ -1,6 +1,17 @@
 import XCTest
 @testable import MokaDatabase
 
+final class NumberTextTests: XCTestCase {
+    func testWhatIsANumberInSQL() {
+        for yes in ["0", "12", "-1.5", "+3", "1.", ".5", "1e5", "2.5E-3", "007"] { XCTAssertTrue(NumberText.isNumber(yes), yes) }
+        for no in ["", "-", ".", "1a", "1 ", "1\n", "e5", "1e", "1e+", "1.2.3", "0x1F", "\u{0663}", "NaN", "1,5"] { XCTAssertFalse(NumberText.isNumber(no), no) }
+    }
+    func testJSONIsStricter() {
+        for yes in ["0", "-0.5", "10", "1e5"] { XCTAssertTrue(NumberText.isNumber(yes, strict: true), yes) }
+        for no in ["+3", "007", "1.", ".5", "-", ""] { XCTAssertFalse(NumberText.isNumber(no, strict: true), no) }
+    }
+}
+
 final class ResultTests: XCTestCase {
     let result = QueryResult(columns: ["id", "name", "note"], columnTypes: ["int", "varchar(20)", "text"],
                              rows: [["1", "Ann, \"A\"", nil], ["2", "Bob", "line1\nline2"], ["3", "O'Neil", ""]])

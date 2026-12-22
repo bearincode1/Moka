@@ -71,12 +71,7 @@ import MokaCore
 
     /// A template image filled with `color` (Folio icons are masks).
     static func tinted(_ image: NSImage, _ color: NSColor) -> NSImage {
-        NSImage(size: image.size, flipped: false) { r in
-            image.draw(in: r)
-            color.setFill()
-            r.fill(using: .sourceIn)
-            return true
-        }
+        image.tinted(color)
     }
 }
 
@@ -248,7 +243,7 @@ import MokaCore
     required init?(coder: NSCoder) { fatalError() }
 
     private var iconWidth: CGFloat {
-        guard let symbol, let image = WF.symbol(symbol, size: Self.iconSize, weight: .medium, color: .labelColor, for: self)
+        guard let symbol, let image = WF.symbol(symbol, size: Self.iconSize, weight: .medium, color: UI.text, for: self)
         else { return 0 }
         return ceil(image.size.width) + 7
     }
@@ -653,13 +648,37 @@ final class PaddedComboCell: NSComboBoxCell {
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
         // The system arrow is not drawn: only the text, then our chevron (the click area stays the system's).
         super.drawInterior(withFrame: inner(cellFrame), in: controlView)
-        guard let chev = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold)) else { return }
-        let colour = MainActor.assumeIsolated { ChromeTheme.current(for: controlView).secondaryText }
-        let tinted = NSImage(size: chev.size, flipped: false) { r in chev.draw(in: r); colour.setFill(); r.fill(using: .sourceIn); return true }
-        tinted.draw(in: NSRect(x: cellFrame.maxX - 10 - chev.size.width, y: cellFrame.midY - chev.size.height / 2,
-                               width: chev.size.width, height: chev.size.height))
+        MainActor.assumeIsolated {
+            FolioIcons.drawArrow(right: cellFrame.maxX - 9, midY: cellFrame.midY, colour: ChromeTheme.current(for: controlView).secondaryText)
+        }
     }
+}
+
+// MARK: - Stepper
+
+/// The system stepper's two halves, drawn as a field box with our arrows.
+@MainActor final class FolioStepper: NSStepper {
+    override var intrinsicContentSize: NSSize { NSSize(width: 22, height: 28) }
+    override func draw(_ dirtyRect: NSRect) {
+        let t = ChromeTheme.current(for: self)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: UI.Radius.small, yRadius: UI.Radius.small)
+        t.inputFill.setFill(); path.fill()
+        t.inputRim.setStroke(); path.lineWidth = 1; path.stroke()
+        let ink = t.secondaryText, top = isFlipped ? bounds.minY : bounds.maxY
+        for (up, live) in [(true, doubleValue < maxValue), (false, doubleValue > minValue)] {
+            let y = bounds.midY + (abs(top - bounds.midY) / 2 - 1) * ((up == isFlipped) ? -1 : 1)
+            let arrow = NSBezierPath(), tip: CGFloat = up == isFlipped ? -1.75 : 1.75
+            arrow.move(to: NSPoint(x: bounds.midX - 3.5, y: y - tip))
+            arrow.line(to: NSPoint(x: bounds.midX, y: y + tip))
+            arrow.line(to: NSPoint(x: bounds.midX + 3.5, y: y - tip))
+            arrow.lineWidth = 1.4
+            arrow.lineCapStyle = .round
+            arrow.lineJoinStyle = .round
+            ink.withAlphaComponent(live && isEnabled ? 1 : 0.4).setStroke()
+            arrow.stroke()
+        }
+    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
 
 // MARK: - Switch

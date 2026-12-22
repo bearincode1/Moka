@@ -23,7 +23,9 @@ import MokaCore
     var onClose: (() -> Void)?
     init(title: String, leftTitle: String, left: String, rightTitle: String, right: String,
          language: Language, settings: AppSettings) {
-        let diff = FileDiffView(title: title, leftTitle: leftTitle, left: left, rightTitle: rightTitle,
+        // The window's title says what is compared; the header names the file.
+        let file = title.range(of: ": ").map { String(title[..<$0.lowerBound]) } ?? title
+        let diff = FileDiffView(title: file, leftTitle: leftTitle, left: left, rightTitle: rightTitle,
                                 right: right, language: language, settings: settings)
         let win = NSWindow(contentRect: diff.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         super.init(window: win)

@@ -6,7 +6,7 @@ import MokaGitUI
 import MokaReview
 
 /// The review tool window: the request list on the left, and Overview · Changes · Discussion for the selected request.
-@MainActor public final class CodeReviewPanel: NSView, NSTextViewDelegate, NSSplitViewDelegate {
+@MainActor public final class CodeReviewPanel: NSView, NSTextViewDelegate {
     public var onOpenFile: ((String, Int) -> Void)?
     public var onCheckoutInWorktree: ((_ branch: String, _ remoteRef: String) -> Void)?
     /// Opens a file of the selected request in the editor (absolute path, 1-based line, merge base).
@@ -31,7 +31,7 @@ import MokaReview
         alert.informativeText = "The reviewer read nothing beyond the changed lines, so these comments rest on the diff alone."
         alert.addButton(withTitle: "Post")
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
+        return alert.runInStyle() == .alertFirstButtonReturn
     }
 
     private var worktree: String
@@ -58,8 +58,15 @@ import MokaReview
     private var diff: ReviewDiff?
     /// Requests whose comments are being posted.
     private(set) var postingKeys: Set<String> = []
+    /// The request's latest known head: a stored review of another one is stale.
     private var currentHead = ""
-    private var currentBase = ""
+    /// The two revisions `diff` compares. What the Changes tab reads and comments on belongs to these, even when the
+    /// request has moved on since.
+    private var diffRevisions: (base: String, head: String)?
+    var diffRevisionsForTesting: (base: String, head: String)? { diffRevisions }
+    var changesForTesting: ReviewChangesListView { changes }
+    /// Bumped by every load of the diff, so an older one that finishes late is dropped.
+    private var diffToken = 0
     private var diffLoading = false
     private var diffFailed = false
     /// The reviewer's worktree for the selected request, created on first use.
@@ -86,18 +93,15 @@ import MokaReview
     /// light/dark change rebuilds them.
     private var sidebarLook: (generation: Int, dark: Bool)?
     private var searchText = ""
-    private let split = ThemedSplitView()
+    /// The requests beside the detail, or above it where there is no room.
+    private let split = PaneSplitView(sideBySide: true, position: .first(320))
     private var listPane: NSView!
     public var isSidebarHidden: Bool {
         get { listPane.isHidden }
         set {
             guard newValue != listPane.isHidden else { return }
             listPane.isHidden = newValue
-            listWidthPref.isActive = !newValue && split.isVertical
-            listHeightPref.isActive = !newValue && !split.isVertical
-            split.adjustSubviews()
-            didPositionSplit = false
-            needsLayout = true
+            split.panesChanged()
         }
     }
 
@@ -120,19 +124,22 @@ import MokaReview
         v.setContentHuggingPriority(.defaultLow, for: .vertical); v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         return v
     }
-    private var didPositionSplit = false
-    private var listWidthPref: NSLayoutConstraint!
-    private var listHeightPref: NSLayoutConstraint!
     private let listRows = ReviewRowsList()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let numberLabel = lineLabel(font: RV.mono(15, bold: true), color: RV.dim)
-    private let titleLabel = NSTextField(wrappingLabelWithString: "Select a request")
+    private let titleLabel = NSTextField(wrappingLabelWithString: "")
+    /// In place of the detail while no request is selected.
+    private let noSelection = EmptyState(symbol: "arrow.triangle.merge", title: "")
+    /// In place of the list while it has nothing to show: why.
+    private let emptyList = EmptyState(symbol: "arrow.triangle.merge", title: "")
+    /// Header, tabs and their contents.
+    private var detailStack: NSStackView!
     /// The request's state, branches, author, checks and decision, as tags.
     private let metaRow = FlowRow()
     /// Plain text of the meta line, for the harness and tests.
     private(set) var metaText = ""
     private let tabs = FolioTabStrip(titles: ["Overview", "Changes", "Discussion"])
-    private let discussion = ThemedSplitView()
+    private let discussion = PaneSplitView(sideBySide: false, position: .fraction(0.5))
     private let overview = ReviewOverviewView(frame: .zero)
     private let changes = ReviewChangesListView(frame: .zero)
     private let commentsView = NSTextView()
@@ -230,7 +237,7 @@ import MokaReview
         selectionToken += 1; changes.resetNavigation()
         worktree = path
         backend = nil; backendLoaded = false
-        requests = []; selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""; currentBase = ""
+        requests = []; selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""; diffRevisions = nil
         navPosition = nil
         reloadListUI(); showDetails()
         refresh()
@@ -257,9 +264,9 @@ import MokaReview
     public func applyIslands(radius: CGFloat, gap: CGFloat?) {
         (listPane as? ThemedView)?.cornerRadius = radius
         detailSurface?.cornerRadius = radius
-        split.islandGap = gap
+        split.gap = gap
     }
-    var splitForTesting: NSSplitView { split }
+    var splitForTesting: PaneSplitView { split }
     var listRowViewsForTesting: [NSView] { listRows.rowViewsForTesting }
     var roastCountsForTesting: String { roastHeader.counts }
 
@@ -323,9 +330,7 @@ import MokaReview
                 self.requests = list
                 self.reloadListUI()
                 self.setStatus(list.isEmpty ? "No \(be.provider.requestNoun.lowercased()) found." : "")
-                if self.selected == nil {
-                    self.titleLabel.stringValue = "Select a \(be.provider == .github ? "pull request" : "merge request")"
-                }
+                self.showSelectionState()
             } catch {
                 guard token == self.loadToken else { self.end(); return }
                 self.requests = []; self.reloadListUI()
@@ -381,7 +386,10 @@ import MokaReview
         buttonRow.spacing = 2
         buttonRow.setContentHuggingPriority(.required, for: .horizontal)
         buttonRow.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let titleRow = NSStackView(views: [numberLabel, titleLabel, buttonRow])
+        let titleText = NSStackView(views: [numberLabel, titleLabel])
+        titleText.alignment = .firstBaseline
+        titleText.edgeInsets.top = 2   // the first line in the middle of the buttons' height
+        let titleRow = NSStackView(views: [titleText, buttonRow])
         titleRow.orientation = .horizontal
         titleRow.alignment = .top
         titleRow.spacing = 8
@@ -444,15 +452,15 @@ import MokaReview
         descScroll.translatesAutoresizingMaskIntoConstraints = false
         descContainer.translatesAutoresizingMaskIntoConstraints = false
         // Discussion: the description above, the conversation below.
-        discussion.isVertical = false
-        discussion.dividerStyle = .thin
         discussion.translatesAutoresizingMaskIntoConstraints = false
-        discussion.addArrangedSubview(section("Description", descContainer))
-        discussion.addArrangedSubview(section("Conversation", commentsScroll))
+        discussion.minimums = (90, 90)
+        discussion.setPanes(section("Description", descContainer), section("Conversation", commentsScroll))
+        discussion.remember(as: "review.discussion")
 
         changes.loadContents = { [weak self] file in await self?.contents(of: file) }
 
         let right = NSStackView(views: [header, tabs, overview, changes, discussion])
+        detailStack = right
         right.orientation = .vertical
         right.alignment = .leading
         right.distribution = .fill
@@ -470,7 +478,7 @@ import MokaReview
             v.setContentCompressionResistancePriority(.required, for: .vertical)
         }
         right.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).withPriority(.init(300)).isActive = true
-        for st in [left, right, titleRow] {
+        for st in [left, right, titleRow, titleText] {
             st.setHuggingPriority(.defaultLow, for: .horizontal); st.setClippingResistancePriority(.defaultLow, for: .horizontal)
             st.setHuggingPriority(.defaultLow, for: .vertical); st.setClippingResistancePriority(.defaultLow, for: .vertical)
         }
@@ -479,27 +487,33 @@ import MokaReview
         let leftSurface = Self.surface(left, fill: { $0.panel })
         let rightSurface = Self.surface(right, fill: { $0.editor })
         detailSurface = rightSurface
-        split.isVertical = true
-        split.delegate = self
-        split.islandGap = UI.Space.s
+        split.gap = UI.Space.s
         split.translatesAutoresizingMaskIntoConstraints = false
-        split.addArrangedSubview(leftSurface)
-        split.addArrangedSubview(rightSurface)
-        split.setHoldingPriority(.init(260), forSubviewAt: 0)
-        split.setHoldingPriority(.init(240), forSubviewAt: 1)
+        split.setPanes(leftSurface, rightSurface)
+        split.arrange(from: 760, beside: .init(.first(320), minimums: (200, 260), name: "review.requests"),
+                      stacked: .init(.first(220), minimums: (100, 200), name: "review.requests.stacked"))
         listPane = leftSurface
         addSubview(split)
-        listWidthPref = leftSurface.widthAnchor.constraint(equalToConstant: 320).withPriority(.init(400))
-        listHeightPref = leftSurface.heightAnchor.constraint(equalToConstant: 220).withPriority(.init(400))
         NSLayoutConstraint.activate([
             split.leadingAnchor.constraint(equalTo: leadingAnchor),
             split.trailingAnchor.constraint(equalTo: trailingAnchor),
             split.topAnchor.constraint(equalTo: topAnchor),
             split.bottomAnchor.constraint(equalTo: bottomAnchor),
-            listWidthPref,
         ])
+        emptyList.center(in: listRows, of: leftSurface)
+        noSelection.center(in: rightSurface, of: rightSurface)
         updateButtons()
         showTab()
+        showSelectionState()
+        setStatus("")
+    }
+
+    /// The detail pane says what to do until a request is selected, instead of showing an empty one.
+    private func showSelectionState() {
+        detailStack.isHidden = selected == nil
+        noSelection.isHidden = selected != nil
+        let noun = backend.map { $0.provider == .github ? "pull request" : "merge request" } ?? "request"
+        noSelection.set(title: "Select a \(noun)", hint: "Its overview, changes and discussion show here.")
     }
 
     private func wire() {
@@ -526,9 +540,9 @@ import MokaReview
     /// request's comments. Throws, so the composer keeps the draft, when it cannot be posted.
     func postLineComment(file: String, line: Int, body: String) async throws {
         guard let be = backend, let sel = selected else { throw ReviewError.failed("Select a request first.") }
-        guard !currentHead.isEmpty else { throw ReviewError.failed("The diff is not loaded yet.") }
+        guard let head = diffRevisions?.head else { throw ReviewError.failed("The diff is not loaded yet.") }
         let token = selectionToken
-        try await ReviewPoster(backend: be).postComment(number: sel.number, headSHA: currentHead, path: file, line: line, body: body)
+        try await ReviewPoster(backend: be).postComment(number: sel.number, headSHA: head, path: file, line: line, body: body)
         guard token == selectionToken else { return }
         setStatus("Comment posted.")
         loadDetails()
@@ -539,9 +553,9 @@ import MokaReview
     /// Opens a file of the selected request in the editor, from a worktree at the request's head revision, so the
     /// reviewer gets syntax highlighting, completion and navigation on the request's own code.
     func openInEditor(relativePath: String, line: Int) {
-        guard let sel = selected, !currentHead.isEmpty, !currentBase.isEmpty else { return }
+        guard let sel = selected, let revisions = diffRevisions else { return }
         navPosition = ReviewPosition(file: relativePath, line: line)
-        let root = worktree, id = projectID, number = sel.number, head = currentHead, base = currentBase
+        let root = worktree, id = projectID, number = sel.number, head = revisions.head, base = revisions.base
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -604,37 +618,6 @@ import MokaReview
         Task { await ReviewWorkspace.remove(projectRoot: root, path: path) }
     }
 
-    /// Side by side when wide (bottom dock); list above details when docked narrow on the left/right.
-    public override func layout() {
-        super.layout()
-        let wantVertical = bounds.width >= 760
-        guard !isSidebarHidden, bounds.width > 0, bounds.height > 0,
-              split.isVertical != wantVertical || !didPositionSplit else { return }
-        didPositionSplit = true
-        split.isVertical = wantVertical
-        listWidthPref.isActive = wantVertical
-        listHeightPref.constant = max(140, min(260, bounds.height * 0.3))
-        listHeightPref.isActive = !wantVertical
-        split.adjustSubviews()
-        let target = wantVertical ? listWidthPref.constant : listHeightPref.constant
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isSidebarHidden, self.split.isVertical == wantVertical else { return }
-            self.split.setPosition(target, ofDividerAt: 0)
-        }
-    }
-
-    public func splitViewDidResizeSubviews(_ notification: Notification) {
-        guard NSEvent.pressedMouseButtons != 0, let p = listPane, !p.isHidden else { return }
-        if split.isVertical, p.frame.width > 150 { listWidthPref.constant = p.frame.width }
-        if !split.isVertical, p.frame.height > 100 { listHeightPref.constant = p.frame.height }
-    }
-    public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-        splitView.isVertical ? 200 : 100
-    }
-    public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-        splitView.isVertical ? splitView.bounds.width - 260 : splitView.bounds.height - 200
-    }
-
     // MARK: Busy / status
 
     private func begin() { busyCount += 1; roastSpinner.startAnimation(nil); updateButtons() }
@@ -643,7 +626,13 @@ import MokaReview
         if busyCount == 0 { roastSpinner.stopAnimation(nil) }
         updateButtons()
     }
-    private func setStatus(_ s: String) { statusLabel.stringValue = s; statusLabel.isHidden = s.isEmpty }
+    /// A message about the list goes in the middle of it while it is empty, and under it otherwise.
+    private func setStatus(_ s: String) {
+        statusLabel.stringValue = s
+        emptyList.set(title: s)
+        emptyList.isHidden = s.isEmpty || !requests.isEmpty
+        statusLabel.isHidden = s.isEmpty || requests.isEmpty
+    }
     private var reviewing: Bool { selectedKey.map { runningTasks[$0] != nil } ?? false }
 
     private func updateButtons() {
@@ -701,13 +690,13 @@ import MokaReview
         refresh()
         guard selected != nil else { return }
         loadDetails()
-        loadHead()
-        diffFailed = false
-        if tab == 1 { loadDiffIfNeeded() }
+        loadDiff()
     }
+    func refreshForTesting() { refreshPressed() }
 
     private func reloadListUI() {
         storedByKey = store.load()
+        setStatus(statusLabel.stringValue)
         roastHeader.counts = Self.countsText(requests.count, filter: filter)
         listRows.setRows(requests.map { request in
             let key = backend.map { StoredReview.key(provider: $0.provider.rawValue, number: request.number) }
@@ -731,25 +720,6 @@ import MokaReview
                                             ciStatus: request.checksStatus ?? review.ciStatus)
     }
 
-    /// The score pill in the request list: the score coloured by its numeric value, or nothing when there is no review.
-    static func scoreCell(scorecard: ReviewScorecard?, running: Bool = false) -> NSAttributedString {
-        if running {
-            return NSAttributedString(string: "  …  ", attributes: [
-                .font: UI.Font.ui(12, .semibold), .foregroundColor: NSColor.secondaryLabelColor])
-        }
-        guard let scorecard else { return NSAttributedString(string: "") }
-        guard let score = scorecard.score else {
-            return NSAttributedString(string: "–", attributes: [
-                .font: UI.Font.ui(12), .foregroundColor: RV.score(nil)])
-        }
-        let color = RV.score(score)
-        let out = NSMutableAttributedString(string: "  \(score)  ", attributes: [
-            .font: UI.Font.ui(12, .bold),
-            .foregroundColor: color,
-            .backgroundColor: color.withAlphaComponent(0.16)])
-        return out
-    }
-
     /// The score badge in the request list: the score coloured by its numeric value, "…" while a review runs.
     static func scoreBadge(scorecard: ReviewScorecard?, running: Bool) -> NSView? {
         if running { return TagView("…", color: RV.accent, font: RV.mono(11, bold: true)) }
@@ -763,7 +733,7 @@ import MokaReview
     private func selectRow(_ row: Int?) {
         guard let row, row < requests.count else {
             selectionToken += 1; changes.resetNavigation()
-            selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""; currentBase = ""
+            selected = nil; details = nil; stored = nil; diff = nil; currentHead = ""; diffRevisions = nil
             diffLoading = false; diffFailed = false; navPosition = nil
             showDetails(); return
         }
@@ -773,7 +743,7 @@ import MokaReview
         if request.number == selected?.number, details != nil || stored != nil || reviewing { return }
         selectionToken += 1; changes.resetNavigation()
         selected = request
-        details = nil; stored = nil; diff = nil; currentHead = ""; currentBase = ""
+        details = nil; stored = nil; diff = nil; currentHead = ""; diffRevisions = nil
         diffLoading = false; diffFailed = false; navPosition = nil
         showDetails()
         loadDetails()
@@ -809,26 +779,29 @@ import MokaReview
         let token = selectionToken
         Task { [weak self] in
             guard let self, let revisions = try? await be.revisions(number: sel.number),
-                  token == self.selectionToken else { return }
+                  token == self.selectionToken, self.currentHead.isEmpty else { return }
             self.currentHead = revisions.head
             self.refreshReviewViews()
         }
     }
 
-    /// Fetches the revision and builds the diff the Changes tab shows. Only done when that tab is opened.
+    /// Fetches the request's revisions and builds the diff the Changes tab shows.
     private func loadDiffIfNeeded() {
         guard diff == nil, !diffLoading, !diffFailed, selected != nil, backend != nil else { return }
         loadDiff()
     }
 
+    /// Compares the request's latest revisions. The diff already on screen stays until the new one is ready, and when
+    /// that one cannot be loaded.
     private func loadDiff() {
         guard !worktreeIsGone(), let be = backend, let sel = selected else { return }
-        let token = selectionToken
+        diffToken += 1
+        let token = diffToken, selection = selectionToken
         let root = worktree
         diffLoading = true
+        diffFailed = false
         refreshReviewViews()
         Task { [weak self] in
-            guard let self else { return }
             do {
                 let revisions = try await be.revisions(number: sel.number)
                 let head = try await ReviewEngine.resolveHead(provider: be.provider, number: sel.number,
@@ -837,19 +810,18 @@ import MokaReview
                 let tip = try await ReviewEngine.fetchRef(sel.targetBranch, root: root)
                 let base = try await ReviewEngine.resolveBase(forgeBase: revisions.base, targetTip: tip, head: head,
                                                               root: root)
-                let raw = try await ReviewEngine.git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-                                                      "--unified=3", base, head], cwd: root) { .diffFailed($0) }
-                guard token == self.selectionToken else { return }
+                let raw = try await ReviewEngine.git(GitPatch.arguments([base, head]), cwd: root) { .diffFailed($0) }
+                let parsed = await Task.detached { ReviewDiffParser.parse(raw) }.value
+                guard let self, token == self.diffToken, selection == self.selectionToken else { return }
                 self.diffLoading = false
                 self.currentHead = head
-                self.currentBase = base
-                self.diff = ReviewDiffParser.parse(raw)
+                self.diffRevisions = (base, head)
+                self.diff = parsed
                 self.showDetails()
             } catch {
-                guard token == self.selectionToken else { return }
+                guard let self, token == self.diffToken, selection == self.selectionToken else { return }
                 self.diffLoading = false
-                self.diffFailed = true
-                self.diff = nil
+                self.diffFailed = self.diff == nil
                 self.setStatus("Could not load the diff: \(error.localizedDescription)")
                 self.showDetails()
             }
@@ -873,8 +845,9 @@ import MokaReview
 
     private func showDetails() {
         updateButtons()
+        showSelectionState()
         guard let sel = selected else {
-            titleLabel.stringValue = backend.map { "Select a \($0.provider == .github ? "pull request" : "merge request")" } ?? "Select a request"
+            titleLabel.stringValue = ""
             numberLabel.stringValue = ""
             metaRow.set([])
             metaText = ""
@@ -931,7 +904,7 @@ import MokaReview
                         posting: selectedKey.map(postingKeys.contains) ?? false, diff: diff)
         if let key = selectedKey, let progress = runningProgress[key] { overview.setProgress(progress) }
         let message: String? = selected == nil ? "Select a request to see its changes."
-            : (diffLoading ? "Loading the diff…" : (diffFailed ? "The diff could not be loaded. Press Refresh to try again." : nil))
+            : (diffLoading && diff == nil ? "Loading the diff…" : (diffFailed ? "The diff could not be loaded. Press Refresh to try again." : nil))
         changes.update(diff: diff, findings: review?.findings ?? [], comments: details?.comments ?? [], message: message)
         updateTabTitles()
     }
@@ -1023,8 +996,8 @@ import MokaReview
 
     /// Both sides of a changed file for the Changes tab, read from git at the merge base and the head.
     private func contents(of file: ReviewDiffFile) async -> (old: String, new: String)? {
-        let base = currentBase, head = currentHead, root = worktree
-        guard !base.isEmpty, !head.isEmpty else { return nil }
+        guard let revisions = diffRevisions else { return nil }
+        let base = revisions.base, head = revisions.head, root = worktree
         func show(_ rev: String, _ path: String) async -> String? {
             guard let r = try? await Shell.run("git", ["show", "\(rev):\(path)"], cwd: root), r.succeeded else { return nil }
             return r.stdout
@@ -1178,6 +1151,8 @@ import MokaReview
                     self.stored = result
                     self.currentHead = result.headSHA
                     self.setStatus("")
+                    // The findings are about the reviewed revision; the diff next to them has to be the same one.
+                    if self.diffRevisions?.head != result.headSHA { self.loadDiff() }
                 }
             } catch is CancellationError {
                 if self.selectedKey == key { self.setStatus("Review cancelled.") }
@@ -1364,7 +1339,7 @@ import MokaReview
         alert.messageText = title
         alert.informativeText = detail
         alert.addButton(withTitle: "OK")
-        if let w = window { alert.beginSheetModal(for: w, completionHandler: nil) } else { alert.runModal() }
+        alert.beginInStyle(for: window)
     }
 }
 

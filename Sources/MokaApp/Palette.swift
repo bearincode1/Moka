@@ -31,6 +31,69 @@ enum Fuzzy {
         guard qi == q.count else { return nil }
         return score * 100 / max(10, c.count / 2 + 10)
     }
+
+    /// One query against many file paths. The same scores as `score`, without building an array and a lowercased copy
+    /// of every path; a path with other than ASCII letters goes through `score`.
+    struct Query {
+        let text: String
+        private let lower: [UInt8]
+        private let isASCII: Bool
+        private let hasSlash: Bool
+
+        init(_ text: String) {
+            self.text = text
+            lower = Array(text.lowercased().utf8)
+            isASCII = lower.allSatisfy { $0 < 128 }
+            hasSlash = text.contains("/")
+        }
+
+        /// The file's name counts three times its path, and a name that starts with the query goes first.
+        func scoreFile(_ path: String) -> Int? {
+            if isASCII, !lower.isEmpty {
+                var path = path
+                let fast: Int?? = path.withUTF8 { bytes in
+                    guard bytes.allSatisfy({ $0 < 128 }) else { return Int??.none }
+                    let slash = bytes.lastIndex(of: 47).map { $0 + 1 } ?? 0
+                    let name = UnsafeBufferPointer(rebasing: bytes[slash...])
+                    return .some(combine(name: score(name), startsName: startsWithQuery(name)) { score(bytes) })
+                }
+                if let fast { return fast }
+            }
+            let name = (path as NSString).lastPathComponent
+            return combine(name: Fuzzy.score(text, name), startsName: name.lowercased().hasPrefix(text.lowercased())) {
+                Fuzzy.score(text, path)
+            }
+        }
+
+        private func combine(name: Int?, startsName: Bool, path: () -> Int?) -> Int? {
+            var best = name.map { $0 * 3 + (startsName ? 500 : 0) }
+            if hasSlash || best == nil, let s = path() { best = max(best ?? 0, s) }
+            return best
+        }
+
+        private func startsWithQuery(_ c: UnsafeBufferPointer<UInt8>) -> Bool {
+            c.count >= lower.count && lower.indices.allSatisfy { Self.lowered(c[$0]) == lower[$0] }
+        }
+
+        private static func lowered(_ b: UInt8) -> UInt8 { b >= 65 && b <= 90 ? b + 32 : b }
+
+        private func score(_ c: UnsafeBufferPointer<UInt8>) -> Int? {
+            var qi = 0, score = 0, run = 0, last = -2
+            for i in 0..<c.count {
+                guard qi < lower.count else { break }
+                guard Self.lowered(c[i]) == lower[qi] else { continue }
+                var s = 1
+                let prev: UInt8 = i > 0 ? c[i - 1] : 47
+                if prev == 47 || prev == 95 || prev == 45 || prev == 46 || prev == 92 || prev == 32 { s += 8 }
+                else if c[i] >= 65 && c[i] <= 90 && !(prev >= 65 && prev <= 90) { s += 6 }
+                if last == i - 1 { run += 1; s += 4 * run } else { run = 0 }
+                score += s
+                last = i
+                qi += 1
+            }
+            return qi == lower.count ? score * 100 / max(10, c.count / 2 + 10) : nil
+        }
+    }
 }
 
 /// Floating command palette (Go to File / Class / Symbol / Search Everywhere / File Structure).
@@ -199,15 +262,10 @@ final class PaletteController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
     /// The Folio line icon for a palette item's SF Symbol name, else the symbol itself (both templates).
     static func folioIcon(_ symbol: String) -> NSImage {
-        let map = ["doc": "doc", "doc.text": "doc", "folder": "folder", "terminal": "terminal", "magnifyingglass": "search",
-                   "gearshape": "settings", "cylinder.split.1x2": "db", "list.bullet": "tasks", "checkmark.diamond": "done",
-                   "arrow.right.circle": "arrow", "clock.arrow.circlepath": "refresh", "sparkles": "agents",
-                   "mappin": "map", "bolt": "pulse", "arrow.triangle.branch": "branch", "play": "play"]
-        if let name = map[symbol], let img = FolioIcons.image(name, size: 18) { return img }
-        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .regular)) ?? NSImage()
-        img.isTemplate = true
-        return img
+        // The palette's own kinds of result; everything else as in the rest of the app.
+        let own = ["clock.arrow.circlepath": "refresh", "sparkles": "agents", "mappin": "map", "bolt": "pulse"]
+        if let name = own[symbol] ?? FolioIcons.symbolMap[symbol], let img = FolioIcons.image(name, size: 18) { return img }
+        return FolioIconButton.glyph(symbol, size: 16) ?? NSImage()
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {

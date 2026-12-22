@@ -84,7 +84,7 @@ private struct ProjectInstructionsRows: View {
                 HStack {
                     Text(f.path).font(Font(UI.Font.monoUI(UI.Font.body)))
                     Spacer()
-                    Text(f.mode).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(.secondary)
+                    Text(f.mode).font(Font(UI.Font.ui(UI.Font.caption))).foregroundStyle(Color(nsColor: UI.secondaryText))
                 }
             }
             ForEach(model.warnings, id: \.self) { w in

@@ -152,6 +152,30 @@ extension CodeEditorView: NSLayoutManagerDelegate {
     }
 
     /// Called from the text storage delegate. Unfolds touched folds, shifts the others.
+    /// The regions again after a typing pause. A large file's are worked out in the background, with the shifted old
+    /// ones showing meanwhile; an edit in between leaves the answer out (it starts another round).
+    private func refreshRegions() {
+        guard storage.length > Self.backgroundRegionsLength, regionCache != nil else {
+            regionCache = nil
+            regionMapDirty = true
+            gutter.needsDisplay = true
+            return
+        }
+        let round = revision, colours = highlighter
+        let text = storage.string, starts = lineTable.starts, language = language
+        let tokens = highlighter.tokens(in: NSRange(location: 0, length: storage.length))
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let regions = FoldComputer.regions(text: text as NSString, tokens: tokens, lineStarts: starts, language: language)
+            await MainActor.run {
+                guard let self, self.revision == round, self.highlighter === colours else { return }
+                self.regionCache = regions
+                self.regionMapDirty = true
+                self.gutter.needsDisplay = true
+            }
+        }
+    }
+    static let backgroundRegionsLength = 200_000
+
     func foldsDidEdit(_ edited: NSRange, delta: Int) {
         regionCache = regionCache.map { list in
             let oldLoc = edited.location, oldEnd = edited.location + edited.length - delta
@@ -164,7 +188,7 @@ extension CodeEditorView: NSLayoutManagerDelegate {
         }
         regionMapDirty = true
         regionTimer?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.regionCache = nil; self?.regionMapDirty = true; self?.gutter.needsDisplay = true }
+        let w = DispatchWorkItem { [weak self] in self?.refreshRegions() }
         regionTimer = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: w)
 

@@ -86,6 +86,7 @@ import MokaCore
 
     // MARK: Test hooks
 
+    var changesForTesting: ReviewChangesListView { changesView }
     var tabTitles: [String] { Self.titles }
     var selectedTab: Int { tabBar.selectedIndex }
     var caption: String { captionLabel.stringValue }
@@ -183,7 +184,11 @@ import MokaCore
         let token = loadToken
         let git = git
         let base = run.baseCommit
-        changesView.loadContents = { file in await git.fileVersions(base: base, worktree: worktree, path: file.path) }
+        changesView.loadContents = { file in
+            let versions = await git.fileVersions(base: base, worktree: worktree, path: file.path)
+            guard file.isRenamed else { return versions }
+            return await (git.fileVersions(base: base, worktree: worktree, path: file.oldPath).old, versions.new)
+        }
         changesView.onOpenFile = { [weak self] path, line in
             self?.onOpenFile?((worktree as NSString).appendingPathComponent(path), max(1, line))
         }
@@ -192,13 +197,19 @@ import MokaCore
             guard let self, token == self.loadToken else { return }
             self.changedFiles = files.map(\.path)
             let diff = ReviewDiff(files: files.map {
-                ReviewDiffFile(oldPath: $0.path, newPath: $0.path, hunks: [], additions: $0.additions, deletions: $0.deletions,
-                               isNew: $0.status == "A", isDeleted: $0.status == "D", isRenamed: false, isBinary: false,
-                               section: "")
+                ReviewDiffFile(oldPath: $0.oldPath ?? $0.path, newPath: $0.path, hunks: [], additions: $0.additions, deletions: $0.deletions,
+                               isNew: $0.status == "A", isDeleted: $0.status == "D", isRenamed: $0.oldPath != nil, isBinary: $0.isBinary,
+                               section: Self.stamp(of: (worktree as NSString).appendingPathComponent($0.path)))
             })
             self.changesView.update(diff: diff, findings: [], message: files.isEmpty ? "No files changed yet." : nil)
             self.tabBar.setTitle(files.isEmpty ? "Files" : "Files · \(files.count)", at: Tab.files.rawValue)
         }
+    }
+
+    /// Tells one version of a file on disk from the next, so the diff on show follows what the agent writes.
+    private static func stamp(of path: String) -> String {
+        let a = try? FileManager.default.attributesOfItem(atPath: path)
+        return "\(a?[.size] ?? 0) \((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
     }
 
     @objc private func openTapped() { if let sid = execution?.sessionID { onOpenSession?(sid) } }
@@ -303,7 +314,7 @@ import MokaCore
         super.init(frame: .zero)
         captionLabel.stringValue = executionCaption(title, key: key)
         messageLabel.stringValue = "▲ \(title) is waiting for you in its session. Answer it there and the run carries on."
-        let open = WorkflowButton(title: "Open session", symbol: "arrow.up.forward", style: .primary, size: .small,
+        let open = WorkflowButton(title: "Open Session", symbol: "arrow.up.forward", style: .primary, size: .small,
                                   target: self, action: #selector(openTapped))
         let island = ReviewIsland([messageLabel, detailBar([], [open])], spacing: 8)
         let column = NSStackView(views: [detailBar([captionLabel], []), island])

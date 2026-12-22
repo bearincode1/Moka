@@ -89,6 +89,13 @@ public final class SessionStore {
         return data.split(separator: 0x0A, omittingEmptySubsequences: true).map { Data($0) }
     }
 
+    func transcriptEvents(session: UUID) -> [TranscriptEvent] {
+        lock.lock()
+        let data = try? Data(contentsOf: transcriptURL(session))
+        lock.unlock()
+        return data.map(TranscriptEvent.events(in:)) ?? []
+    }
+
     private func reviewURL(_ id: UUID) -> URL {
         transcriptURL(id).deletingLastPathComponent().appendingPathComponent("review.json")
     }

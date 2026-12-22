@@ -26,6 +26,9 @@ public final class ConnectionStore: @unchecked Sendable {
     // External-change tracking: the signature of the file as we last read or wrote it.
     private var connectionsSignature: FileSignature?
     private var historySignature: FileSignature?
+    /// History writes on their way to the disk: until they are there, the file is older than what is in memory.
+    private var historyWrites = 0
+    private let historyQueue = DispatchQueue(label: "dev.moka.query-history", qos: .utility)
     private var lastCheck = Date.distantPast
     private var monitor: DispatchSourceFileSystemObject?
 
@@ -94,7 +97,7 @@ public final class ConnectionStore: @unchecked Sendable {
             }
         }
         let hsig = Self.signature(of: historyURL)
-        if hsig != historySignature {
+        if historyWrites == 0, hsig != historySignature {
             historySignature = hsig
             if let h = Self.readHistory(historyURL) { _history = h }
         }
@@ -180,12 +183,22 @@ public final class ConnectionStore: @unchecked Sendable {
         lock.lock()
         var out: [String: [QueryHistoryEntry]] = [:]
         for (k, v) in _history { out[k.uuidString] = v }
+        historyWrites += 1
         lock.unlock()
-        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        if let d = try? enc.encode(out) { try? d.write(to: historyURL, options: .atomic) }
-        lock.lock(); historySignature = Self.signature(of: historyURL); lock.unlock()
+        let url = historyURL
+        // Every query rewrites the whole file: not on the thread that draws.
+        historyQueue.async { [weak self] in
+            defer { if let self { self.lock.withLock { self.historyWrites -= 1; self.historySignature = Self.signature(of: url) } } }
+            // A newer write is waiting: it has everything this one has.
+            if let self, self.lock.withLock({ self.historyWrites > 1 }) { return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+            if let d = try? enc.encode(out) { try? d.write(to: url, options: .atomic) }
+        }
     }
+
+    /// Waits until the history is on disk (before quitting).
+    public func flushHistory() { historyQueue.sync {} }
 
     // MARK: .env import
 

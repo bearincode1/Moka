@@ -38,6 +38,7 @@ public enum FolioIcons {
         "check": ###"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" fill-opacity=".16" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="1.5" d="m4 12 5 5L20 6"/></svg>"###,
         "close": ###"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" fill-opacity=".16" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="1.5" d="M6 6l12 12M6 18 18 6"/></svg>"###,
         "cup": ###"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" fill-opacity=".16" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="1.5" d="M3 9h15v5q0 6-6 6H9q-6 0-6-6zM18 10h2a3 3 0 0 1 0 6h-2M7 3v2m5-3v3"/></svg>"###,
+        "compose": ###"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" fill-opacity=".16" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="1.5" d="M12 4H5Q3 4 3 6v13q0 2 2 2h13q2 0 2-2v-7M18.5 2.5l3 3L12 15l-4 1 1-4z"/></svg>"###,
         "db": ###"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" fill-opacity=".16" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="1.5" d="M4 6a8 3 0 1 1 16 0 8 3 0 1 1-16 0M4 6v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"/></svg>"###,
         "doc": ###"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" fill-opacity=".16" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="1.5" d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h5"/></svg>"###,
         "done": ###"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" fill-opacity=".16" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="1.5" d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM7 12l3 3 6-6"/></svg>"###,
@@ -66,15 +67,25 @@ public enum FolioIcons {
     ]
     // END Folio icons
 
-    /// Folio line icons standing in for the SF Symbols the app's controls name.
+    /// Folio line icons standing in for the SF Symbols the app's controls name: the one list of them.
     public static let symbolMap: [String: String] = [
         "xmark": "close", "arrow.clockwise": "refresh", "plus": "plus", "play": "play", "play.fill": "play",
-        "pause": "pause", "pause.fill": "pause", "chevron.down": "down", "chevron.right": "right", "chevron.left": "back",
+        "pause": "pause", "pause.fill": "pause", "pause.circle": "pause",
+        "chevron.down": "down", "chevron.right": "next", "chevron.left": "back", "chevron.up.chevron.down": "both",
         "arrow.up.forward.square": "open", "magnifyingglass": "search", "gearshape": "settings", "terminal": "terminal",
-        "folder": "folder", "doc": "doc", "doc.text": "doc", "ellipsis": "more", "checkmark": "check", "bell": "bell",
-        "lock": "lock", "sidebar.left": "panel", "sidebar.right": "panel", "arrow.triangle.branch": "branch",
-        "cylinder.split.1x2": "db", "list.bullet": "tasks", "arrow.right": "arrow", "checkmark.circle": "done",
+        "apple.terminal": "terminal", "folder": "folder", "doc": "doc", "doc.text": "doc", "ellipsis": "more", "checkmark": "check", "bell": "bell",
+        "lock": "lock", "sidebar.left": "panel", "sidebar.right": "right", "arrow.triangle.branch": "branch",
+        "arrow.up": "arrow", "checkmark.diamond": "done",
+        "cylinder.split.1x2": "db", "cylinder": "db", "list.bullet": "tasks", "checkmark.circle": "done",
     ]
+
+    /// The arrow at the right end of a pop-up button or field, the same in every kind: "both" (a choice among values)
+    /// or "down" (a menu). `right`: where the arrow's box ends.
+    @MainActor public static func drawArrow(_ name: String = "both", right: CGFloat, midY: CGFloat, size: CGFloat = 13, colour: NSColor) {
+        guard let icon = image(name, size: size)?.tinted(colour) else { return }
+        icon.draw(in: NSRect(x: right - size, y: midY - size / 2, width: size, height: size), from: .zero, operation: .sourceOver,
+                  fraction: 1, respectFlipped: true, hints: nil)
+    }
 
     /// The Folio icon for an SF Symbol name at `pointSize` (drawn 4/3 larger, as line icons read lighter), or nil.
     @MainActor public static func image(forSymbol symbol: String, pointSize: CGFloat) -> NSImage? {

@@ -170,7 +170,8 @@ final class FakeGit: WorkflowGit {
         self.writable[path] = writable
     }
     func changedFiles(base: String, worktree: String) async -> [WorkflowChangedFile] { changes }
-    func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String) { ("old", "new") }
+    func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String) { versions[path] ?? ("old", "new") }
+    var versions: [String: (old: String, new: String)] = [:]
 }
 
 struct FakeGitError: LocalizedError {
@@ -197,6 +198,8 @@ final class FakeReviewer: WorkflowReviewer {
     var diffOnly = false
     var results: [Result<[ReviewFinding], Error>] = []
     var fallback: [ReviewFinding] = []
+    /// What each review read, in order; everything once the list runs out.
+    var coverages: [ReviewCoverage] = []
     /// Progress lines each review reports before it finishes.
     var progress: [String] = []
     /// Holds each review until `releaseReview()`.
@@ -228,7 +231,8 @@ final class FakeReviewer: WorkflowReviewer {
         let findings = try (results.isEmpty ? .success(fallback) : results.removeFirst()).get()
         let review = StoredReview(
             key: key, provider: "workflow", number: 0, headSHA: "h", baseSHA: base, summary: ReviewSummary(), risk: 1,
-            riskRationale: "", findings: findings, coverage: ReviewCoverage(totalFiles: 1, reviewedFiles: 1),
+            riskRationale: "", findings: findings,
+            coverage: coverages.isEmpty ? ReviewCoverage(totalFiles: 1, reviewedFiles: 1) : coverages.removeFirst(),
             stats: ReviewDiffStats(files: 1, additions: 1, deletions: 0, testFiles: 0),
             run: ReviewRunMetadata(runID: "r", profileID: agent.profileID, profileName: "R", startedAt: Date(),
                                    completedAt: Date(), batchCount: 1, contextMode: "x", inputCharacters: 1,

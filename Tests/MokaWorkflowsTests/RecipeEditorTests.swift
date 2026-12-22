@@ -185,7 +185,7 @@ final class RecipeEditorTests: XCTestCase {
     func testBuiltInIsReadOnlyWithDuplicate() throws {
         let editor = try editor("builtIn/investigate")
         XCTAssertTrue(editor.isReadOnly)
-        XCTAssertTrue(editor.toolbarTitles.contains("Duplicate to project"))
+        XCTAssertTrue(editor.toolbarTitles.contains("Duplicate to Project"))
         XCTAssertTrue(editor.toolbarTitles.contains("Run…"))
         for title in ["+ Step", "+ Review", "+ Command", "+ Approval", "+ Loop", "+ Parallel", "Duplicate", "Delete",
                       "Wrap in Loop", "Wrap in Parallel", "Unwrap", "Open JSON"] {
@@ -200,12 +200,12 @@ final class RecipeEditorTests: XCTestCase {
 
         var duplicated: [String] = []
         editor.onDuplicated = { duplicated.append($0) }
-        editor.tap("Duplicate to project")
-        editor.tap("Duplicate to project")
+        editor.tap("Duplicate to Project")
+        editor.tap("Duplicate to Project")
         library.reload()
         let another = try self.editor("builtIn/investigate")
         another.onDuplicated = { duplicated.append($0) }
-        another.tap("Duplicate to project")
+        another.tap("Duplicate to Project")
         XCTAssertEqual(duplicated, ["project/investigate", "project/investigate-copy", "project/investigate-copy-2"])
         for name in ["investigate", "investigate-copy", "investigate-copy-2"] {
             let copy = try onDisk(projectDir.appendingPathComponent("\(name).workflow.json"))
@@ -247,12 +247,12 @@ final class RecipeEditorTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), broken)
         XCTAssertEqual(ids(editor.recipe.steps), ["a", "b", "step-1"], "the tree stays")
 
-        // Keep mine writes ours.
+        // Keep Mine writes ours.
         pending[0](.keepMine)
         XCTAssertEqual(ids(try onDisk(url).steps), ["a", "b", "step-1"])
         XCTAssertEqual(editor.issueTexts, [], "the parse error is gone once ours is written")
 
-        // Again, and Use the file: the broken file stays, the edits go, and editing is off until the file parses.
+        // Again, and Use the File: the broken file stays, the edits go, and editing is off until the file parses.
         editor.tap("+ Step")
         try broken.write(to: url)
         editor.flushPendingSave()
@@ -332,7 +332,7 @@ final class RecipeEditorTests: XCTestCase {
         var choice = RecipeEditorView.ConflictChoice.keepMine
         editor.resolveConflict = { done in asked += 1; done(choice) }
 
-        // Keep mine: ours is written at once.
+        // Keep Mine: ours is written at once.
         editor.outline.selectedNodeID = "a"
         editor.tap("+ Step")
         try write(step("a"), step("theirs"))
@@ -343,7 +343,7 @@ final class RecipeEditorTests: XCTestCase {
         editor.reloadFromDisk()
         XCTAssertEqual(asked, 1, "our own write is not a change")
 
-        // Use the file: the edits are dropped and nothing is written.
+        // Use the File: the edits are dropped and nothing is written.
         choice = .useFile
         editor.tap("+ Step")
         try write(step("a"), step("theirs"))
@@ -399,7 +399,7 @@ final class RecipeEditorTests: XCTestCase {
         let url = try write(step("a"), to: userDir)
         let editor = try editor("user/mine")
         XCTAssertFalse(editor.isReadOnly)
-        XCTAssertFalse(editor.toolbarTitles.contains("Duplicate to project"))
+        XCTAssertFalse(editor.toolbarTitles.contains("Duplicate to Project"))
         editor.tap("+ Step")
         editor.flushPendingSave()
         XCTAssertEqual(ids(try onDisk(url).steps), ["a", "step-1"])
@@ -448,13 +448,13 @@ final class RecipeEditorTests: XCTestCase {
         editor.flushPendingSave()
         XCTAssertEqual(try Data(contentsOf: url), theirs, "nor by a flush meanwhile")
 
-        // The file changes again before the user picks "Use the file": the editor takes the file as it is then.
+        // The file changes again before the user picks "Use the File": the editor takes the file as it is then.
         try write(step("later"))
         pending[0](.useFile)
         XCTAssertEqual(ids(editor.recipe.steps), ["later"])
         XCTAssertFalse(editor.hasUnsavedEdits)
 
-        // Keep mine writes over the file.
+        // Keep Mine writes over the file.
         editor.outline.selectedNodeID = "later"
         editor.tap("+ Step")
         try write(step("x"))

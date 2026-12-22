@@ -59,6 +59,17 @@ final class GitDiffInEditorTests: XCTestCase {
         XCTAssertEqual(preview.request?.title, "b.txt")
     }
 
+    func testTheDiffFollowsTheFileOnDisk() async throws {
+        let c = controller()
+        let path = root + "/a.txt"
+        c.showGitDiff(GitDiffRequest(path: path, title: "a.txt", leftTitle: "HEAD", left: "a\n", rightTitle: "Working Copy", right: "a\n",
+                                     reload: { ("a\n", (try? String(contentsOfFile: path, encoding: .utf8)) ?? "") }))
+        try "a\nnew\n".write(toFile: path, atomically: true, encoding: .utf8)
+        c.filesChanged([path])
+        for _ in 0..<100 where c.gitDiffPreview?.request?.right != "a\nnew\n" { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(c.gitDiffPreview?.request?.right, "a\nnew\n")
+    }
+
     func testCloseButtonRestoresTheEditor() throws {
         let c = controller()
         c.openFile(root + "/a.txt")
@@ -84,7 +95,7 @@ final class GitDiffInEditorTests: XCTestCase {
     func testOpenInEditorOpensTheFile() throws {
         let c = controller()
         c.showGitDiff(request("b.txt"))
-        try XCTUnwrap(c.gitDiffPreview).onOpenFile?(root + "/b.txt")
+        try XCTUnwrap(c.gitDiffPreview).onOpenFile?(root + "/b.txt", 1)
         XCTAssertNil(c.gitDiffPreview)
         XCTAssertEqual(c.current.activeDocument?.path, root + "/b.txt")
     }

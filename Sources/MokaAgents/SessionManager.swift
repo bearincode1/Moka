@@ -169,9 +169,7 @@ public final class SessionManager {
     private func ensureTranscript(_ id: UUID) -> Runtime? {
         guard let runtime = runtimes[id] else { return nil }
         if !runtime.transcriptLoaded {
-            for line in store.transcript(session: id) {
-                if let event = TranscriptEvent(line: line) { runtime.transcript.apply(event) }
-            }
+            for event in store.transcriptEvents(session: id) { runtime.transcript.apply(event) }
             runtime.transcriptLoaded = true
         }
         return runtime
@@ -1379,7 +1377,10 @@ public final class SessionManager {
     }
 
     /// Whether the review compares this file with a version the user kept earlier (otherwise: with the base branch).
-    func hasKeptVersion(_ id: UUID, path: String) -> Bool { runtimes[id]?.review.kept[path] != nil }
+    func hasKeptVersion(_ id: UUID, path: String) -> Bool { keptVersion(id, path: path) != nil }
+
+    /// The version of this file the user kept last; nil when they kept none.
+    func keptVersion(_ id: UUID, path: String) -> ReviewSnapshot? { runtimes[id]?.review.kept[path] }
 
     public func reviewSides(_ id: UUID, file: PendingReviewFile) async -> ReviewSides {
         guard let rt = runtimes[id], let entry = rt.review.pending[file.path], entry.version == file.version,
@@ -1513,10 +1514,10 @@ public enum NotShownReason: Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .binary(let n): return "Binary file \u{2014} \(n) bytes"
-        case .tooLarge(let n): return "Too large to show \u{2014} \(n) bytes"
-        case .unreadable: return "Not a regular readable file"
-        case .stale: return "Changed since last scan"
+        case .binary: return UncomparedFile.binary.message
+        case .tooLarge: return UncomparedFile.tooLarge.message
+        case .unreadable: return UncomparedFile.unreadable.message
+        case .stale: return "The file changed just now. Its new version is on the way."
         }
     }
 }

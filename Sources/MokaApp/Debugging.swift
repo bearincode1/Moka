@@ -135,7 +135,7 @@ extension ProjectWindowController {
                 statusBar.progress.stringValue = "Listening for Xdebug on port 9003"
                 setBottomTool(.debug)
             } catch {
-                NSAlert(error: error).runModal()
+                NSAlert(error: error).runInStyle()
             }
         }
     }

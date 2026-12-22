@@ -258,10 +258,10 @@ final class TaskManagerController {
         let alert = NSAlert()
         alert.messageText = "Delete \(task.title)?"
         alert.informativeText = "Any agent session linked to this task will remain available."
-        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         guard let window = panel.window else { return }
-        alert.beginSheetModal(for: window) { [weak self] response in
+        alert.beginInStyle(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn, let self else { return }
             Task { @MainActor in
                 do { try await self.localStore.delete(task); await self.refresh() }

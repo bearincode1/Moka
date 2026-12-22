@@ -166,11 +166,11 @@ final class AgentsListTests: XCTestCase {
     }
 
     func testSourcesFilterSpeaksCoffee() {
-        XCTAssertEqual(AgentsPanel.sourcesTitle(.default), "My brews ▾")
-        XCTAssertEqual(AgentsPanel.sourcesTitle([.mine, .workflows]), "Blend ▾", "more than one source is a blend")
-        XCTAssertEqual(AgentsPanel.sourcesTitle([.mine, .workflows, .outside]), "Blend ▾")
-        XCTAssertEqual(AgentsPanel.sourcesTitle([.workflows]), "Recipes ▾", "one source names itself")
-        XCTAssertEqual(AgentsPanel.sourcesTitle([.outside]), "Outside Moka ▾")
+        XCTAssertEqual(AgentsPanel.sourcesTitle(.default), "My brews")
+        XCTAssertEqual(AgentsPanel.sourcesTitle([.mine, .workflows]), "Blend", "more than one source is a blend")
+        XCTAssertEqual(AgentsPanel.sourcesTitle([.mine, .workflows, .outside]), "Blend")
+        XCTAssertEqual(AgentsPanel.sourcesTitle([.workflows]), "Recipes", "one source names itself")
+        XCTAssertEqual(AgentsPanel.sourcesTitle([.outside]), "Outside Moka")
     }
 
     func testSourcesMenuHidesUnavailablePlugins() {

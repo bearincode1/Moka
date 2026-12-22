@@ -30,7 +30,7 @@ struct TurnFile: Equatable {
 @MainActor final class TurnSummaryView: NSView {
     static let collapsedCount = 4
     static let rowHeight: CGFloat = 30
-    private let allChanges = FolioButton(.secondary, title: "Review changes", chevron: true)
+    private let allChanges = FolioButton(.secondary, title: "Review Changes", chevron: true)
     private let list = NSStackView()
     private let more = NSButton(title: "", target: nil, action: nil)
     private let topRule = HairlineView()
@@ -136,17 +136,4 @@ struct TurnFile: Equatable {
 
     @objc private func toggle() { expanded.toggle(); render() }
     @objc private func openReview() { ctx?.onReview() }
-}
-
-extension NSImage {
-    /// A copy filled with `color` (for template symbols embedded in attributed strings).
-    func tinted(_ color: NSColor) -> NSImage {
-        let img = NSImage(size: size, flipped: false) { rect in
-            self.draw(in: rect)
-            color.set()
-            rect.fill(using: .sourceAtop)
-            return true
-        }
-        return img
-    }
 }

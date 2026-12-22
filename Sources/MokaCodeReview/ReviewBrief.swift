@@ -28,6 +28,8 @@ public struct ReviewBrief: Sendable, Equatable {
     public var ticket: String?
     /// The ticket's key when a task manager can look it up (not rendered).
     public var ticketKey: String?
+    /// The stored review this one goes on from when it has none of its own: a loop's last pass (not rendered).
+    public var previousReview: String?
     public var specs: [Document]
     /// PR comments and review threads so far.
     public var discussion: [String]
@@ -107,7 +109,8 @@ public struct ReviewBrief: Sendable, Equatable {
 }
 
 public extension ReviewLevel {
+    /// Whether a finding is worth keeping at this level. One its own author hardly believes in never is.
     func admits(_ finding: ReviewFinding) -> Bool {
-        admits(severity: finding.severity.rawValue, category: finding.category.rawValue)
+        (finding.confidence ?? 1) >= ReviewContract.leastConfidence && admits(severity: finding.severity.rawValue, category: finding.category.rawValue)
     }
 }

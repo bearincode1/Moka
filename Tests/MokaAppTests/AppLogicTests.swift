@@ -211,4 +211,52 @@ final class GeneratorTests: XCTestCase {
             XCTAssertEqual(UI.Font.make(family: family, size: 13, weight: .regular).familyName, family, family)
         }
     }
+
+    /// The fast scoring of file paths must give the scores of the plain one, case, separators and accents included.
+    func testFileQueryScoresLikeThePlainScore() {
+        let paths = ["app/Models/User.php", "vendor/laravel/framework/src/Illuminate/Auth/UserProvider.php", "README.md",
+                     "src/añadir/Usuario.php", "resources/views/users/index.blade.php", "Makefile", "a", "app/HTTPClient_test-case.php"]
+        for q in ["user", "User", "ucp", "models/user", "idx", "ñ", "make", "a", "htcl", "zzz", "app/"] {
+            let query = Fuzzy.Query(q)
+            for p in paths {
+                let name = (p as NSString).lastPathComponent
+                var expected: Int?
+                if let s = Fuzzy.score(q, name) { expected = s * 3 + (name.lowercased().hasPrefix(q.lowercased()) ? 500 : 0) }
+                if q.contains("/") || expected == nil, let s = Fuzzy.score(q, p) { expected = max(expected ?? 0, s) }
+                XCTAssertEqual(query.scoreFile(p), expected, "\(q) in \(p)")
+            }
+        }
+    }
+
+    func testWordsForCompletionKeepTheirOrderAndCase() {
+        XCTAssertEqual(ProjectWindowController.words(in: "$user userName USERS us user usuário, users2; user_id userName", startingWith: "user"),
+                       ["userName", "USERS", "users2", "user_id"])
+        XCTAssertEqual(ProjectWindowController.words(in: "$total = $tot + total", startingWith: "$to"), ["$total", "$tot"])
+    }
+
+    @MainActor func testFileListFollowsFilesWithoutWalkingAgain() async throws {
+        let dir = canonicalPath(NSTemporaryDirectory() + "filelist-\(UUID().uuidString)")
+        let fm = FileManager.default
+        try fm.createDirectory(atPath: dir + "/src/old", withIntermediateDirectories: true)
+        defer { try? fm.removeItem(atPath: dir) }
+        for f in ["src/a.php", "src/old/b.php"] { try "x".write(toFile: dir + "/" + f, atomically: true, encoding: .utf8) }
+        let ctx = WorktreeContext(path: dir, title: "t", settings: AppSettings(), projectSettings: ProjectSettings(),
+                                  cacheDirectory: URL(fileURLWithPath: dir + "/.cache"))
+        let first = await ctx.fileList(excluded: [".cache"])
+        XCTAssertEqual(first, ["src/a.php", "src/old/b.php"])
+
+        // Not reported yet, so a list that is still the one in memory does not know it.
+        try "x".write(toFile: dir + "/unreported.txt", atomically: true, encoding: .utf8)
+        try "y".write(toFile: dir + "/src/a.php", atomically: true, encoding: .utf8)
+        try "x".write(toFile: dir + "/src/c.php", atomically: true, encoding: .utf8)
+        ctx.updateFileList(changed: [dir + "/src/a.php", dir + "/src/c.php", dir + "/src/.c.tmp"])
+        let second = await ctx.fileList(excluded: [".cache"])
+        XCTAssertEqual(second, ["src/a.php", "src/old/b.php", "src/c.php"])
+
+        // A folder that went takes its files with it.
+        try fm.removeItem(atPath: dir + "/src/old")
+        ctx.updateFileList(changed: [dir + "/src/old"])
+        let third = await ctx.fileList(excluded: [".cache"])
+        XCTAssertEqual(third, ["src/a.php", "src/c.php", "unreported.txt"])
+    }
 }

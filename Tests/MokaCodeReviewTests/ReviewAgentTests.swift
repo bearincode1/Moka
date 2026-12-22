@@ -127,6 +127,17 @@ final class ReviewAgentTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/written.txt"))
     }
 
+    /// The files a review leaves out are not served to the agent either.
+    func testLeftOutFilesAreNotServedToTheAgent() async throws {
+        try "SECRET=hunter2".write(toFile: dir + "/.env", atomically: true, encoding: .utf8)
+        try "plain".write(toFile: dir + "/a.txt", atomically: true, encoding: .utf8)
+        let session = try await agent("read-files").open(cwd: dir, tools: nil, excluding: CopiedFileSet(paths: [".env"], patterns: [])) { _ in }
+        defer { session.close() }
+        let text = try await session.ask("review this change")
+        XCTAssertFalse(text.contains("hunter2"), text)
+        XCTAssertTrue(text.contains("<a.txt: plain>"), text)
+    }
+
     func testTimeoutStopsTheAgent() async throws {
         // The "silent" scenario answers initialize and session/new but never the prompt.
         let session = try await agent("silent", timeout: 0.3).open(cwd: dir, tools: nil) { _ in }

@@ -48,7 +48,7 @@ import MokaGit
         a.alertStyle = .warning
         a.messageText = "\(title) failed"
         a.informativeText = error.localizedDescription
-        a.runModal()
+        a.runInStyle()
     }
 
     /// Full error text (git's stderr) in a scrollable alert.
@@ -62,9 +62,9 @@ import MokaGit
         a.messageText = message
         a.informativeText = info
         a.alertStyle = destructive ? .warning : .informational
-        a.addButton(withTitle: ok)
+        a.addButton(withTitle: ok).hasDestructiveAction = destructive
         a.addButton(withTitle: "Cancel")
-        return a.runModal() == .alertFirstButtonReturn
+        return a.runInStyle() == .alertFirstButtonReturn
     }
 
     func prompt(_ title: String, message: String = "", value: String = "", ok: String = "OK", allowEmpty: Bool = false) -> String? {
@@ -73,19 +73,26 @@ import MokaGit
         return (s.isEmpty && !allowEmpty) ? nil : s
     }
 
-    func showDiff(path: String, leftTitle: String, left: String, rightTitle: String, right: String) {
+    func showDiff(path: String, leftTitle: String, left: String?, rightTitle: String, right: String?, reload: GitDiffRequest.Reload? = nil,
+                  atLastChange: Bool = false, step: (@MainActor @Sendable (Bool) -> Bool)? = nil) {
         if let onShowDiff {
             let title = path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : path
-            onShowDiff(GitDiffRequest(path: path, title: title, leftTitle: leftTitle, left: left, rightTitle: rightTitle, right: right))
+            var request = GitDiffRequest(path: path, title: title, leftTitle: leftTitle, left: left, rightTitle: rightTitle, right: right,
+                                         reload: reload)
+            request.atLastChange = atLastChange
+            request.step = step
+            onShowDiff(request)
             return
         }
         let name = (path as NSString).lastPathComponent
-        DiffWindow.show(title: name, leftTitle: leftTitle, left: left, rightTitle: rightTitle, right: right,
+        DiffWindow.show(title: name, leftTitle: leftTitle, left: left ?? "", rightTitle: rightTitle, right: right ?? "",
                         language: Language.detect(path: path), settings: settings)
     }
 
-    static func readFile(_ path: String) -> String {
-        guard let d = FileManager.default.contents(atPath: path) else { return "" }
+    /// The file as Git sees it: empty when it is gone, the target of a link, and nil when it cannot be read.
+    nonisolated static func readFile(_ path: String) -> String? {
+        if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path) { return target }
+        guard let d = FileManager.default.contents(atPath: path) else { return FileManager.default.fileExists(atPath: path) ? nil : "" }
         return String(decoding: d, as: UTF8.self)
     }
 }

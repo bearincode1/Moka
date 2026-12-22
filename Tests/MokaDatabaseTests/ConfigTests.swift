@@ -79,6 +79,7 @@ final class ConfigTests: XCTestCase {
         s.addHistory(QueryHistoryEntry(sql: "select 1"), for: c.id)
         s.addHistory(QueryHistoryEntry(sql: "select 2"), for: c.id)
         s.addHistory(QueryHistoryEntry(sql: "select 2"), for: c.id)   // dedupe consecutive
+        s.flushHistory()
         let s2 = ConnectionStore(fileURL: url)
         XCTAssertEqual(s2.connections, [c])
         XCTAssertEqual(c.port, 8443)

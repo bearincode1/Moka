@@ -442,6 +442,7 @@ final class RunViewTests: XCTestCase {
         detail.selectTab(3)
         for _ in 0..<50 where detail.changedFiles.isEmpty { await settle() }
         XCTAssertEqual(detail.changedFiles, ["Sources/Cart.swift"])
+        XCTAssertEqual(detail.changesForTesting.fileCount, 1)
 
         // Pass 1's output, through the pass selector; an update in between keeps the detail as it is.
         try store.writeOutput("Pass one: needs work", run: run.id, key: "design-loop[1]/design-review")
@@ -676,13 +677,13 @@ final class RunViewTests: XCTestCase {
         view.select(node: "code-loop")
         let cap = try XCTUnwrap(view.detailView as? CapDetailView)
         XCTAssertEqual(cap.message, "code-loop reached 3 passes without approval")
-        XCTAssertEqual(cap.buttonTitles, ["Run one more pass", "Continue anyway", "Stop"])
+        XCTAssertEqual(cap.buttonTitles, ["Run One More Pass", "Continue Anyway", "Stop"])
         XCTAssertTrue(cap.runAnotherPassEnabled)
         XCTAssertTrue(cap.continueAnywayEnabled)
         XCTAssertTrue(cap.stopEnabled)
         XCTAssertFalse(cap.waitingNoteShown)
 
-        // Run one more pass: the runner allows a fourth pass and runs it.
+        // Run One More Pass: the runner allows a fourth pass and runs it.
         cap.tapRunAnotherPass(); await settle()
         XCTAssertEqual(runner.run(id)?.executions["code-loop"]?.extraPasses, 1)
         XCTAssertEqual(runner.run(id)?.executions["code-loop[4]/code"]?.state, .running)
@@ -691,7 +692,7 @@ final class RunViewTests: XCTestCase {
         let again = try XCTUnwrap(view.detailView as? CapDetailView)
         XCTAssertEqual(again.message, "code-loop reached 4 passes without approval")
 
-        // Continue anyway: the loop ends as it is and the run goes on.
+        // Continue Anyway: the loop ends as it is and the run goes on.
         again.tapContinueAnyway(); await settle()
         XCTAssertEqual(runner.run(id)?.executions["code-loop"]?.state, .done)
         XCTAssertEqual(runner.run(id)?.executions["code-loop"]?.continuedByUser, true)

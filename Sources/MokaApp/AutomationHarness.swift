@@ -176,8 +176,20 @@ final class AutomationHarness {
                let panel = c.databasePanel, let id = panel.connectionIDs.first {
                 panel.openConsole(connection: id, database: nil, sql: arg, run: true)
             }
+        case "db-table":
+            // db-table <database>.<table>
+            let names = arg.split(separator: ".").map(String.init)
+            if names.count == 2, let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first,
+               let panel = c.databasePanel, let id = panel.connectionIDs.first {
+                panel.openTable(connection: id, database: names[0], table: names[1])
+            }
         case "appearance":
             NSApp.appearance = NSAppearance(named: arg == "light" ? .aqua : .darkAqua)
+        case "stale-colors":
+            // After `appearance`: what still wears a colour of the other theme.
+            NSApp.windows.filter(\.isVisible).forEach { $0.display() }   // a covered window has not taken the change yet
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            try? StaleColours.report().write(to: dir.appendingPathComponent("\(arg.isEmpty ? "stale" : arg).txt"), atomically: true, encoding: .utf8)
         case "left":
             if let c = NSApp.windows.compactMap({ $0.windowController as? ProjectWindowController }).first, let t = StatusBar.Tool(rawValue: arg) { c.showTool(t) }
         case "settings":
@@ -199,6 +211,10 @@ final class AutomationHarness {
             var out = ""
             func walk(_ v: NSView) {
                 if let t = v as? NSTextField, !t.stringValue.isEmpty, !t.isHiddenOrHasHiddenAncestor { out += "[\(t.frame.width)x\(t.frame.height)] \(t.stringValue)\n" }
+                if let b = v as? NSButton, !b.title.isEmpty, !b.isHiddenOrHasHiddenAncestor {
+                    let font = b.attributedTitle.length > 0 ? b.attributedTitle.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : b.font
+                    out += "[\(b.frame.width)x\(b.frame.height)] button \(b.title) (\(font?.fontName ?? "-") \(font?.pointSize ?? 0))\n"
+                }
                 v.subviews.forEach(walk)
             }
             for w in NSApp.windows where w.isVisible { if let c = w.contentView { walk(c) } }
@@ -293,5 +309,65 @@ final class AutomationHarness {
             }
         }
         try? out.write(to: dir.appendingPathComponent("\(name).txt"), atomically: true, encoding: .utf8)
+    }
+}
+
+/// Finds views that kept a colour of the other theme after the appearance changed.
+@MainActor enum StaleColours {
+    static func report() -> String {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return NSApp.windows.filter(\.isVisible).compactMap(\.contentView)
+            .flatMap { find(in: $0, now: ThemeRegistry.shared.resolvedTheme(dark: dark).chromeTheme, other: ThemeRegistry.shared.resolvedTheme(dark: !dark).chromeTheme) }
+            .joined(separator: "\n")
+    }
+
+    static func find(in root: NSView, now: ChromeTheme, other: ChromeTheme) -> [String] {
+        func colours(_ t: ChromeTheme) -> [String: String] {
+            Dictionary(Mirror(reflecting: t).children.compactMap { child in (child.value as? NSColor).flatMap(key).map { ($0, child.label ?? "") } },
+                       uniquingKeysWith: { a, _ in a })
+        }
+        let current = colours(now), stale = colours(other).filter { current[$0.key] == nil }
+        var found: [String] = []
+        func walk(_ v: NSView) {
+            guard !v.isHidden else { return }   // told about the change when it shows
+            func check(_ c: NSColor?, _ what: String) {
+                var resolved: String?
+                v.effectiveAppearance.performAsCurrentDrawingAppearance { resolved = c.flatMap(key) }
+                if let resolved, let name = stale[resolved] { found.append("\(owner(v)): \(what) = old \(name)") }
+            }
+            func check(_ s: NSAttributedString?, _ what: String) {
+                guard let s, s.length > 0 else { return }
+                s.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: s.length)) { c, r, _ in
+                    check(c as? NSColor, "\(what) “\((s.string as NSString).substring(with: r).prefix(30))”")
+                }
+            }
+            if let f = v as? NSTextField {
+                check(f.attributedStringValue, "text")
+                if f.attributedStringValue.length == 0 { check(f.textColor, "text colour") }
+                check(f.placeholderAttributedString, "placeholder")
+            }
+            if let b = v as? NSButton { check(b.attributedTitle, "title"); check(b.contentTintColor, "tint") }
+            if let i = v as? NSImageView { check(i.contentTintColor, "tint") }
+            if let t = v as? NSTextView { check(t.textStorage, "text"); check(t.backgroundColor, "background") }
+            if let l = v.layer {
+                check(l.backgroundColor.flatMap { NSColor(cgColor: $0) }, "layer background")
+                if l.borderWidth > 0 { check(l.borderColor.flatMap { NSColor(cgColor: $0) }, "layer border") }
+            }
+            v.subviews.forEach(walk)
+        }
+        walk(root)
+        return found
+    }
+
+    /// The view and the nearest view of the app's own around it.
+    private static func owner(_ v: NSView) -> String {
+        var up = v.superview
+        while let u = up, NSStringFromClass(type(of: u)).hasPrefix("NS") || NSStringFromClass(type(of: u)).hasPrefix("_NS") { up = u.superview }
+        return "\(type(of: v)) in \(up.map { "\(type(of: $0))" } ?? "-")"
+    }
+
+    private static func key(_ c: NSColor) -> String? {
+        guard let c = c.usingColorSpace(.sRGB), c.alphaComponent > 0.05 else { return nil }
+        return String(format: "%.0f,%.0f,%.0f,%.2f", c.redComponent * 255, c.greenComponent * 255, c.blueComponent * 255, c.alphaComponent)
     }
 }

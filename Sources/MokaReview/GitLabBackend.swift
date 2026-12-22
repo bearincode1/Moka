@@ -63,11 +63,11 @@ public struct GitLabBackend: ReviewBackend {
     }
     static func checkoutArguments(_ n: Int) -> [String] { ["mr", "checkout", String(n)] }
     static func lineCommentArguments(_ n: Int, base: String, start: String, head: String,
-                                     path: String, line: Int, body: String) -> [String] {
+                                     path: String, line: Int, removed: Bool = false, body: String) -> [String] {
         ["api", "-X", "POST", "projects/:id/merge_requests/\(n)/discussions",
          "-f", "body=\(body)", "-f", "position[position_type]=text",
          "-f", "position[base_sha]=\(base)", "-f", "position[start_sha]=\(start)", "-f", "position[head_sha]=\(head)",
-         "-f", "position[old_path]=\(path)", "-f", "position[new_path]=\(path)", "-F", "position[new_line]=\(line)"]
+         "-f", "position[old_path]=\(path)", "-f", "position[new_path]=\(path)", "-F", "position[\(removed ? "old_line" : "new_line")]=\(line)"]
     }
 
     // MARK: Parsing
@@ -203,6 +203,12 @@ public struct GitLabBackend: ReviewBackend {
     public func checkout(number: Int) async throws { _ = try await cli.run(Self.checkoutArguments(number)) }
 
     public func lineComment(number: Int, path: String, line: Int, body: String) async throws {
+        try await lineComment(number: number, path: path, line: line, removed: false, body: body)
+    }
+    public func removedLineComment(number: Int, path: String, line: Int, body: String) async throws {
+        try await lineComment(number: number, path: path, line: line, removed: true, body: body)
+    }
+    private func lineComment(number: Int, path: String, line: Int, removed: Bool, body: String) async throws {
         let view = try await cli.run(Self.viewArguments(number))
         guard let o = try jsonObject(view) as? [String: Any], let refs = o["diff_refs"] as? [String: Any],
               let base = refs["base_sha"] as? String, let head = refs["head_sha"] as? String else {
@@ -210,7 +216,7 @@ public struct GitLabBackend: ReviewBackend {
         }
         let start = (refs["start_sha"] as? String) ?? base
         _ = try await cli.run(Self.lineCommentArguments(number, base: base, start: start, head: head,
-                                                        path: path, line: line, body: body))
+                                                        path: path, line: line, removed: removed, body: body))
     }
 
     public func createRequest(title: String, body: String, source: String, target: String) async throws -> String {

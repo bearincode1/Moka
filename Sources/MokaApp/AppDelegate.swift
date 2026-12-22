@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var openLastKey = "MokaOpenProjects"
     private var themeStore: ThemeStore?
     private var themeWatcher: FileWatcher?
+    private var appearanceObserver: NSKeyValueObservation?
 
     /// Dictation needs the app bundle's usage strings; a `swift run` binary keeps the inert controller and shows no
     /// microphone buttons.
@@ -22,22 +23,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = "Allow Microphone and Speech Recognition for Moka in System Settings to dictate."
             alert.addButton(withTitle: "Open System Settings")
             alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn,
+            guard alert.runInStyle() == .alertFirstButtonReturn,
                   let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") else { return }
             NSWorkspace.shared.open(url)
         }
         DictationController.shared = controller
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        let consolePalette = PaletteController()
-        DatabaseWindowController.searchHandler = { ConsoleSearch.showPalette(over: $0, palette: consolePalette) }
+    /// Before any window exists: views take their fonts and heights from `UI.Font` when they are built. A project opened
+    /// from Finder or the command line arrives (`openFile`) before `applicationDidFinishLaunching`.
+    func applicationWillFinishLaunching(_ notification: Notification) {
         BundledFonts.register()
-        // Before any window exists: views take their fonts and heights from UI.Font when they are built.
         let settings = AppEnvironment.shared.settings
         UITokens.interface = UITokens.Interface(settingsFamily: settings.interfaceFontFamily, size: settings.interfaceFontSize)
         startThemes()
         ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let consolePalette = PaletteController()
+        DatabaseWindowController.searchHandler = { ConsoleSearch.showPalette(over: $0, palette: consolePalette) }
         NotificationCenter.default.addObserver(forName: .mokaSettingsChanged, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme) }
         }
@@ -75,6 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store.reload()
             MainActor.assumeIsolated { if ThemeRegistry.shared.generation != before { ThemeApplier.reapplyAll() } }
         }
+        // Light or dark, chosen here or by the system: the same sweep as for another theme, once the views have the new appearance.
+        appearanceObserver = NSApp.observe(\.effectiveAppearance) { _, _ in
+            DispatchQueue.main.async { ThemeApplier.reapplyAll() }
+        }
         NotificationCenter.default.addObserver(forName: .mokaSettingsChanged, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 let reg = ThemeRegistry.shared, before = reg.generation
@@ -93,12 +102,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         UserDefaults.standard.set(projectWindows.map { $0.project.rootPath }, forKey: openLastKey)
         for w in projectWindows where !w.confirmCloseAll() { Relaunch.pending = false; return .terminateCancel }
+        guard DatabaseWindowController.confirmCloseAll() else { Relaunch.pending = false; return .terminateCancel }
         for w in projectWindows { w.shutdown() }
         Task { await DatabaseWindowController.closeAll() }
         return .terminateNow
     }
 
-    func applicationWillTerminate(_ notification: Notification) { Relaunch.launchIfPending() }
+    func applicationWillTerminate(_ notification: Notification) {
+        LocalHistory.flush()
+        Relaunch.launchIfPending()
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 

@@ -443,6 +443,7 @@ final class FixRoundsTests: SessionGitTestCase {
         var target: UUID?
         var prepareError: String?
         var findings: String?
+        var reviewStop: String?
         var verifyFailure: String?
         var ended: [(FixRound.Phase, String?)] = []
         var reviewBases: [String] = []
@@ -453,10 +454,10 @@ final class FixRoundsTests: SessionGitTestCase {
             if let prepareError { throw Failure(errorDescription: prepareError) }
             return target ?? anchor
         }
-        func reviewRound(anchor: UUID, number: Int, base: String) async -> String? {
+        func reviewRound(anchor: UUID, number: Int, base: String) async -> RoundReview {
             reviewBases.append(base)
             defer { findings = nil }
-            return findings
+            return RoundReview(findings: findings, stop: reviewStop)
         }
         func verifyRound(anchor: UUID, number: Int) async -> String? { verifyFailure }
         func roundEnded(anchor: UUID, round: FixRound, reason: String?) { ended.append((round.phase, reason)) }
@@ -494,6 +495,40 @@ final class FixRoundsTests: SessionGitTestCase {
         XCTAssertEqual(texts.count, 2)
         XCTAssertEqual(texts.last, FixRoundText.findings(number: 1, findings: "a.php:1 [high] Wrong name"))
         XCTAssertEqual(hooks.reviewBases, [tip])
+    }
+
+    func testARoundWhoseReviewIsIncompleteIsNotPushed() async throws {
+        let m = try fixer(); let mock = MockBackend()
+        let (anchor, step, hooks, f) = try await run(m, mock)
+        m.setFixMode(anchor, .auto)
+        let pushed = try await originTip(m, anchor)
+        hooks.findings = "a.php:1 [high] Wrong name"
+        hooks.reviewStop = "review did not review all of round 1: big.php (diff too large)."
+        await comments(mock, f, m, anchor, [comment("c1")])
+        XCTAssertEqual(userTexts(m, step).filter { $0.hasPrefix("Review round 1") }.count, 2, "its findings are fixed first")
+        XCTAssertEqual(pr(m, anchor)?.round?.phase, .stopped)
+        XCTAssertEqual(pr(m, anchor)?.attention, hooks.reviewStop)
+        let now = try await originTip(m, anchor)
+        XCTAssertEqual(now, pushed)
+        try await f.pushFixes(anchor)   // the user looked and pushes them
+        XCTAssertEqual(pr(m, anchor)?.round?.phase, .pushed)
+    }
+
+    func testARoundThatMergesTheTargetIsReviewedWithoutTheTargetsChanges() async throws {
+        let m = try fixer(); let mock = MockBackend()
+        let (anchor, _, hooks, f) = try await run(m, mock)
+        let tip = try XCTUnwrap(rec(m, anchor)?.tipCommit)
+        // The target moves on with a file of its own.
+        try "<?php // theirs\n".write(toFile: repo + "/theirs.php", atomically: true, encoding: .utf8)
+        try await git(["add", "theirs.php"]); try await git(["commit", "-m", "theirs"]); try await git(["push", "origin", "main"])
+        mock.comments = []
+        await poll(f, m, anchor, mock)
+        mock.comments = [comment("c1")]
+        await poll(f, m, anchor, mock, status(m, anchor, conflicts: true))
+        let base = try XCTUnwrap(hooks.reviewBases.first)
+        XCTAssertNotEqual(base, tip)
+        let changed = try await git(["diff", "--name-only", base], cwd: wt(m, anchor))
+        XCTAssertEqual(changed.trimmingCharacters(in: .whitespacesAndNewlines), "a.php", "only what the agent did in the round")
     }
 
     func testRunVerificationFailureStops() async throws {

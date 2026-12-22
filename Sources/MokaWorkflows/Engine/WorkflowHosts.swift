@@ -93,13 +93,19 @@ public struct WorkflowRunCost: Equatable, Sendable {
 }
 
 public struct WorkflowChangedFile: Equatable, Sendable {
+    /// "A", "M", "D" or, with `oldPath`, "R".
     public var status: String
     public var path: String
+    /// The name a renamed file had.
+    public var oldPath: String?
     public var additions: Int
     public var deletions: Int
+    /// Git counts no lines in it.
+    public var isBinary: Bool
 
-    public init(status: String, path: String, additions: Int, deletions: Int) {
-        self.status = status; self.path = path; self.additions = additions; self.deletions = deletions
+    public init(status: String, path: String, oldPath: String? = nil, additions: Int, deletions: Int, isBinary: Bool = false) {
+        self.status = status; self.path = path; self.oldPath = oldPath
+        self.additions = additions; self.deletions = deletions; self.isBinary = isBinary
     }
 }
 

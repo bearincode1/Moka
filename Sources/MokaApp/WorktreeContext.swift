@@ -14,23 +14,21 @@ final class WorktreeContext {
     var documents: [Document] = []
     var activeIndex: Int = -1
     var closedTabs: [String] = []
-    /// Split editor: pane index per open file (0 = first, 1 = second), focused pane and last active file per pane.
-    var pane: [String: Int] = [:]
-    var splitIsVertical = true
-    var focusedPane = 0
-    var paneActive: [Int: String] = [:]
+    /// How the editor is divided and which files each pane has, in tab order.
+    var panes = PaneTabs()
 
-    /// Files shown in both panes (primary view in `pane[path]`, clone view in the other).
-    var mirrored: Set<String> = []
+    func documents(inPane p: Int) -> [Document] { panes.tabs(in: p).compactMap(document(for:)) }
 
-    func documents(inPane p: Int) -> [Document] {
-        documents.filter { (pane[$0.path] ?? 0) == p || mirrored.contains($0.path) }
+    /// Makes `panes` hold exactly the open documents: closed ones leave (and their pane, when it was their only file),
+    /// and a document no pane has yet joins the focused one.
+    func syncPanes() {
+        panes.keep(only: Set(documents.map(\.path)))
+        for d in documents where !panes.isOpen(d.path) { panes.open(d.path, select: false) }
     }
 
-    /// The view of `doc` that lives in pane `p`.
-    func view(of doc: Document, inPane p: Int) -> CodeEditorView {
-        if mirrored.contains(doc.path), (pane[doc.path] ?? 0) != p, let c = doc.clone { return c }
-        return doc.editor
+    /// The active document follows the focused pane's tab.
+    func activatePaneTab() {
+        activeIndex = panes.current.flatMap { p in documents.firstIndex { $0.path == p } } ?? (documents.isEmpty ? -1 : 0)
     }
 
     /// Most-recently-used files (newest first) for ⌘E.
@@ -55,8 +53,11 @@ final class WorktreeContext {
     var backStack: [(String, Int)] = []
     var forwardStack: [(String, Int)] = []
 
-    private var fileListCache: [String]?
-    private var fileListTask: Task<[String], Never>?
+    private var fileListCache: Set<String>?
+    /// Changes that arrived while the list was being walked, and which walk may store its result.
+    private var fileListChanges: [String] = []
+    private var fileListGeneration = 0
+    private var fileListTask: Task<Set<String>, Never>?
     private var idleStopTask: Task<Void, Never>?
 
     init(path: String, title: String, settings: AppSettings, projectSettings: ProjectSettings, cacheDirectory: URL) {
@@ -76,34 +77,53 @@ final class WorktreeContext {
 
     // MARK: File list for Go to File
 
-    func invalidateFileList() { fileListCache = nil; fileListTask = nil }
+    func invalidateFileList() {
+        fileListCache = nil; fileListTask = nil; fileListChanges = []
+        fileListGeneration += 1
+    }
 
-    func fileList(excluded: [String]) async -> [String] {
+    /// Brings the list up to date with changed files (absolute paths, already without the excluded ones). Files written
+    /// in place change nothing; only a folder that came or went needs a new walk.
+    func updateFileList(changed paths: [String]) {
+        if fileListTask != nil { fileListChanges += paths }
+        guard var list = fileListCache else { return }
+        fileListCache = nil   // changed in place, not copied
+        var gone = 0
+        for p in paths where p.hasPrefix(path + "/") {
+            let rel = String(p.dropFirst(path.count + 1))
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: p, isDirectory: &isDir) {
+                if isDir.boolValue { return invalidateFileList() }
+                list.insert(rel)
+            } else if list.remove(rel) == nil {
+                // Not a file we listed: a folder that went, or a temporary file that came and went.
+                gone += 1
+                if gone > 20 || list.contains(where: { $0.hasPrefix(rel + "/") }) { return invalidateFileList() }
+            }
+        }
+        fileListCache = list
+    }
+
+    func fileList(excluded: [String]) async -> Set<String> {
         if let c = fileListCache { return c }
         if let t = fileListTask { return await t.value }
+        let generation = fileListGeneration
         let root = path
         let ex = Set(excluded)
-        let t = Task.detached(priority: .userInitiated) { () -> [String] in
-            var out: [String] = []
-            let fm = FileManager.default
-            guard let en = fm.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: [.isRegularFileKey],
-                                         options: [], errorHandler: nil) else { return [] }
-            let prefix = root.count + 1
-            while let url = en.nextObject() as? URL {
-                let p = url.path
-                let name = url.lastPathComponent
-                let rel = p.count > prefix ? String(p.dropFirst(prefix)) : name
-                if ex.contains(name) || ex.contains(rel) { en.skipDescendants(); continue }
-                if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true { out.append(rel) }
-                if out.count > 200_000 { break }
-            }
+        let t = Task.detached(priority: .userInitiated) { () -> Set<String> in
+            var out: Set<String> = []
+            FileWalk.files(in: root, excluded: ex) { out.insert($0); return out.count <= 200_000 }
             return out
         }
         fileListTask = t
         let list = await t.value
+        guard generation == fileListGeneration else { return list }   // walked before a change it may have missed
         fileListCache = list
         fileListTask = nil
-        return list
+        let missed = fileListChanges
+        fileListChanges = []
+        updateFileList(changed: missed)
+        return fileListCache ?? list
     }
 
     // MARK: Lifecycle
@@ -138,6 +158,7 @@ final class WorktreeContext {
         s.cursorOffsets = offsets.filter { s.openFiles.contains($0.key) }
         s.expandedFolders = expandedFolders
         s.terminalCount = terminalCount
+        s.editorPanes = panes
         return s
     }
 }

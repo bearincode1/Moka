@@ -102,11 +102,11 @@ final class MarkdownPreviewView: NSView, WKNavigationDelegate {
 
 /// Editor | Split | Preview for Markdown documents, like PhpStorm's Markdown editor.
 @MainActor
-final class MarkdownDocumentView: NSView, NSSplitViewDelegate {
+final class MarkdownDocumentView: NSView {
     enum Mode: Int { case editor = 0, split = 1, preview = 2 }
     let editor: CodeEditorView
     let preview = MarkdownPreviewView()
-    private let split = ThemedSplitView()
+    let split = PaneSplitView(sideBySide: true, position: .fraction(0.5))
     private let modeControl = QuietSegmentedControl(symbols: [("doc.plaintext", "Editor only"), ("rectangle.split.2x1", "Editor and Preview"),
                                                               ("eye", "Preview only")])
     var modeControlForTesting: QuietSegmentedControl { modeControl }
@@ -118,13 +118,10 @@ final class MarkdownDocumentView: NSView, NSSplitViewDelegate {
         self.path = path
         self.mode = Mode(rawValue: UserDefaults.standard.object(forKey: "MokaMarkdownMode") as? Int ?? 1) ?? .split
         super.init(frame: .zero)
-        split.isVertical = true
-        split.dividerStyle = .thin
-        split.delegate = self
+        split.minimums = (200, 200)
+        split.remember(as: "markdown")
         split.translatesAutoresizingMaskIntoConstraints = false
-        editor.translatesAutoresizingMaskIntoConstraints = true
-        split.addArrangedSubview(editor)
-        split.addArrangedSubview(preview)
+        split.setPanes(editor, preview)
         addSubview(split)
 
         modeControl.setAccessibilityLabel("Markdown view")
@@ -159,13 +156,7 @@ final class MarkdownDocumentView: NSView, NSSplitViewDelegate {
         modeControl.select(mode.rawValue, notify: false)
         editor.isHidden = mode == .preview
         preview.isHidden = mode == .editor
-        split.adjustSubviews()
-        if mode == .split {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.split.bounds.width > 0 else { return }
-                self.split.setPosition(self.split.bounds.width / 2, ofDividerAt: 0)
-            }
-        }
+        split.panesChanged()
         refresh(immediately: true)
     }
 
@@ -176,7 +167,4 @@ final class MarkdownDocumentView: NSView, NSSplitViewDelegate {
         guard docH > 0 else { return }
         preview.scroll(toFraction: sv.contentView.bounds.origin.y / docH)
     }
-
-    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { 200 }
-    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { splitView.bounds.width - 200 }
 }

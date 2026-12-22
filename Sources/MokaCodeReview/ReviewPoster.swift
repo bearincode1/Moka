@@ -32,8 +32,12 @@ public struct ReviewPoster: Sendable {
         var outcomes: [String: Result<Void, Error>] = [:]
         for finding in findings where finding.isPostable {
             do {
-                try await backend.lineComment(number: number, path: finding.file, line: finding.line,
-                                              body: Self.body(for: finding))
+                let body = Self.body(for: finding)
+                if let removed = finding.oldLine {
+                    try await backend.removedLineComment(number: number, path: finding.file, line: removed, body: body)
+                } else {
+                    try await backend.lineComment(number: number, path: finding.file, line: finding.line, body: body)
+                }
                 outcomes[finding.id] = .success(())
             } catch {
                 outcomes[finding.id] = .failure(error)

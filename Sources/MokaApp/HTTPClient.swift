@@ -158,7 +158,7 @@ extension ProjectWindowController {
     @objc func selectHTTPEnvironment(_ sender: Any?) {
         guard let doc = current.activeDocument else { return }
         let envs = HTTPFile.environments(near: doc.path, root: current.path)
-        palette.showList(over: window, title: "HTTP Client environment", items: envs.keys.sorted().map { name in
+        palette.showList(over: window, title: "HTTP Client Environment", items: envs.keys.sorted().map { name in
             PaletteItem(title: name, subtitle: envs[name]!.keys.sorted().joined(separator: ", "), icon: "globe") { [weak self] in
                 guard let self else { return }
                 UserDefaults.standard.set(name, forKey: "MokaHTTPEnv:\(self.project.id)")
@@ -168,17 +168,8 @@ extension ProjectWindowController {
     }
 
     func showHTTPResponse(_ text: String, title: String) {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 620), styleMask: [.titled, .closable, .resizable, .miniaturizable],
-                         backing: .buffered, defer: false)
-        w.title = "Response — \(title)"
-        w.isReleasedWhenClosed = false
-        let scroll = NSTextView.scrollableTextView()
-        let tv = scroll.documentView as! NSTextView
-        tv.isEditable = false
-        tv.font = AppEnvironment.shared.editorFont
-        tv.string = text
-        tv.textContainerInset = NSSize(width: 8, height: 8)
-        w.contentView = scroll
+        let w = ReadingWindow(title: "Response — \(title)", text: text, font: AppEnvironment.shared.editorFont,
+                              size: NSSize(width: 760, height: 620))
         if let parent = window {
             w.setFrameOrigin(NSPoint(x: parent.frame.maxX - 780, y: parent.frame.maxY - 660))
         }

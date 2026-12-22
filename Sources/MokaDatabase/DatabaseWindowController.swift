@@ -4,18 +4,19 @@ import MokaAgents
 
 /// A standalone (DataGrip-like) database window: connections tree on the left, consoles on the right.
 @MainActor
-public final class DatabaseWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation {
+public final class DatabaseWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     private static var open: [String: DatabaseWindowController] = [:]
     /// Tests set this to avoid ordering real windows front.
     static var orderFront = true
 
     private let key: String
-    private let split = ThemedSplitView()
+    private let split = PaneSplitView(sideBySide: true, position: .second(DatabaseLayout.assistantWidth))
     private var manager: SessionManager?
     private var assistant: AgentsPanel?
     private var assistantAllowed = true
     private var assistantHidden = false
-    private var assistantWidth: NSLayoutConstraint?
+    private lazy var assistantButton = FolioIconButton(symbol: "sidebar.right", tip: "Show or hide the SQL assistant", target: self,
+                                                       action: #selector(toggleAssistant))
     private static let assistantItem = NSToolbarItem.Identifier("moka.db.assistant")
     let panel: DatabasePanel
     /// The assistant column's sessions panel (nil while the assistant is off). Tests read it.
@@ -64,11 +65,17 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
         open.removeAll()
         for c in all {
             c.stopAssistant()
+            c.panel.saveConsoles()
             await c.panel.shutdown()
             c.window?.delegate = nil
             c.window?.close()
         }
     }
+
+    /// Asks each open window about unfinished work and writes its consoles; false when the user wants to stay (app quit).
+    public static func confirmCloseAll() -> Bool { open.values.allSatisfy { $0.panel.confirmClose() } }
+
+    public func windowShouldClose(_ sender: NSWindow) -> Bool { panel.confirmClose() }
 
     /// Re-applies editor settings to every open window.
     public static func apply(settings: AppSettings) { open.values.forEach { $0.applySettings(settings) } }
@@ -83,15 +90,18 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
         w.title = title
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 720, height: 420)
-        split.isVertical = true
-        split.dividerStyle = .thin
-        split.addArrangedSubview(panel)
+        split.defaultPosition = .second(360)
+        split.minimums = (360, 240)
+        split.onUserMove = { if case .second(let width) = $0 { DatabaseLayout.assistantWidth = width } }
+        split.setPanes(panel, nil)
         w.contentView = split
         w.center()
         let name = "MokaDatabaseWindow-" + String(UInt(bitPattern: key.hashValue), radix: 16)
         super.init(window: w)
         w.delegate = self
         w.toolbarStyle = .unified
+        w.titlebarAppearsTransparent = true
+        w.backgroundColor = UI.dynamic { $0.panel }
         let tb = NSToolbar(identifier: "MokaDatabaseWindowToolbar")
         tb.delegate = self
         tb.displayMode = .iconOnly
@@ -111,6 +121,7 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         stopAssistant()
+        panel.saveConsoles()
         Task { await panel.shutdown() }
     }
 
@@ -118,7 +129,7 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
         panel.apply(settings: settings)
         guard assistantAllowed, settings.isEnabled(.agents) else {
             stopAssistant()
-            window?.toolbar?.validateVisibleItems()
+            assistantButton.isEnabled = assistant != nil
             return
         }
         let profiles = settings.effectiveAgentProfiles
@@ -133,13 +144,8 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
         } else {
             let agents = AgentsPanel(manager: manager, settings: settings, externalScanner: nil, conversationsOnly: true)
             assistant = agents
-            split.addArrangedSubview(agents)
-            split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
-            let width = agents.widthAnchor.constraint(equalToConstant: 360)
-            width.priority = .init(250)
-            width.isActive = true
-            assistantWidth = width
             agents.isHidden = assistantHidden
+            split.setPanes(panel, agents)
             // One detail view is shared by all sessions, so suggestions reach whichever session is shown (and the draft).
             panel.onSelectionChange = { [weak panel, weak agents] in agents?.setEditorSuggestions([panel?.selectionAttachment].compactMap { $0 }) }
             panel.onSelectionChange?()
@@ -151,15 +157,14 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
                 agents.select(latest.id)
             }
         }
-        window?.toolbar?.validateVisibleItems()
+        assistantButton.isEnabled = assistant != nil
     }
 
     private func stopAssistant() {
         panel.onSelectionChange = nil
         manager?.shutdown()
         manager = nil
-        assistantWidth?.isActive = false
-        assistant?.removeFromSuperview()
+        split.setPanes(panel, nil)
         assistant = nil
     }
 
@@ -167,12 +172,7 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
         guard let assistant else { return }
         assistantHidden.toggle()
         assistant.isHidden = assistantHidden
-        if !assistantHidden { split.setPosition(max(200, split.bounds.width - 360), ofDividerAt: 0) }
-    }
-
-    public func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        if item.itemIdentifier == Self.assistantItem { return assistant != nil }
-        return true
+        split.panesChanged()
     }
 
     // MARK: Toolbar
@@ -184,9 +184,8 @@ public final class DatabaseWindowController: NSWindowController, NSWindowDelegat
             let item = NSToolbarItem(itemIdentifier: id)
             item.label = "SQL Assistant"
             item.toolTip = "Show or hide the SQL assistant"
-            item.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: item.label)
-            item.target = self
-            item.action = #selector(toggleAssistant)
+            item.view = assistantButton
+            assistantButton.isEnabled = assistant != nil
             return item
         }
         guard id == Self.newDataSourceItem else { return nil }

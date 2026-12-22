@@ -200,10 +200,11 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(themesDidChange),
                                                name: ThemeRegistry.didChange, object: nil)
-        apply(settings: settings)
-        applyTheme(EditorTheme.current(for: effectiveAppearance))
+        // Before the theme: a second view already has its text here, and applying the theme colours it.
         lineTable.reset(storage.mutableString)
         highlighter.reset(text: storage.mutableString)
+        apply(settings: settings)
+        applyTheme(EditorTheme.current(for: effectiveAppearance))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -271,6 +272,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
             editorTextView.needsDisplay = true
             gutter?.needsDisplay = true
         }
+        if let place = pendingCenter { centerOn(place) }
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -339,11 +341,19 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         return TextPosition(line: line, character: loc - lineTable.lineStart(line))
     }
 
+    private struct TextLook: Equatable { var font: NSFont, tabWidth: Int }
+    private var appliedLook: TextLook?
+
     public func apply(settings: AppSettings) {
         self.settings = settings
         var f: NSFont? = NSFont(name: settings.fontName, size: CGFloat(settings.fontSize))
         if f == nil { f = NSFont(name: "SFMono-Regular", size: CGFloat(settings.fontSize)) }
-        font = f ?? UI.Font.monoUI(CGFloat(settings.fontSize))
+        let newFont = f ?? UI.Font.monoUI(CGFloat(settings.fontSize))
+        // Restyling lays the whole text out again: only for a setting that changes how it looks.
+        let look = TextLook(font: newFont, tabWidth: settings.tabWidth)
+        guard look != appliedLook else { return }
+        appliedLook = look
+        font = newFont
         let attrs = baseAttributes()
         editorTextView.font = font
         editorTextView.defaultParagraphStyle = attrs[.paragraphStyle] as? NSParagraphStyle
@@ -460,7 +470,12 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         centerOn(o)
     }
 
+    /// A place asked for before the editor had a size (a restored tab): shown as soon as it has one.
+    private var pendingCenter: Int?
+
     func centerOn(_ loc: Int) {
+        guard scrollView.contentView.bounds.height > 1 else { pendingCenter = loc; return }
+        pendingCenter = nil
         guard let lm = editorTextView.layoutManager, storage.length > 0 else { return }
         let c = min(loc, storage.length - 1)
         lm.ensureLayout(forCharacterRange: NSRange(location: c, length: 1))
@@ -508,6 +523,20 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     }
 
     /// Current debugger execution line (zero-based), highlighted in blue. nil clears it.
+    /// A range whose lines get a bar in the gutter (the statement a SQL console would run); nil for none.
+    public var markedRange: NSRange? {
+        didSet { if markedRange != oldValue { gutter.needsDisplay = true } }
+    }
+
+    /// A UTF-16 range as lines and characters.
+    public func textRange(of range: NSRange) -> MokaCore.TextRange {
+        func position(_ offset: Int) -> TextPosition {
+            let line = lineTable.line(of: min(max(0, offset), storage.length))
+            return TextPosition(line: line, character: min(max(0, offset), storage.length) - lineTable.lineStart(line))
+        }
+        return MokaCore.TextRange(start: position(range.location), end: position(NSMaxRange(range)))
+    }
+
     public var executionLine: Int? {
         didSet {
             editorTextView.needsDisplay = true
@@ -578,13 +607,8 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         tv.insertionPointColor = t.foreground
         tv.selectedTextAttributes = [.backgroundColor: t.selection]
         scrollView.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
-        if storage.length > 0 && !isClone {
-            loading = true
-            storage.beginEditing()
-            storage.addAttribute(.foregroundColor, value: t.foreground, range: NSRange(location: 0, length: storage.length))
-            storage.endEditing()
-            loading = false
-        }
+        // The views of a file share its text. The first one may be behind another tab, where no change of theme reaches it.
+        if isClone { primaryEditor?.colourPlainText(t.foreground, onlyIfChanged: true) } else { colourPlainText(t.foreground) }
         var ta = tv.typingAttributes
         ta[.foregroundColor] = t.foreground
         tv.typingAttributes = ta
@@ -593,6 +617,16 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         clearHighlightAttributes()
         refreshVisibleHighlight()
         tv.needsDisplay = true
+    }
+
+    private func colourPlainText(_ colour: NSColor, onlyIfChanged: Bool = false) {
+        guard storage.length > 0 else { return }
+        if onlyIfChanged, storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == colour { return }
+        loading = true
+        storage.beginEditing()
+        storage.addAttribute(.foregroundColor, value: colour, range: NSRange(location: 0, length: storage.length))
+        storage.endEditing()
+        loading = false
     }
 
     // MARK: Highlighting

@@ -258,6 +258,7 @@ extension ProjectWindowController {
     /// Shows the selected session's conversation in place of the editor (with its details beside it), or the editor
     /// again. A review open beside the conversation closes either way.
     func displayConversation(_ visible: Bool) {
+        defer { updateToolbarCrumb() }
         // The centre takes the conversation back from beside the editor; showing the editor leaves it there.
         if visible { leaveConversationBeside() }
         sessionInspector?.removeFromSuperview()
@@ -266,7 +267,7 @@ extension ProjectWindowController {
         agentReview = nil
         editorSplit.isHidden = visible && agentsPanel?.detailPane != nil
         guard let pane = agentsPanel?.detailPane else { return }
-        if conversationBesideHost != nil { conversationReviewSplit.adjustSubviews(); return }
+        if conversationBesideHost != nil { return }
         if visible && pane.superview !== workspace {
             pane.removeFromSuperview()
             pane.translatesAutoresizingMaskIntoConstraints = false
@@ -274,7 +275,6 @@ extension ProjectWindowController {
             NSLayoutConstraint.activate([pane.leadingAnchor.constraint(equalTo: workspace.leadingAnchor), pane.trailingAnchor.constraint(equalTo: workspace.trailingAnchor), pane.topAnchor.constraint(equalTo: workspace.topAnchor), pane.bottomAnchor.constraint(equalTo: workspace.bottomAnchor)])
         }
         pane.isHidden = !visible
-        conversationReviewSplit.adjustSubviews()
         if visible { showSessionDetails(sessionDetailsPreferred) }
     }
 
@@ -288,20 +288,14 @@ extension ProjectWindowController {
         agentsPanel?.detailView.inspectorShown = canShow
         guard canShow, let id, let inspector = makeSessionInspector() else {
             sessionInspector?.removeFromSuperview()
-            conversationReviewSplit.adjustSubviews()
             return
         }
         inspector.show(id)
         guard inspector.superview == nil else { return }
-        let split = conversationReviewSplit
-        split.isVertical = true
-        split.addArrangedSubview(inspector)
         // The conversation absorbs window resizes; the sidebar keeps its width.
-        split.setHoldingPriority(.init(250), forSubviewAt: 0)
-        split.setHoldingPriority(.init(270), forSubviewAt: split.arrangedSubviews.count - 1)
-        split.adjustSubviews()
-        split.layoutSubtreeIfNeeded()
-        split.setPosition(split.bounds.width - SessionInspectorView.preferredWidth - split.dividerThickness, ofDividerAt: 0)
+        conversationReviewSplit.arrange(sideBySide: true, .init(.second(SessionInspectorView.preferredWidth),
+                                                                minimums: (300, 220), name: "agents.details"))
+        conversationReviewSplit.setPanes(workspace, inspector)
     }
 
     private func makeSessionInspector() -> SessionInspectorView? {
@@ -430,7 +424,7 @@ extension ProjectWindowController {
             sessionInspector?.removeFromSuperview()
             agentsPanel?.detailView.inspectorShown = false
             review = ReviewChangesView(manager: manager, sessionID: id, settings: settings)
-            review.onEdit = { [weak self] path in self?.openAgentFile(path, line: 1) }
+            review.onEdit = { [weak self] path, line in self?.openAgentFile(path, line: line) }
             review.onClose = { [weak self] in self?.closeAgentReview() }
             // The feedback line messages the session like the composer: same lock, same "continued by you".
             if let panel = agentsPanel {
@@ -438,19 +432,14 @@ extension ProjectWindowController {
                 review.onSend = panel.onSendMessage
             }
             let split = conversationReviewSplit
-            split.isVertical = split.bounds.width >= 780
-            var previousPosition: CGFloat = 0
             // Maximize: the review takes the conversation's place too.
             review.onMaximizeChange = { [weak self, weak split] focused in
-                guard let self, let split else { return }
-                if focused { previousPosition = split.isVertical ? self.workspace.frame.width : self.workspace.frame.height }
-                self.workspace.isHidden = focused
-                split.adjustSubviews()
-                if !focused { split.setPosition(previousPosition, ofDividerAt: 0) }
+                self?.workspace.isHidden = focused
+                split?.panesChanged()
             }
-            split.addArrangedSubview(review)
-            split.adjustSubviews()
-            split.setPosition((split.isVertical ? split.bounds.width : split.bounds.height) * (split.isVertical ? 0.40 : 0.48), ofDividerAt: 0)
+            split.arrange(from: 780, beside: .init(.fraction(0.4), minimums: (280, 320), name: "agents.review"),
+                          stacked: .init(.fraction(0.48), minimums: (140, 180), name: "agents.review.stacked"))
+            split.setPanes(workspace, review)
             agentReview = review
             applyIslands()
         }
@@ -673,7 +662,7 @@ extension ProjectWindowController {
             let a = NSAlert()
             a.messageText = "Agent sessions need a git repository"
             a.informativeText = "\(project.name) is not a git repository."
-            a.beginSheetModal(for: window) { _ in }
+            a.beginInStyle(for: window)
             return
         }
         let prefill = DraftPrefill(prompt: prompt, attachments: attachments, initialTitle: initialTitle, branchTitle: branchTitle,
@@ -799,7 +788,7 @@ extension ProjectWindowController {
             } catch {
                 guard let window else { return }
                 let a = NSAlert(error: error)
-                a.beginSheetModal(for: window) { _ in }
+                a.beginInStyle(for: window)
             }
         }
     }
@@ -1025,7 +1014,6 @@ extension ProjectWindowController {
         workspace.isHidden = false
         pane.removeFromSuperview()
         editorSplit.isHidden = false
-        conversationReviewSplit.adjustSubviews()
         let host = ConversationBesideHost(pane: pane)
         host.onHidden = { [weak self] in self?.leaveConversationBeside() }
         host.install(in: surface, beside: rightSplit)

@@ -9,7 +9,7 @@ final class StatusBar: ThemedView {
     /// Tool windows. The raw value is the title shown in headers and tooltips.
     enum Tool: String, CaseIterable {
         case project = "Project", git = "Commit", review = "Review"
-        case terminal = "Terminal", find = "Find", problems = "Problems", tests = "Run", debug = "Debug"
+        case terminal = "Terminal", find = "Find", problems = "Problems", tests = "Tests", debug = "Debug"
         case database = "Database", agents = "Agents", taskManager = "Task Manager"
         case workflows = "Recipes"
         case containers = "Containers"
@@ -19,6 +19,7 @@ final class StatusBar: ThemedView {
             switch savedTitle {
             case "Pull Requests": self = .review
             case "Workflows": self = .workflows
+            case "Run": self = .tests
             default: self.init(rawValue: savedTitle)
             }
         }
@@ -35,15 +36,15 @@ final class StatusBar: ThemedView {
     /// "Synced", or what is ahead, behind or changed.
     let sync = NSTextField(labelWithString: "")
     private let leftStack = NSStackView()
-    let progress = NSTextField(labelWithString: "")
-    let blame = NSTextField(labelWithString: "")
+    let progress = StatusLabel(labelWithString: "")
+    let blame = StatusLabel(labelWithString: "")
     let server = FlatChipButton()
-    let problems = NSTextField(labelWithString: "")
-    let position = NSTextField(labelWithString: "")
+    let problems = StatusLabel(labelWithString: "")
+    let position = StatusLabel(labelWithString: "")
     let lineSeparator = NSTextField(labelWithString: "LF")
     let encoding = NSTextField(labelWithString: "UTF-8")
-    let language = NSTextField(labelWithString: "")
-    let indent = NSTextField(labelWithString: "")
+    let language = StatusLabel(labelWithString: "")
+    let indent = StatusLabel(labelWithString: "")
     private let spinner = MokaLoadingView()
 
     override init(frame: NSRect) {
@@ -59,14 +60,17 @@ final class StatusBar: ThemedView {
         server.font = UI.Font.ui(UI.Font.body)
         server.target = self; server.action = #selector(serverTapped)
         breadcrumb.font = UI.Font.ui(12)
-        breadcrumb.textColor = .secondaryLabelColor
+        breadcrumb.textColor = UI.secondaryText
         branch.image = FolioIcons.image("branch", size: 15)
         branch.imagePosition = .imageLeading
         branch.font = UI.Font.ui(12)
-        branch.contentTintColor = .secondaryLabelColor
+        branch.contentTintColor = UI.secondaryText
         branch.target = self; branch.action = #selector(branchTapped)
+        branch.cell?.usesSingleLineMode = true
+        branch.lineBreakMode = .byTruncatingMiddle   // a button wraps what doesn't fit otherwise
+        branch.setContentCompressionResistancePriority(.init(400), for: .horizontal)
         sync.font = UI.Font.ui(12)
-        sync.textColor = .secondaryLabelColor
+        sync.textColor = UI.secondaryText
         leftStack.orientation = .horizontal
         leftStack.spacing = 18
         for v in [branch, sync, breadcrumb] as [NSView] { leftStack.addArrangedSubview(v) }
@@ -75,7 +79,7 @@ final class StatusBar: ThemedView {
         breadcrumb.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for l in [progress, blame, problems, position, lineSeparator, encoding, language, indent] {
             l.font = UI.Font.ui(12)
-            l.textColor = .secondaryLabelColor
+            l.textColor = UI.secondaryText
         }
         blame.lineBreakMode = .byTruncatingTail
         blame.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -121,4 +125,9 @@ final class StatusBar: ThemedView {
         if changed > 0 { parts.append("\(changed) changed") }
         return parts.isEmpty ? "Synced" : parts.joined(separator: " · ")
     }
+}
+
+/// A text of the status bar: takes no room, nor the gap beside it, while it is empty.
+final class StatusLabel: NSTextField {
+    override var stringValue: String { didSet { isHidden = stringValue.isEmpty } }
 }

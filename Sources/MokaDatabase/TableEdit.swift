@@ -13,7 +13,7 @@ struct EditRejection: Error, Equatable, CustomStringConvertible {
 
 // MARK: - Single-table SELECT detection
 
-/// `SELECT ... FROM [db.]table [WHERE ...] [ORDER BY ...] [LIMIT ...]` with plain columns or `*`.
+/// `SELECT ... FROM [db.]table [[AS] alias] [WHERE ...] [ORDER BY ...] [LIMIT ...]` with plain columns or `*`.
 struct SingleTableSelect: Equatable {
     var database: String?
     var table: String
@@ -119,20 +119,27 @@ struct SingleTableSelect: Equatable {
         if p + 1 < toks.count, toks[p] == .sym("."), let second = toks[p + 1].name {
             db = first; table = second; p += 2
         }
+        // The table's other name, by which its columns are then called.
+        var called = table
+        let clauses: Set<String> = ["where", "order", "limit"]
+        let notAliases: Set<String> = clauses.union(["for", "lock", "use", "force", "ignore", "partition", "on", "using", "natural", "left", "right",
+                                                     "inner", "cross", "offset", "fetch", "tablesample", "as"])
+        if p < toks.count {
+            let named = toks[p].wordLower == "as" ? p + 1 : p
+            if named < toks.count, let alias = toks[named].name, !notAliases.contains(toks[named].wordLower ?? "") { called = alias; p = named + 1 }
+        }
         if p < toks.count {
             if toks[p] == .sym(",") { return no("query reads from several tables") }
             if toks[p] == .sym("(") { return no("unsupported table reference") }
             guard let w = toks[p].wordLower else { return no("unsupported syntax after the table name") }
-            if !["where", "order", "limit"].contains(w) {
-                return no(w == "as" || toks[p].name != nil ? "table alias or unsupported clause (\(w.uppercased()))" : "unsupported clause")
-            }
+            if !clauses.contains(w) { return no("unsupported clause (\(w.uppercased()))") }
         }
 
         var columns: [String]?
         var star = false
         var names: [String] = []
         for item in items {
-            func qualifierOK(_ q: Tok) -> Bool { q.name?.lowercased() == table.lowercased() }
+            func qualifierOK(_ q: Tok) -> Bool { q.name?.lowercased() == called.lowercased() }
             switch item.count {
             case 1 where item[0] == .sym("*"): star = true
             case 1:
@@ -203,10 +210,12 @@ struct EditableTable: Equatable {
         return .success(EditableTable(database: db, table: select.table, columns: aligned, keyColumns: key))
     }
 
-    /// Looks up metadata through the connection and decides whether `sql`'s result is editable.
+    /// Looks up metadata (in `schema` when given, which asks the server once per table) and decides whether `sql`'s result
+    /// is editable.
     static func analyze(sql: String, resultColumns: [String], defaultDatabase: String?,
-                        connection: DatabaseConnection) async -> Result<EditableTable, EditRejection> {
+                        connection: DatabaseConnection, schema: SchemaCache = SchemaCache()) async -> Result<EditableTable, EditRejection> {
         if connection.config.kind == .clickhouse { return .failure(.clickHouse) }
+        if connection.config.readOnly { return .failure(EditRejection("the connection is read-only")) }
         switch SingleTableSelect.parse(sql) {
         case .failure(let e): return .failure(e)
         case .success(let sel):
@@ -216,9 +225,14 @@ struct EditableTable: Equatable {
             }
             guard let db = sel.database ?? defaultDatabase, !db.isEmpty else { return .failure(EditRejection("no database selected")) }
             do {
-                let cols = try await connection.columns(of: sel.table, in: db)
-                let idx = try await connection.indexes(of: sel.table, in: db)
-                return resolve(select: sel, defaultDatabase: defaultDatabase, resultColumns: resultColumns, tableColumns: cols, indexes: idx)
+                let cached = schema.cachedDetails(of: sel.table, in: db) != nil
+                func resolved(_ t: TableDetails) -> Result<EditableTable, EditRejection> {
+                    resolve(select: sel, defaultDatabase: defaultDatabase, resultColumns: resultColumns, tableColumns: t.columns, indexes: t.indexes)
+                }
+                let known = resolved(try await schema.details(of: sel.table, in: db, from: connection))
+                // The table may have changed since it was remembered.
+                guard cached, case .failure = known else { return known }
+                return resolved(try await schema.details(of: sel.table, in: db, from: connection, fresh: true))
             } catch {
                 return .failure(EditRejection("could not read table metadata (\(error.localizedDescription))"))
             }
@@ -231,7 +245,9 @@ struct EditableTable: Equatable {
 enum SQLLiteral {
     private static let numericTypes: Set<String> = ["tinyint", "smallint", "mediumint", "int", "integer", "bigint", "decimal", "numeric",
                                                     "dec", "fixed", "float", "double", "real", "bit", "year", "bool", "boolean"]
-    private static let binaryTypes: Set<String> = ["binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob"]
+    private static let binaryTypes: Set<String> = ["binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob",
+                                                   "geometry", "point", "linestring", "polygon", "multipoint", "multilinestring",
+                                                   "multipolygon", "geometrycollection", "geomcollection"]
 
     private static func base(_ type: String) -> String {
         String(type.lowercased().drop { $0 == " " }.prefix { $0.isLetter })
@@ -254,14 +270,10 @@ enum SQLLiteral {
         return out + "'"
     }
 
-    private static func looksNumeric(_ s: String) -> Bool {
-        s.range(of: #"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$"#, options: .regularExpression) != nil
-    }
-
     /// Literal for a (non-NULL) value of the given column type.
     static func value(_ v: String, type: String) -> String {
-        if isNumeric(type: type), looksNumeric(v) { return v }
-        if isBinary(type: type), v.range(of: #"^0x([0-9A-Fa-f]{2})+$"#, options: .regularExpression) != nil { return v }
+        if isNumeric(type: type), NumberText.isNumber(v) { return v }
+        if isBinary(type: type), ResultExport.isHexLiteral(v) { return v }
         return quoted(v)
     }
 
@@ -434,12 +446,28 @@ struct SubmitReport: Equatable {
 }
 
 enum TableEditExecutor {
-    /// Runs the statements in one transaction on `conn`; rolls back and throws on the first error.
-    static func submit(_ statements: [EditStatement], on conn: DatabaseConnection) async throws -> SubmitReport {
+    /// Runs the statements as one unit on `conn`; undoes them and throws on the first error.
+    ///
+    /// In a session with a transaction open (or with `keepOpen`, in manual commit mode) they run after a savepoint and stay
+    /// uncommitted: `START TRANSACTION` would commit the user's own work. Otherwise they get a transaction of their own.
+    static func submit(_ statements: [EditStatement], on conn: DatabaseConnection, keepOpen: Bool = false) async throws -> SubmitReport {
         if conn.config.readOnly { throw DatabaseError.message("Connection \"\(conn.config.name)\" is read-only; refusing to submit changes.") }
         if conn.config.kind != .mysql { throw DatabaseError.message(EditRejection.clickHouse.reason) }
         guard !statements.isEmpty else { return SubmitReport(statements: 0, affected: 0, warnings: []) }
-        _ = try await conn.execute("START TRANSACTION", maxRows: 1)
+        let joins = keepOpen || conn.inTransaction
+        _ = try await conn.execute(joins ? "SAVEPOINT \(savepoint)" : "START TRANSACTION", maxRows: 1)
+
+        /// Undoes this submit and says what became of the changes.
+        func undo() async -> String {
+            guard joins else {
+                _ = try? await conn.execute("ROLLBACK", maxRows: 1)
+                return "All changes were rolled back."
+            }
+            let undone = (try? await conn.execute("ROLLBACK TO SAVEPOINT \(savepoint)", maxRows: 1)) != nil
+            return undone ? "These changes were rolled back; your transaction is still open."
+                          : "The server also rolled back your open transaction."
+        }
+
         var report = SubmitReport(statements: statements.count, affected: 0, warnings: [])
         for (i, s) in statements.enumerated() {
             do {
@@ -452,15 +480,21 @@ enum TableEditExecutor {
                         + (s.kind == .insert ? "" : " (the row may have changed or been deleted underneath, or the value was unchanged)"))
                 }
             } catch {
-                _ = try? await conn.execute("ROLLBACK", maxRows: 1)
-                throw DatabaseError.message("Statement \(i + 1) of \(statements.count) failed: \(error.localizedDescription)\n\(s.sql)\nAll changes were rolled back.")
+                if DatabaseClient.isConnectionLost(error) { throw error }
+                let outcome = await undo()
+                throw DatabaseError.message("Statement \(i + 1) of \(statements.count) failed: \(error.localizedDescription)\n\(s.sql)\n\(outcome)")
             }
         }
-        do { _ = try await conn.execute("COMMIT", maxRows: 1) }
+        do { _ = try await conn.execute(joins ? "RELEASE SAVEPOINT \(savepoint)" : "COMMIT", maxRows: 1) }
         catch {
-            _ = try? await conn.execute("ROLLBACK", maxRows: 1)
-            throw DatabaseError.message("Commit failed: \(error.localizedDescription). All changes were rolled back.")
+            // Without an answer nobody knows whether the commit arrived.
+            if DatabaseClient.isConnectionLost(error) {
+                throw DatabaseError.message("Connection closed while committing. Reload the rows to see whether the changes were saved.")
+            }
+            let outcome = await undo()
+            throw DatabaseError.message("Commit failed: \(error.localizedDescription). \(outcome)")
         }
         return report
     }
+    private static let savepoint = "moka_submit"
 }

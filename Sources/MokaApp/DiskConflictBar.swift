@@ -1,7 +1,7 @@
 import AppKit
 import MokaCore
 
-/// Above an editor whose file an agent rewrote while it had unsaved edits: who changed it, and Reload / Keep mine /
+/// Above an editor whose file an agent rewrote while it had unsaved edits: who changed it, and Reload / Keep Mine /
 /// Compare. Nothing is overwritten until the user picks.
 @MainActor final class DiskConflictBar: ThemedView {
     var onReload: (() -> Void)?
@@ -15,14 +15,15 @@ import MokaCore
         super.init(frame: frame)
         fill = { _ in UI.Status.warning.withAlphaComponent(0.14) }
         bottomBorder = true
-        let icon = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil) ?? NSImage())
+        let icon = NSImageView(image: FolioIconButton.glyph("exclamationmark.triangle", size: UI.Icon.small) ?? NSImage())
         icon.contentTintColor = UI.Status.warning
         label.font = UI.Font.ui(UI.Font.base)
+        label.textColor = UI.text
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.init(250), for: .horizontal)
-        let reload = FlatButton(title: "Reload", style: .primary, target: self, action: #selector(reloadTapped))
-        let keep = FlatButton(title: "Keep mine", style: .secondary, target: self, action: #selector(keepTapped))
-        let compare = FlatButton(title: "Compare", style: .secondary, target: self, action: #selector(compareTapped))
+        let reload = FlatButton(title: "Reload", style: .primary, size: .small, target: self, action: #selector(reloadTapped))
+        let keep = FlatButton(title: "Keep Mine", style: .secondary, size: .small, target: self, action: #selector(keepTapped))
+        let compare = FlatButton(title: "Compare", style: .secondary, size: .small, target: self, action: #selector(compareTapped))
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let row = NSStackView(views: [icon, label, spacer, compare, keep, reload])

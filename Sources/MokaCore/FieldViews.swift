@@ -131,7 +131,7 @@ public struct FieldLabel: View {
     let title: String
     public init(_ title: String) { self.title = title }
     public var body: some View {
-        Text(title).font(Font(UI.Font.ui(12, .medium))).foregroundStyle(.secondary)
+        Text(title).font(Font(UI.Font.ui(12, .medium))).foregroundStyle(Color(nsColor: UI.secondaryText))
     }
 }
 
@@ -152,5 +152,73 @@ public struct FieldSegments: NSViewRepresentable {
     public func updateNSView(_ c: QuietSegmentedControl, context: Context) {
         if c.selectedSegment != selection { c.select(selection, notify: false) }
         c.onSelect = onSelect
+    }
+}
+
+/// The toolbars' search field for SwiftUI screens; empties on Escape.
+public struct ChromeSearch: NSViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+
+    public init(_ placeholder: String, text: Binding<String>) { self.placeholder = placeholder; _text = text }
+
+    public func makeNSView(context: Context) -> ChromeSearchField {
+        let f = ChromeSearchField()
+        f.placeholderString = placeholder
+        f.setAccessibilityLabel(placeholder)
+        f.delegate = context.coordinator
+        f.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return f
+    }
+    public func updateNSView(_ f: ChromeSearchField, context: Context) {
+        context.coordinator.text = $text
+        if f.stringValue != text { f.stringValue = text }
+    }
+    public func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    @MainActor public final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+        public func controlTextDidChange(_ n: Notification) {
+            if let f = n.object as? NSSearchField { text.wrappedValue = f.stringValue }
+        }
+    }
+}
+
+/// A Folio line icon in a SwiftUI screen (the SF Symbol where the kit has no twin), in the current foreground style.
+public struct FolioGlyph: View {
+    let symbol: String
+    let size: CGFloat
+    public init(_ symbol: String, size: CGFloat = 14) { self.symbol = symbol; self.size = size }
+    public var body: some View {
+        Image(nsImage: FolioIconButton.glyph(symbol, size: size) ?? NSImage()).renderingMode(.template)
+    }
+}
+
+/// A title with its Folio icon before it (the SF Symbol where Folio has none).
+public struct FolioLabel: View {
+    let title: String, symbol: String
+    let size: CGFloat
+    public init(_ title: String, _ symbol: String, size: CGFloat = 14) { self.title = title; self.symbol = symbol; self.size = size }
+    public var body: some View {
+        HStack(spacing: 5) { FolioGlyph(symbol, size: size).accessibilityHidden(true); Text(title) }
+    }
+}
+
+/// `FolioIconButton` for SwiftUI screens.
+public struct FolioIconAction: NSViewRepresentable {
+    let symbol: String, tip: String
+    let action: () -> Void
+    public init(_ symbol: String, tip: String, action: @escaping () -> Void) { self.symbol = symbol; self.tip = tip; self.action = action }
+    public func makeNSView(context: Context) -> FolioIconButton {
+        FolioIconButton(symbol: symbol, tip: tip, target: context.coordinator, action: #selector(Coordinator.run))
+    }
+    public func updateNSView(_ b: FolioIconButton, context: Context) { context.coordinator.action = action }
+    public func makeCoordinator() -> Coordinator { Coordinator(action) }
+
+    @MainActor public final class Coordinator: NSObject {
+        var action: () -> Void
+        init(_ action: @escaping () -> Void) { self.action = action }
+        @objc func run() { action() }
     }
 }

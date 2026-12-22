@@ -9,6 +9,8 @@ import MokaCore
     public var onPost: (() -> Void)?
     /// Open the finding's line in the editor.
     public var onSelectFinding: ((ReviewFinding) -> Void)?
+    /// Where `onSelectFinding` goes, as the tooltip of the card's button.
+    public var openTip = "Show in Changes"
     public var onStatus: ((String, FindingStatus, String?) -> Void)?
     public var onEditFinding: ((ReviewFinding) -> Void)?
     /// Shows the Run / Re-run / Post buttons; off where reviews are run by someone else (a workflow's review step).
@@ -90,6 +92,11 @@ import MokaCore
         return walk(column)
     }
 
+    public var snippetsForTesting: [String] {
+        func walk(_ v: NSView) -> [CodeSnippetView] { ((v as? CodeSnippetView).map { [$0] } ?? []) + v.subviews.flatMap(walk) }
+        return walk(column).map { $0.lines.map(\.text).joined(separator: "\n") }
+    }
+
     // MARK: Building
 
     private func put(_ v: NSView, spacingAfter: CGFloat? = nil) {
@@ -132,7 +139,7 @@ import MokaCore
         ring.score = review == nil ? nil : scorecard?.score
         ring.color = RV.score(ring.score)
 
-        let word = lineLabel(review == nil ? "No AI review yet" : Self.readinessWord(readiness),
+        let word = lineLabel(review == nil ? (busy ? "Reviewing" : "No AI review yet") : Self.readinessWord(readiness),
                              font: UI.Font.heading(24),
                              color: review == nil ? RV.text : color)
         var lines: [NSView] = [word]
@@ -161,7 +168,7 @@ import MokaCore
             lines.append(lineLabel("\(review.run.profileName) · \(model)\(when)", font: RV.label(11), color: RV.dim))
             ring.toolTip = "Advisory score calculated from the signals below. More severe concerns carry a larger penalty."
         } else {
-            lines.append(WrapLabel(busy ? "Reviewing…" : "Run an AI review to get a score, the findings that need your attention and a walkthrough of the change.",
+            lines.append(WrapLabel(busy ? "The score and the findings show here when it ends." : "Run an AI review to get a score, the findings that need your attention and a walkthrough of the change.",
                                    font: RV.sans(UI.Font.base), color: RV.secondary))
         }
         let text = NSStackView(views: lines)
@@ -280,14 +287,14 @@ import MokaCore
 
     private func headline(_ review: StoredReview) -> NSView {
         let verdictColor: NSColor = {
-            switch review.summary.verdict {
+            switch review.verdict {
             case .clear: return RV.green
             case .needsAttention: return RV.orange
             case .needsChanges: return RV.red
             case .incomplete, .unknown: return RV.secondary
             }
         }()
-        let tag = TagView(review.summary.verdict.displayName, color: verdictColor)
+        let tag = TagView(review.verdict.displayName, color: verdictColor)
         let text = WrapLabel(review.summary.headline.isEmpty ? "The agent gave no headline." : review.summary.headline,
                              font: RV.sans(UI.Font.title, .medium), color: RV.text)
         // Top-aligned: the tag has no text baseline, so .firstBaseline centres it against a wrapped headline.
@@ -311,7 +318,7 @@ import MokaCore
             let lines = open ? snippet(for: finding) : []
             // Edit… only where someone handles it (a workflow's review step has no editing).
             let card = FindingBlockView(finding: finding, snippet: lines, expanded: open, readOnly: stale,
-                                        canOpen: finding.anchored, canEdit: onEditFinding != nil,
+                                        canOpen: finding.anchored, openTip: openTip, canEdit: onEditFinding != nil,
                                         showsDecisions: showsFindingActions)
             card.onToggle = { [weak self] now in self?.expanded[finding.id] = now; self?.rebuild() }
             card.onStatus = { [weak self] status in self?.onStatus?(finding.id, status, nil) }
@@ -323,8 +330,7 @@ import MokaCore
     }
 
     private func snippet(for finding: ReviewFinding) -> [CodeSnippetView.Line] {
-        guard finding.anchored, let file = diff?.file(path: finding.file) else { return [] }
-        return CodeSnippetView.lines(in: file, start: finding.startLine, line: finding.line)
+        diff?.file(path: finding.file).map { CodeSnippetView.lines(in: $0, for: finding) } ?? []
     }
 
     // MARK: Walkthrough
@@ -348,6 +354,7 @@ import MokaCore
         box.addArrangedSubview(rule)
         rule.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
 
+        fold("fixed", "Fixed since the last review", (review.fixed ?? []).map { "\($0.heading) (\($0.locationLabel))" }, color: RV.green, symbol: "✓")
         fold("changed", "What changed", review.summary.changeOverview, color: RV.green)
         fold("risks", "Risks", review.summary.risks, color: RV.orange, symbol: "▲")
         fold("gaps", "Test gaps", review.summary.testGaps, color: RV.yellow, symbol: "○")
@@ -378,10 +385,8 @@ import MokaCore
             "\(review.coverage.reviewedFiles) of \(review.coverage.totalFiles) files reviewed · head \(String(review.headSHA.prefix(8))) · base \(String(review.baseSHA.prefix(8)))",
         ]
         out += review.coverage.skipped.map { "Skipped \($0.path): \($0.reason)" }
-        out += review.coverage.failedBatches.map { failure in
-            let line = failure.components(separatedBy: ":").first ?? failure
-            return "\(line) failed: its reply could not be read"
-        }
+        if let since = review.run.since { out.append("Read what changed since \(since.prefix(8)); the last review read the rest") }
+        out += review.coverage.failedBatches.map { "Failed: \($0)" }
         return out
     }
 

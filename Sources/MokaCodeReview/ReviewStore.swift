@@ -39,6 +39,20 @@ public final class ReviewStore: @unchecked Sendable {
         try writeUnlocked(all)
     }
 
+    /// Saves `review`, letting `merge` bring over what the stored one under its key holds and `finish` settle what depends
+    /// on all of it. `earlier`: the review to go on from when none is stored under this key yet. Returns what was saved.
+    @discardableResult
+    public func save(_ review: StoredReview, after earlier: String? = nil, merging merge: (_ previous: StoredReview) -> StoredReview,
+                     finishing finish: (inout StoredReview) -> Void = { _ in }) throws -> StoredReview {
+        lock.lock(); defer { lock.unlock() }
+        var all = loadUnlocked()
+        var merged = (all[review.key] ?? earlier.flatMap { all[$0] }).map(merge) ?? review
+        finish(&merged)
+        all[review.key] = merged
+        try writeUnlocked(all)
+        return merged
+    }
+
     /// Applies `mutate` to a stored review and writes it back. No-op when the key is unknown.
     public func update(key: String, _ mutate: (inout StoredReview) -> Void) throws {
         lock.lock(); defer { lock.unlock() }

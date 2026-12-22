@@ -1,4 +1,5 @@
 import XCTest
+import MokaAgents
 import MokaCore
 @testable import MokaCodeReview
 
@@ -111,6 +112,43 @@ final class ReviewToolServerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: "/tmp/moka-evil"))
     }
 
+    /// Credential files Moka copied into the worktree, and whatever else a review leaves out, stay out of every tool.
+    func testFilesLeftOutOfTheReviewCannotBeRead() async throws {
+        try FileManager.default.createDirectory(atPath: root + "/conf", withIntermediateDirectories: true)
+        try "TOKEN=hunter2\n".write(toFile: root + "/.env", atomically: true, encoding: .utf8)
+        try "hunter2 again\n".write(toFile: root + "/conf/auth.json", atomically: true, encoding: .utf8)
+        try "public hunter\n".write(toFile: root + "/conf/open.txt", atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: root + "/alias", withDestinationPath: ".env")
+        _ = try await Shell.output("git", ["add", "-A"], cwd: root)
+        _ = try await Shell.output("git", ["commit", "-m", "With secrets"], cwd: root)
+        let s = ReviewToolServer(root: root, logURL: log, excluding: CopiedFileSet(paths: [".env"], patterns: []).adding(paths: ["conf/auth.json"]))
+
+        for (tool, args) in [
+            ("read_file", ["path": ".env"]), ("read_file", ["path": "./.env"]), ("read_file", ["path": "conf/../.env"]),
+            ("read_file", ["path": root + "/.env"]), ("read_file", ["path": "alias"]), ("read_file", ["path": ".ENV"]),
+            ("read_file", ["path": "conf/auth.json"]),
+            ("git_blame", ["path": ".env", "start": 1, "end": 1]), ("git_log", ["path": ".env"]),
+            ("git_show", ["revision": "HEAD", "path": ".env"]), ("git_show", ["revision": "HEAD", "path": "conf/auth.json"]),
+        ] as [(String, [String: Any])] {
+            let r = call(s, tool, args)
+            XCTAssertTrue(r.isError, "\(tool) \(args): \(r.text)")
+            XCTAssertFalse(r.text.contains("hunter2"), "\(tool) \(args)")
+        }
+        let found = call(s, "search", ["pattern": "hunter"])
+        XCTAssertFalse(found.text.contains("hunter2"), found.text)
+        XCTAssertTrue(found.text.contains("conf/open.txt:1:public hunter"), found.text)
+        XCTAssertEqual(call(s, "search", ["pattern": "hunter2"]).text, "No matches.")
+        XCTAssertFalse(call(s, "search", ["pattern": "hunter", "glob": "*.json"]).text.contains("hunter2"))
+        XCTAssertFalse(call(s, "list", ["path": "."]).text.contains(".env"))
+        XCTAssertEqual(call(s, "list", ["path": "conf"]).text, "open.txt")
+        let commit = call(s, "git_show", ["revision": "HEAD"])
+        XCTAssertFalse(commit.isError, commit.text)
+        XCTAssertFalse(commit.text.contains("hunter2"), commit.text)
+        XCTAssertTrue(commit.text.contains("public hunter"), "the rest of the commit shows: \(commit.text)")
+        let blob = try await Shell.output("git", ["rev-parse", "HEAD:.env"], cwd: root).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(call(s, "git_show", ["revision": blob]).isError, "only commits, not a file's contents by its hash")
+    }
+
     func testUnknownToolAndLog() throws {
         let s = server()
         let reply = s.handle(["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "run_shell", "arguments": [:] as [String: Any]]])
@@ -156,6 +194,13 @@ final class ReviewToolsSpecTests: XCTestCase {
         XCTAssertEqual(spec?.command, "/A/Moka")
         XCTAssertEqual(spec?.args, ["--review-tools", "/r", "--log", "/tmp/l"])
         XCTAssertEqual(spec?.logURL, log)
+        let set = CopiedFileSet(paths: [".env"], patterns: []).adding(paths: ["runs/one/", "notes.md"])
+        let hiding = ReviewTools.spec(root: "/r", logURL: log, excluding: set, executable: "/A/Moka")
+        XCTAssertEqual(hiding?.args.prefix(5), ["--review-tools", "/r", "--log", "/tmp/l", "--exclude"])
+        let read = ReviewTools.excluded(in: ["/A/Moka"] + (hiding?.args ?? []))
+        for path in [".env", "runs/one/plan.md", "notes.md"] { XCTAssertTrue(read?.contains(path) == true, path) }
+        XCTAssertFalse(read?.contains("src/a.swift") ?? true)
+        XCTAssertNil(ReviewTools.excluded(in: ["/A/Moka", "--review-tools", "/r", "--exclude", "???"]), "never served without knowing what to keep back")
         XCTAssertNil(ReviewTools.spec(root: "/r", logURL: log, executable: "/x/xctest"), "not a Moka executable")
         XCTAssertNil(ReviewTools.spec(root: "/r", logURL: log, executable: nil) , "the test runner's own executable is xctest")
     }

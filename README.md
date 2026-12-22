@@ -29,7 +29,8 @@ the result. Written in Swift and AppKit: no JVM, no Electron.
   the [Agent Client Protocol](https://agentclientprotocol.com) to Claude Code, Codex, GitHub Copilot, Gemini CLI and
   OpenCode. It runs no model itself: login and billing stay with each agent's CLI.
 - **Review.** Keep or reject each change, then open a pull request, merge locally or discard. An AI review of
-  GitHub and GitLab requests gives findings you accept before anything is posted.
+  GitHub and GitLab requests gives findings, checked a second time against the code, that you accept before anything
+  is posted. After a push it reads only what changed.
 - **A full editor around it.** PHP (Laravel, Symfony), JavaScript, TypeScript, Python and HTML through language servers,
   plus terminal, git, database (MySQL, MariaDB, ClickHouse), Xdebug, tests and Kubernetes & Docker shells.
   Everything beyond plain editing is a plugin you can switch off.

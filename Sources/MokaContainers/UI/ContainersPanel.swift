@@ -48,12 +48,12 @@ public final class ContainersPanel: NSView {
 
     // MARK: Views
 
-    private let productionBar = NSView()
+    private let productionBar = ThemedView()
     private let kubeLoader = MokaLoadingView()
     private let dockerLoader = MokaLoadingView()
-    private let contextPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let namespaceBox = NSComboBox()
-    private let filterField = NSSearchField()
+    private let contextPopup = FieldPopUpButton(compact: true)
+    private let namespaceBox = FieldSuggestBox(placeholder: "Namespace", suggestions: [], compact: true)
+    private let filterField = ChromeSearchField()
     private let podOutline = ReturnOutlineView()
     private let podScroll = NSScrollView()
     private let kubeMessageLabel = NSTextField(wrappingLabelWithString: "")
@@ -259,26 +259,22 @@ public final class ContainersPanel: NSView {
 
     private func buildLayout() {
         let kubeHeader = header("Kubernetes", loader: kubeLoader, action: #selector(refreshKubeTapped))
-        productionBar.wantsLayer = true
+        productionBar.fill = { $0.poppy }
         productionBar.translatesAutoresizingMaskIntoConstraints = false
         productionBar.heightAnchor.constraint(equalToConstant: 2).isActive = true
 
         contextPopup.target = self
         contextPopup.action = #selector(contextPicked)
-        contextPopup.controlSize = .small
         contextPopup.font = UI.Font.monoUI(12)
         contextPopup.setAccessibilityLabel("Context")
 
-        namespaceBox.completes = true
-        namespaceBox.controlSize = .small
-        namespaceBox.font = UI.Font.monoUI(12)
-        namespaceBox.placeholderString = "Namespace"
-        namespaceBox.target = self
-        namespaceBox.action = #selector(namespacePicked)
-        namespaceBox.setAccessibilityLabel("Namespace")
+        namespaceBox.field.font = UI.Font.monoUI(12)
+        namespaceBox.field.target = self
+        namespaceBox.field.action = #selector(namespacePicked)
+        namespaceBox.field.setAccessibilityLabel("Namespace")
+        namespaceBox.onPick = { [weak self] _ in self?.namespacePicked() }
 
         filterField.placeholderString = "Filter pods…"
-        filterField.controlSize = .small
         filterField.sendsSearchStringImmediately = true
         filterField.target = self
         filterField.action = #selector(filterChanged)
@@ -289,9 +285,7 @@ public final class ContainersPanel: NSView {
         podOutline.addTableColumn(column)
         podOutline.outlineTableColumn = column
         podOutline.headerView = nil
-        podOutline.rowHeight = 22
-        podOutline.style = .sourceList
-        podOutline.backgroundColor = .clear
+        UIStyle.styleTable(podOutline)
         podOutline.dataSource = self
         podOutline.delegate = self
         podOutline.target = self
@@ -309,8 +303,7 @@ public final class ContainersPanel: NSView {
         let dcol = NSTableColumn(identifier: .init("container"))
         dockerTable.addTableColumn(dcol)
         dockerTable.headerView = nil
-        dockerTable.rowHeight = 22
-        dockerTable.backgroundColor = .clear
+        UIStyle.styleTable(dockerTable)
         dockerTable.dataSource = self
         dockerTable.delegate = self
         dockerTable.target = self
@@ -367,7 +360,7 @@ public final class ContainersPanel: NSView {
         return h
     }
 
-    private func row(_ title: String, _ control: NSControl) -> NSView {
+    private func row(_ title: String, _ control: NSView) -> NSView {
         let label = NSTextField(labelWithString: title)
         label.font = UI.Font.ui(13)
         label.textColor = UI.dynamic { $0.secondaryText }
@@ -397,7 +390,6 @@ public final class ContainersPanel: NSView {
         let theme = ChromeTheme.current(for: self)
         visibleGroups = KubeParse.group(podFilter.isEmpty ? pods : pods.filter { $0.name.localizedCaseInsensitiveContains(podFilter) })
 
-        productionBar.layer?.backgroundColor = UI.dynamic { $0.poppy }.cgColor
         productionBar.isHidden = !isProductionSelected
 
         contextPopup.removeAllItems()
@@ -414,11 +406,10 @@ public final class ContainersPanel: NSView {
         contextPopup.isEnabled = !contexts.isEmpty
         contextPopup.toolTip = isProductionSelected ? "Production context" : selectedContext
 
-        namespaceBox.removeAllItems()
-        namespaceBox.addItems(withObjectValues: namespaces)
-        namespaceBox.placeholderString = namespaceIsFreeText ? "Type a namespace and press Return" : "Namespace"
-        if namespaceBox.currentEditor() == nil { namespaceBox.stringValue = selectedNamespace ?? "" }
-        namespaceBox.isEnabled = selectedContext != nil
+        namespaceBox.suggestions = selectedContext == nil ? [] : namespaces
+        namespaceBox.field.placeholderString = namespaceIsFreeText ? "Type a namespace and press Return" : "Namespace"
+        if namespaceBox.field.currentEditor() == nil { namespaceBox.stringValue = selectedNamespace ?? "" }
+        namespaceBox.field.isEnabled = selectedContext != nil
 
         kubeMessageLabel.stringValue = kubeMessage ?? ""
         kubeMessageLabel.textColor = theme.secondaryText
@@ -508,6 +499,8 @@ private final class PodNode: NSObject {
 }
 
 extension ContainersPanel: NSOutlineViewDataSource, NSOutlineViewDelegate {
+    public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
+
     public func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         if let g = item as? GroupNode { return g.children.count }
         return item == nil ? outlineItems.count : 0
@@ -538,6 +531,7 @@ extension ContainersPanel: NSOutlineViewDataSource, NSOutlineViewDelegate {
 
 extension ContainersPanel: NSTableViewDataSource, NSTableViewDelegate {
     public func numberOfRows(in tableView: NSTableView) -> Int { dockerContainers.count }
+    public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { FlatRowView() }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let c = dockerContainers[row]
@@ -563,10 +557,9 @@ private final class RowView: NSTableCellView {
         info.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         var views: [NSView] = []
         if let dot {
-            let d = NSView()
-            d.wantsLayer = true
-            d.layer?.backgroundColor = dot.cgColor
-            d.layer?.cornerRadius = 3.5
+            let d = ThemedView()
+            d.fill = { _ in dot }
+            d.cornerRadius = 3.5
             d.translatesAutoresizingMaskIntoConstraints = false
             d.widthAnchor.constraint(equalToConstant: 7).isActive = true
             d.heightAnchor.constraint(equalToConstant: 7).isActive = true

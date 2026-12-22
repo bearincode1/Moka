@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import MokaCore
+import MokaGit
 @testable import MokaGitUI
 
 /// The Commit tab shows a file's diff in the host's editor area (through `onShowDiff`), not in a separate window.
@@ -84,17 +85,113 @@ import MokaCore
 
     func testPreviewShowsTheRequestAndReportsClose() {
         let preview = GitDiffPreview(settings: AppSettings())
-        var closed = false, opened: String?
+        var closed = false, opened: [String] = []
         preview.onClose = { closed = true }
-        preview.onOpenFile = { opened = $0 }
+        preview.onOpenFile = { opened.append("\($0):\($1)") }
         preview.show(GitDiffRequest(path: base + "/src/a.txt", title: "src/a.txt", leftTitle: "HEAD", left: "one\n",
                                     rightTitle: "Working Copy", right: "two\n"))
         XCTAssertEqual(preview.request?.title, "src/a.txt")
         XCTAssertEqual(preview.diffForTesting.changeCount, 1)
         preview.cancelOperation(nil)
         XCTAssertTrue(closed, "Escape closes the preview")
-        preview.openInEditor()
-        XCTAssertEqual(opened, base + "/src/a.txt")
+        preview.diffForTesting.openInEditor()
+        XCTAssertEqual(opened, [base + "/src/a.txt:1"])
+    }
+
+    /// Past the last change of a file comes the next file of the Commit tab, as in every other review.
+    func testSteppingPastTheLastChangeGoesToTheNextFileOfTheList() async throws {
+        try "new\n".write(toFile: base + "/src/b.txt", atomically: true, encoding: .utf8)
+        try await GitOperations(root: base).git(["add", "-N", "."])
+        let ctx = GitContext(root: base, settings: AppSettings())
+        let preview = GitDiffPreview(settings: AppSettings())
+        ctx.onShowDiff = { preview.show($0) }
+        let panel = CommitPanel(ctx: ctx)
+        let o = try XCTUnwrap(outline(in: panel))
+        panel.reload()
+        try await waitFor("the changes are listed") { fileRow(o) != nil }
+        o.selectRowIndexes(IndexSet(integer: try XCTUnwrap(fileRow(o))), byExtendingSelection: false)
+        try await waitFor("the first file is on show") { preview.request?.title == "src/a.txt" }
+        preview.diffForTesting.nextChange()
+        try await waitFor("the next file follows") { preview.request?.title == "src/b.txt" }
+        XCTAssertEqual((o.item(atRow: o.selectedRow) as? CommitNode)?.entry?.path, "src/b.txt", "the list follows")
+        preview.diffForTesting.previousChange()
+        try await waitFor("and back") { preview.request?.title == "src/a.txt" }
+        XCTAssertEqual(preview.request?.atLastChange, true)
+    }
+
+    func testAMissingVersionIsEmptyAndAFailedReadIsNot() async throws {
+        let ops = GitOperations(root: base)
+        func version(_ ref: String, _ path: String, in ops: GitOperations) async -> String? { await ops.versionAt(ref: ref, path: path) }
+        let there = await version("HEAD", "src/a.txt", in: ops), new = await version("HEAD", "src/b[1].txt", in: ops)
+        let staged = await version("", "src/a.txt", in: ops), unstaged = await version("", "src/b.txt", in: ops)
+        XCTAssertEqual([there, new, staged, unstaged], ["one\n", "", "one\n", ""])
+        let folder = await version("HEAD", "src/a.txt", in: GitOperations(root: base + "/nowhere"))
+        XCTAssertNil(folder, "Git could not say")
+
+        try FileManager.default.createDirectory(atPath: base + "/fresh", withIntermediateDirectories: true)
+        let fresh = GitOperations(root: base + "/fresh")
+        try await fresh.git(["init", "-q"])
+        let first = await version("HEAD", "a.txt", in: fresh)
+        XCTAssertEqual(first, "", "nothing was committed yet")
+    }
+
+    func testTheLogStepsThroughTheFilesOfItsCommit() async throws {
+        let ops = GitOperations(root: base)
+        try "new\n".write(toFile: base + "/src/b.txt", atomically: true, encoding: .utf8)
+        try await ops.git(["add", "."])
+        try await ops.git(["commit", "-q", "-m", "second"])
+        let ctx = GitContext(root: base, settings: AppSettings())
+        let preview = GitDiffPreview(settings: AppSettings())
+        ctx.onShowDiff = { preview.show($0) }
+        let panel = LogPanel(ctx: ctx)
+        func tables(_ v: NSView) -> [NSTableView] { ((v as? NSTableView).map { [$0] } ?? []) + v.subviews.flatMap(tables) }
+        panel.reload()
+        try await waitFor("the commits are listed") { tables(panel).contains { $0.numberOfRows == 2 } }
+        try XCTUnwrap(tables(panel).first { $0.numberOfRows == 2 }).selectRowIndexes([0], byExtendingSelection: false)
+        try await waitFor("its files are listed") { panel.showFileForTesting(0) }
+        try await waitFor("the first file") { preview.request?.title == "src/a.txt" }
+        XCTAssertEqual(preview.request?.left, "one\n")
+        preview.diffForTesting.nextChange()
+        try await waitFor("the next file") { preview.request?.title == "src/b.txt" }
+        XCTAssertEqual(preview.request?.left, "", "it is new in that commit")
+        XCTAssertEqual(preview.request?.step?(true), false, "the last one")
+    }
+
+    func testAFileThatCannotBeReadDoesNotLookDeleted() async throws {
+        XCTAssertEqual(GitContext.readFile(base + "/gone.txt"), "", "deleted")
+        XCTAssertEqual(GitContext.readFile(base + "/src/a.txt"), "two\n")
+        XCTAssertNil(GitContext.readFile(base + "/src"), "there, but not a file to read")
+        let preview = GitDiffPreview(settings: AppSettings())
+        preview.show(GitDiffRequest(path: base + "/src", title: "src", leftTitle: "HEAD", left: "one\n", rightTitle: "Working Copy", right: nil))
+        XCTAssertEqual(preview.diffForTesting.messageForTesting, UncomparedFile.unreadable.message)
+    }
+}
+
+@MainActor final class GitDiffPreviewRefreshTests: XCTestCase {
+    private final class Sides: @unchecked Sendable { var right = "two\n" }
+
+    func testRefreshShowsWhatTheFileHoldsNow() async throws {
+        let sides = Sides()
+        let preview = GitDiffPreview(settings: AppSettings())
+        preview.show(GitDiffRequest(path: "/r/a.txt", title: "a.txt", leftTitle: "HEAD", left: "one\n",
+                                    rightTitle: "Working Copy", right: sides.right, reload: { ("one\n", sides.right) }))
+        XCTAssertEqual(preview.diffForTesting.changeCount, 1)
+        sides.right = "one\n"
+        await preview.refresh()
+        XCTAssertEqual(preview.request?.right, "one\n")
+        XCTAssertEqual(preview.diffForTesting.changeCount, 0)
+    }
+
+    func testARefreshThatEndsAfterAnotherFileWasOpenedIsDropped() async throws {
+        let preview = GitDiffPreview(settings: AppSettings())
+        preview.show(GitDiffRequest(path: "/r/a.txt", title: "a.txt", leftTitle: "HEAD", left: "one\n", rightTitle: "Working Copy",
+                                    right: "two\n", reload: { try? await Task.sleep(for: .milliseconds(100)); return ("one\n", "three\n") }))
+        let refresh = Task { await preview.refresh() }
+        try await Task.sleep(for: .milliseconds(20))
+        preview.show(GitDiffRequest(path: "/r/b.txt", title: "b.txt", leftTitle: "HEAD", left: "b\n", rightTitle: "Working Copy", right: "B\n"))
+        await refresh.value
+        XCTAssertEqual(preview.request?.title, "b.txt")
+        XCTAssertEqual(preview.request?.right, "B\n")
     }
 }
 

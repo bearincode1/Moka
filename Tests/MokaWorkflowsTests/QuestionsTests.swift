@@ -388,7 +388,7 @@ final class QuestionsTests: XCTestCase {
         detail.tapNext(); detail.tapNext()
         XCTAssertTrue(detail.onReview)
         XCTAssertEqual(detail.countText, "Review")
-        XCTAssertEqual(detail.nextTitle, "Send answers")
+        XCTAssertEqual(detail.nextTitle, "Send Answers")
         XCTAssertEqual(runner.run(id)?.executions[key]?.answered, false, "nothing sent before Send")
         detail.setFollowUps(false)
         detail.tapNext(); await settle()

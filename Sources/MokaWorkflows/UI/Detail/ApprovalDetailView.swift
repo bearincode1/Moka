@@ -63,7 +63,7 @@ import MokaReview
 }
 
 /// An approval gate: one tab per artifact, rendered as Markdown, with its stored revisions (`approvals/<artifact>-r<N>.md`)
-/// and Open in editor; below, Approve and Request changes with a comment box, enabled while the gate waits.
+/// and Open in Editor; below, Approve and Request changes with a comment box, enabled while the gate waits.
 @MainActor final class ApprovalDetailView: NSView, NSTextViewDelegate {
     /// Open a file (absolute path) at a 1-based line.
     var onOpenFile: ((String, Int) -> Void)?
@@ -78,20 +78,20 @@ import MokaReview
     /// The document's file name in the bar ("change.md").
     private let fileLabel = lineLabel(font: UI.Font.monoUI(13), color: RV.text)
     private let fileIcon = NSImageView()
-    private let revisionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let openButton = WFIconButton(symbol: "open", label: "Open in editor", target: nil, action: nil)
+    private let revisionPopup = FlatPopUpButton()
+    private let openButton = WFIconButton(symbol: "open", label: "Open in Editor", target: nil, action: nil)
     private let moreButton = WFIconButton(symbol: "more", label: "More", target: nil, action: nil)
     private let text = StepDetailView.textView()
     private lazy var scroll = StepDetailView.scroll(text)
     private let stateLabel = lineLabel(font: UI.Font.ui(13), color: RV.secondary)
     private let stateIcon = NSImageView()
-    private let comment = NSTextView()
+    private let comment = FocusTextView()
     private let commentPlaceholder = lineLabel("Note for the changes…", font: UI.Font.ui(13.5), color: RV.dim)
     private lazy var commentScroll = FlatScrollView()
     /// The note field and its placeholder.
     private let commentField = NSView()
     private let approveButton = RoastButton(kind: .primary(shortcut: nil), title: "Approve", target: nil, action: nil)
-    private let changesButton = RoastButton(kind: .text(quiet: true), title: "Request changes", target: nil, action: nil)
+    private let changesButton = RoastButton(kind: .text(quiet: true), title: "Request Changes", target: nil, action: nil)
     private let commentButton = WorkflowButton(title: "Comment", style: .secondary, size: .small, target: nil, action: nil)
     private let commentList = GateCommentList()
     /// "In review in draft PR #<n>" with Open PR, while the gate waits on its draft request.
@@ -223,7 +223,7 @@ import MokaReview
         comments.remove(at: i)
         saveComments()
     }
-    /// The current file changed on disk (an edit after Open in editor): shows the new text.
+    /// The current file changed on disk (an edit after Open in Editor): shows the new text.
     func reloadDocument(_ markdown: String) {
         guard let run, let name = selectedArtifact, let url = WorkflowRunner.artifactURL(run, name) else { return }
         try? markdown.write(to: url, atomically: true, encoding: .utf8)
@@ -314,18 +314,8 @@ import MokaReview
 
     /// A small dialog with a text field; nil when cancelled.
     private static func askComment(title: String, initial: String) -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.addButton(withTitle: "Comment")
-        alert.addButton(withTitle: "Cancel")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 60))
-        field.stringValue = initial
-        field.placeholderString = "What should change here?"
-        field.usesSingleLineMode = false
-        field.cell?.wraps = true
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+        FormPanel(title: title, message: "What should change here?", fields: [.longText(initial: initial, height: 90)], confirm: "Comment")
+            .runModal()?[0]
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -423,9 +413,9 @@ import MokaReview
             let n = comments.count
             alert.messageText = "You have \(n) \(n == 1 ? "comment" : "comments") that will not be sent"
             alert.informativeText = "Approving accepts the artifacts as they are and discards the comments."
-            alert.addButton(withTitle: "Approve")
+            alert.addButton(withTitle: "Approve").hasDestructiveAction = true
             alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard alert.runInStyle() == .alertFirstButtonReturn else { return }
         }
         runner.approve(runID, key: key)
     }
@@ -486,8 +476,6 @@ import MokaReview
         commentButton.toolTip = "Comment on the selected passage"
         commentList.onEdit = { [weak self] i in self?.editTapped(i) }
         commentList.onDelete = { [weak self] i in self?.deleteComment(at: i) }
-        revisionPopup.controlSize = .small
-        revisionPopup.font = UI.Font.ui(12.5)
         revisionPopup.target = self
         revisionPopup.action = #selector(revisionChanged)
         revisionPopup.toolTip = "Revisions kept when the gate asked"
@@ -516,6 +504,7 @@ import MokaReview
         comment.autoresizingMask = [.width]
         comment.textContainer?.widthTracksTextView = true
         comment.delegate = self
+        comment.onFocusChange = { [weak self] in self?.needsLayout = true }
         comment.setAccessibilityLabel("Requested changes")
         commentScroll.documentView = comment
         commentScroll.hasVerticalScroller = true
@@ -543,7 +532,7 @@ import MokaReview
         ])
 
         // The bar: the file's icon and name, the gate's title when it has passes, the artifact tabs when there are
-        // several; Comment, revisions, Open in editor and More on the right.
+        // several; Comment, revisions, Open in Editor and More on the right.
         fileIcon.image = FolioIcons.image("doc", size: 15)
         fileIcon.contentTintColor = RV.accent
         fileIcon.translatesAutoresizingMaskIntoConstraints = false
@@ -614,12 +603,23 @@ import MokaReview
 
     override func layout() {
         super.layout()
-        commentField.layer?.borderColor = WF.resolve(WF.rim, for: self).cgColor
+        let focused = window?.firstResponder === comment
+        commentField.layer?.borderColor = focused ? ChromeTheme.current(for: self).accent.cgColor : WF.resolve(WF.rim, for: self).cgColor
+        comment.insertionPointColor = ChromeTheme.current(for: self).text
         commentField.layer?.backgroundColor = WF.resolve(UI.dynamic { $0.inputFill }, for: self).cgColor
     }
 }
 
-/// An artifact rendered as Markdown with Open in editor, for the run's spec strip.
+/// A text view that tells when it gains or loses the keyboard, so the box around it can show it.
+@MainActor private final class FocusTextView: NSTextView {
+    var onFocusChange: (() -> Void)?
+    // The window's first responder changes after these return, so the box is redrawn on the next turn.
+    private func told() { DispatchQueue.main.async { [weak self] in self?.onFocusChange?() } }
+    override func becomeFirstResponder() -> Bool { let ok = super.becomeFirstResponder(); told(); return ok }
+    override func resignFirstResponder() -> Bool { let ok = super.resignFirstResponder(); told(); return ok }
+}
+
+/// An artifact rendered as Markdown with Open in Editor, for the run's spec strip.
 @MainActor final class ArtifactPreviewView: NSView {
     var onOpenFile: ((String, Int) -> Void)?
     let name: String
@@ -633,7 +633,7 @@ import MokaReview
         let source = url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "_\(name) is missing._"
         showMarkdown(source, in: text)
         let title = lineLabel(name, font: RV.sans(UI.Font.base, .semibold), color: RV.text)
-        let open = WorkflowButton(title: "Open in editor", style: .secondary, size: .small, target: self, action: #selector(openTapped))
+        let open = WorkflowButton(title: "Open in Editor", style: .secondary, size: .small, target: self, action: #selector(openTapped))
         open.isEnabled = url != nil
         let bar = detailBar([title], [open])
         let scroll = StepDetailView.scroll(text)

@@ -39,8 +39,8 @@ final class CodeReviewIntegrationTests: XCTestCase {
         }
         content.layoutSubtreeIfNeeded()
         let tabs = context.documents.map(\.path)
-        let panes = context.pane
-        XCTAssertEqual(Set(panes.values), [0, 1])
+        let panes = context.panes.tree
+        XCTAssertEqual(panes.panes.count, 2)
         XCTAssertFalse(controller.bottomDock.isHidden)
         let dockHeight = controller.bottomDock.frame.height
         let dockWidth = controller.leftDock.frame.width
@@ -82,8 +82,7 @@ final class CodeReviewIntegrationTests: XCTestCase {
         XCTAssertEqual(context.activeDocument?.path, canonicalPath(first.path))
         XCTAssertEqual(context.activeDocument?.editor.selectedRange.location, "first\n".utf16.count)
         XCTAssertEqual(context.documents.map(\.path), tabs)
-        XCTAssertEqual(context.pane, panes)
-        XCTAssertFalse(controller.editorArea2.isHidden)
+        XCTAssertEqual(context.panes.tree, panes)
         XCTAssertFalse(controller.bottomDock.isHidden)
         XCTAssertEqual(controller.bottomDock.frame.height, dockHeight, accuracy: 1)
         XCTAssertEqual(controller.leftDock.frame.width, dockWidth, accuracy: 1)

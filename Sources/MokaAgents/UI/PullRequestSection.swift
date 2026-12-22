@@ -160,9 +160,9 @@ import MokaReview
             inboxRowTexts = inbox.map(Self.itemText)
             if pr.mode == .manual {
                 for (item, text) in zip(inbox, inboxRowTexts) {
-                    let box = NSButton(checkboxWithTitle: text, target: self, action: #selector(itemToggled))
+                    let box = FlatToggleButton(title: text, target: self, action: #selector(itemToggled))
                     box.state = .on
-                    box.font = UI.Font.ui(12)
+                    box.toolTip = text
                     box.lineBreakMode = .byTruncatingTail
                     box.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                     itemBoxes.append((item.id, box))
@@ -269,11 +269,7 @@ import MokaReview
     }
 
     private func link(_ title: String, _ action: Selector, _ style: TranscriptStyle) -> NSButton {
-        let b = NSButton(title: title, target: self, action: action)
-        b.isBordered = false
-        let attrs: [NSAttributedString.Key: Any] = [.font: UI.Font.ui(12.5, .medium), .foregroundColor: style.chrome.accent]
-        b.attributedTitle = NSAttributedString(string: title, attributes: attrs)
-        return b
+        LinkButton(title: title, size: 12, target: self, action: action)
     }
 
     @objc private func openTapped() { if let url { onOpen?(url) } }
@@ -289,11 +285,11 @@ import MokaReview
         let a = NSAlert()
         a.messageText = "Clean up “\(r.title)”?"
         a.informativeText = "The worktree and the local branch \(r.branch) are removed. The session and its changed files stay in the list."
-        let box = NSButton(checkboxWithTitle: "Also delete the remote branch", target: nil, action: nil)
+        let box = FlatToggleButton(title: "Also delete the remote branch", target: nil, action: nil)
         box.state = r.reviewPhase.map(Finisher.defaultDeleteRemote) == true ? .on : .off
         box.sizeToFit()
         a.accessoryView = box
-        a.addButton(withTitle: "Clean Up")
+        a.addButton(withTitle: "Clean Up").hasDestructiveAction = true
         a.addButton(withTitle: "Cancel")
         return (a, box)
     }
@@ -301,20 +297,14 @@ import MokaReview
     /// Edit… on a drafted reply: the text, editable; first button sends it.
     public static func editReply(_ body: String) -> (alert: NSAlert, text: NSTextView) {
         let a = NSAlert()
-        a.messageText = "Edit the reply"
+        a.messageText = "Edit Reply"
         a.informativeText = "Moka posts it on the pull/merge request as you."
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 380, height: 140))
-        scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
-        let text = NSTextView(frame: scroll.bounds)
-        text.string = body
-        text.isRichText = false
-        text.font = UI.Font.ui(UI.Font.body)
-        text.autoresizingMask = [.width]
-        scroll.documentView = text
-        a.accessoryView = scroll
+        let area = FieldTextArea(editable: true, mono: false, height: 140)
+        area.textView.string = body
+        a.accessoryView = area
         a.addButton(withTitle: "Send")
         a.addButton(withTitle: "Cancel")
-        return (a, text)
+        return (a, area.textView)
     }
 
     /// Asked before deleting or discarding a session whose request is still open; nil when it has none open.
@@ -325,8 +315,8 @@ import MokaReview
         a.alertStyle = .warning
         a.messageText = "#\(pr.number) is still open"
         a.informativeText = "\(verb) “\(r.title)” stops Moka from following its pull/merge request. Close it on the server too, or leave it open for someone else to finish?"
-        a.addButton(withTitle: "Close the PR too")
-        a.addButton(withTitle: "Leave it open")
+        a.addButton(withTitle: "Close the PR Too").hasDestructiveAction = true
+        a.addButton(withTitle: "Leave It Open")
         a.addButton(withTitle: "Cancel")
         return a
     }

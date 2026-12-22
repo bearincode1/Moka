@@ -14,31 +14,25 @@ private final class CompletionCell: NSTableCellView {
         super.init(frame: frameRect)
         icon.alignment = .center
         icon.font = UI.Font.ui(10, .bold)
-        icon.textColor = .white
         icon.wantsLayer = true
-        icon.layer?.cornerRadius = 3
+        icon.layer?.cornerRadius = UI.Radius.small
         name.font = UI.Font.monoUI(12)
+        name.textColor = UI.dynamic { $0.text }
         name.lineBreakMode = .byTruncatingTail
         detail.font = UI.Font.ui(11)
+        detail.textColor = UI.dynamic { $0.secondaryText }
         detail.lineBreakMode = .byTruncatingMiddle
         detail.alignment = .right
         for v in [icon, name, detail] { addSubview(v) }
         name.cell?.truncatesLastVisibleLine = true
     }
     required init?(coder: NSCoder) { fatalError() }
-    override var backgroundStyle: NSView.BackgroundStyle {
-        didSet {
-            let sel = backgroundStyle == .emphasized
-            name.textColor = sel ? .alternateSelectedControlTextColor : .labelColor
-            detail.textColor = sel ? NSColor.alternateSelectedControlTextColor.withAlphaComponent(0.8) : .secondaryLabelColor
-        }
-    }
     override func layout() {
         super.layout()
-        icon.frame = NSRect(x: 4, y: 3, width: 16, height: 16)
+        icon.frame = NSRect(x: 10, y: 4, width: 16, height: 16)
         let dw = min(160, detail.attributedStringValue.size().width + 4)
-        detail.frame = NSRect(x: bounds.width - dw - 6, y: 3, width: dw, height: 16)
-        name.frame = NSRect(x: 26, y: 2, width: max(10, bounds.width - 26 - dw - 12), height: 18)
+        detail.frame = NSRect(x: bounds.width - dw - 12, y: 4, width: dw, height: 16)
+        name.frame = NSRect(x: 34, y: 3, width: max(10, bounds.width - 34 - dw - 18), height: 18)
     }
 }
 
@@ -193,6 +187,9 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     // MARK: Panel
 
+    /// Room above the first row and under the last.
+    private static let padding: CGFloat = 5
+
     private func present() {
         guard let win = editor.window else { return }
         if panel == nil { buildPanel() }
@@ -216,8 +213,8 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         col.resizingMask = .autoresizingMask
         table.addTableColumn(col)
         table.headerView = nil
-        table.rowHeight = 22
-        table.intercellSpacing = NSSize(width: 0, height: 0)
+        table.rowHeight = UI.Control.row
+        table.intercellSpacing = .zero
         table.dataSource = self
         table.delegate = self
         table.style = .plain
@@ -230,25 +227,16 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         sv.hasVerticalScroller = true
         sv.autohidesScrollers = true
         sv.drawsBackground = false
-        let box = NSVisualEffectView()
-        box.material = .popover
-        box.state = .active
-        box.wantsLayer = true
-        box.layer?.cornerRadius = 6
-        box.layer?.borderWidth = 0.5
-        box.layer?.borderColor = NSColor.separatorColor.cgColor
-        box.layer?.masksToBounds = true
-        sv.frame = box.bounds
-        sv.autoresizingMask = [.width, .height]
-        box.addSubview(sv)
-        p.contentView = box
+        sv.automaticallyAdjustsContentInsets = false
+        sv.contentInsets = NSEdgeInsets(top: Self.padding, left: 0, bottom: Self.padding, right: 0)
+        p.contentView = FloatingCard(content: sv)
         panel = p
     }
 
     private func resize() {
         guard let panel, let win = editor.window else { return }
         let rows = min(shown.count, 10)
-        let h = CGFloat(rows) * 22 + 2
+        let h = CGFloat(rows) * table.rowHeight + Self.padding * 2
         let caretRect = editor.editorTextView.firstRect(forCharacterRange: NSRange(location: min(anchor, editor.storage.length), length: 0), actualRange: nil)
         var origin = NSPoint(x: caretRect.minX - 24, y: caretRect.minY - h - 2)
         let screen = win.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
@@ -336,15 +324,25 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let v = FlatRowView()
+        v.isAlwaysFocused = true
+        return v
+    }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("cell")
         let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? CompletionCell) ?? {
-            let c = CompletionCell(frame: NSRect(x: 0, y: 0, width: 440, height: 22)); c.identifier = id; return c
+            let c = CompletionCell(frame: NSRect(x: 0, y: 0, width: 440, height: UI.Control.row)); c.identifier = id; return c
         }()
         let item = shown[row]
         let (letter, color) = Self.icon(item.kind)
         cell.icon.stringValue = letter
-        cell.icon.layer?.backgroundColor = color.cgColor
+        // The kind's ink on a wash of itself, so the letter reads in light and dark themes alike.
+        cell.icon.textColor = color
+        tableView.effectiveAppearance.performAsCurrentDrawingAppearance {
+            cell.icon.layer?.backgroundColor = color.withAlphaComponent(0.18).cgColor
+        }
         cell.name.stringValue = item.label
         cell.detail.stringValue = item.detail ?? ""
         cell.needsLayout = true
@@ -353,21 +351,21 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     static func icon(_ k: CompletionKind) -> (String, NSColor) {
         switch k {
-        case .method: return ("m", NSColor(srgbRed: 0.55, green: 0.40, blue: 0.80, alpha: 1))
-        case .function: return ("f", NSColor(srgbRed: 0.85, green: 0.62, blue: 0.20, alpha: 1))
-        case .constructor: return ("c", NSColor(srgbRed: 0.35, green: 0.62, blue: 0.40, alpha: 1))
-        case .field: return ("f", NSColor(srgbRed: 0.35, green: 0.55, blue: 0.80, alpha: 1))
-        case .property: return ("p", NSColor(srgbRed: 0.35, green: 0.55, blue: 0.80, alpha: 1))
-        case .variable: return ("v", NSColor(srgbRed: 0.60, green: 0.46, blue: 0.67, alpha: 1))
-        case .class: return ("C", NSColor(srgbRed: 0.30, green: 0.60, blue: 0.75, alpha: 1))
-        case .interface: return ("I", NSColor(srgbRed: 0.40, green: 0.65, blue: 0.45, alpha: 1))
-        case .module: return ("M", NSColor(srgbRed: 0.55, green: 0.55, blue: 0.60, alpha: 1))
-        case .keyword: return ("k", NSColor(srgbRed: 0.80, green: 0.47, blue: 0.20, alpha: 1))
-        case .snippet: return ("s", NSColor(srgbRed: 0.60, green: 0.60, blue: 0.30, alpha: 1))
-        case .constant: return ("c", NSColor(srgbRed: 0.60, green: 0.46, blue: 0.67, alpha: 1))
-        case .file: return ("F", NSColor(srgbRed: 0.50, green: 0.50, blue: 0.50, alpha: 1))
-        case .text: return ("t", NSColor(srgbRed: 0.50, green: 0.50, blue: 0.50, alpha: 1))
-        case .other: return ("•", NSColor(srgbRed: 0.50, green: 0.50, blue: 0.50, alpha: 1))
+        case .method: return ("m", UI.dynamic { $0.plum })
+        case .function: return ("f", UI.dynamic { $0.marigold })
+        case .constructor: return ("c", UI.dynamic { $0.meadow })
+        case .field: return ("f", UI.dynamic { $0.lagoon })
+        case .property: return ("p", UI.dynamic { $0.lagoon })
+        case .variable: return ("v", UI.dynamic { $0.plum })
+        case .class: return ("C", UI.dynamic { $0.lagoon })
+        case .interface: return ("I", UI.dynamic { $0.meadow })
+        case .module: return ("M", UI.dynamic { $0.secondaryText })
+        case .keyword: return ("k", UI.dynamic { $0.tangerine })
+        case .snippet: return ("s", UI.dynamic { $0.marigold })
+        case .constant: return ("c", UI.dynamic { $0.plum })
+        case .file: return ("F", UI.dynamic { $0.secondaryText })
+        case .text: return ("t", UI.dynamic { $0.secondaryText })
+        case .other: return ("•", UI.dynamic { $0.secondaryText })
         }
     }
 }

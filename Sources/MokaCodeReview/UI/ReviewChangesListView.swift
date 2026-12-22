@@ -1,14 +1,22 @@
 import AppKit
 import MokaCore
+import MokaGit
 import MokaGitUI
 import MokaReview
 
-/// The Changes tab: the request's files on the left (status, +/−, the findings each one has), and the selected file as
-/// a highlighted diff on the right, with that file's findings and comments under it. Previous/next buttons step through
-/// every finding and comment of the request, across files, and the reviewer can comment on a line right here.
-/// Opening files in the editor is for hosts that set `onOpenFile` (Workflow Files); a review never does.
+/// The Changes tab: the request's files on the left (what happened to them, +/−, a dot per finding), and the selected
+/// file's diff on the right, with that file's findings and comments under it. Previous and next step through every
+/// change, finding and comment of the request, across files, and the reviewer can comment on a line right here.
+/// Opening files in the editor is for hosts that set `onOpenFile` (a recipe step's files); a review never does.
 @MainActor public final class ReviewChangesListView: NSView {
-    public var onOpenFile: ((_ relativePath: String, _ line: Int) -> Void)? { didSet { updateEditorAction() } }
+    public var onOpenFile: ((_ relativePath: String, _ line: Int) -> Void)? {
+        didSet {
+            diffView.onOpenInEditor = onOpenFile == nil ? nil : { [weak self] line in
+                guard let self, let i = self.selectedIndex else { return }
+                self.onOpenFile?(self.files[i].path, line)
+            }
+        }
+    }
     /// Posts a comment on a head-side line (one-based). Throwing keeps the composer open with the draft.
     var onPostComment: ((_ file: String, _ line: Int, _ body: String) async throws -> Void)? { didSet { updateCommentButton() } }
     var showsEditorAction: Bool { onOpenFile != nil }
@@ -16,35 +24,38 @@ import MokaReview
     var onEditFinding: ((ReviewFinding) -> Void)?
     /// Loads both versions of a file (merge base, head) for the diff. Nil when they cannot be read.
     public var loadContents: ((ReviewDiffFile) async -> (old: String, new: String)?)?
-    public var settings = AppSettings()
 
-    private let split = ThemedSplitView()
-    private let fileStack = NSStackView()
-    private let fileScroll = NSScrollView()
+    private let list = ChangedFileList()
     private let note = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
-    private let fileTitle = lineLabel(font: RV.mono(UI.Font.body, bold: true))
-    private let fileStats = lineLabel(font: RV.mono(11))
-    private let placeholder = WrapLabel("", font: RV.sans(UI.Font.base), color: RV.secondary)
     /// The pouring pot above "Loading…" while a file's two versions are read.
     private let loadingArt = MokaLoadingView()
     var loadingArtAnimating: Bool { loadingArt.isAnimating }
-    var diffHiddenForTesting: Bool { diffView.isHidden }
+    var diffHiddenForTesting: Bool { diffView.messageForTesting != nil }
+    var messageForTesting: String? { diffView.messageForTesting }
+    /// The new side of the diff on screen.
+    var shownTextForTesting: String { diffView.newTextForTesting }
+    var fileTextForTesting: [String] { list.textForTesting }
+    var diffForTesting: FileDiffView { diffView }
     /// The load the pot is waiting on. A quick local read finishes before `loadingArtDelay` and never shows it.
     private var pendingLoad: Int?
     static let loadingArtDelay: Duration = .milliseconds(200)
-    private lazy var diffView = FileDiffView(title: "", leftTitle: "", left: "", rightTitle: "", right: "",
-                                             language: .plain, settings: settings, showsToolbar: false)
+    private lazy var diffView = FileDiffView(title: "", leftTitle: "", left: "", rightTitle: "", right: "", language: .plain,
+                                             settings: FileDiffView.editorSettings ?? AppSettings(),
+                                             trailingItems: [itemPrevBtn, itemNextBtn, commentBtn])
+    /// The diff above, the file's findings and comments below; the user sets how much each one gets.
+    private(set) var notesSplit: PaneSplitView!
+    private let findingsPane = ThemedView()
     private let findingsBox = NSStackView()
     private let findingsScroll = NSScrollView()
-    private var findingsHeight: NSLayoutConstraint!
-    private var prevBtn, nextBtn, modeBtn, openBtn, itemPrevBtn, itemNextBtn, commentBtn: FolioIconButton!
+    private lazy var itemPrevBtn = FolioIconButton(symbol: "chevron.up.circle", tip: "Previous Finding or Comment", target: self, action: #selector(previousItem))
+    private lazy var itemNextBtn = FolioIconButton(symbol: "chevron.down.circle", tip: "Next Finding or Comment", target: self, action: #selector(nextItem))
+    private lazy var commentBtn = FolioIconButton(symbol: "plus.bubble", tip: "", target: self, action: #selector(addComment))
     private let composerHost = NSStackView()
     private var composer: ReviewComposerView?
     private var composerTarget: (file: String, line: Int)?
     private var composerBusy = false
     private var composerGeneration = 0
     private var commentLine: Int?
-    private let changeLabel = lineLabel(font: RV.mono(11), color: RV.dim)
 
     private var files: [ReviewDiffFile] = []
     private var findings: [ReviewFinding] = []
@@ -58,8 +69,9 @@ import MokaReview
     /// The file whose diff is on screen, once loaded.
     private var loadedPath: String?
     private(set) var lastRevealedLineForTesting: Int?
-    private var rows: [ChangedFileRow] = []
     private(set) var selectedIndex: Int?
+    /// The changes the reviewer ticked off. A file that changes again is another change, so its tick is gone.
+    private var viewed: Set<ReviewDiffFile> = []
     private var loadToken = 0
     private var expanded: Set<String> = []
 
@@ -70,177 +82,103 @@ import MokaReview
     public required init?(coder: NSCoder) { fatalError() }
 
     private func build() {
-        // Left: the files.
-        fileStack.orientation = .vertical
-        fileStack.alignment = .leading
-        fileStack.spacing = 1
-        fileStack.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
-        fileStack.translatesAutoresizingMaskIntoConstraints = false
-        let doc = FlippedView()
-        doc.translatesAutoresizingMaskIntoConstraints = false
-        doc.addSubview(fileStack)
-        fileScroll.documentView = doc
-        fileScroll.hasVerticalScroller = true
-        fileScroll.autohidesScrollers = true
-        fileScroll.drawsBackground = false
-        fileScroll.borderType = .noBorder
-        fileScroll.translatesAutoresizingMaskIntoConstraints = false
+        list.checkTip = "Viewed"
+        list.onSelect = { [weak self] in self?.selectByUser($0) }
+        list.onOpen = { [weak self] in self?.openFile($0) }
+        list.onCheck = { [weak self] index, on in self?.setViewed(index, on) }
+        list.menuItems = { [weak self] index in self?.menuItems(index) ?? [] }
         note.isHidden = true
-        let left = NSView()
-        left.translatesAutoresizingMaskIntoConstraints = false
-        left.addSubview(fileScroll)
-        left.addSubview(note)
-        NSLayoutConstraint.activate([
-            fileStack.topAnchor.constraint(equalTo: doc.topAnchor), fileStack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
-            fileStack.trailingAnchor.constraint(equalTo: doc.trailingAnchor), fileStack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
-            doc.topAnchor.constraint(equalTo: fileScroll.contentView.topAnchor),
-            doc.leadingAnchor.constraint(equalTo: fileScroll.contentView.leadingAnchor),
-            doc.widthAnchor.constraint(equalTo: fileScroll.contentView.widthAnchor),
-            fileScroll.topAnchor.constraint(equalTo: left.topAnchor), fileScroll.leadingAnchor.constraint(equalTo: left.leadingAnchor),
-            fileScroll.trailingAnchor.constraint(equalTo: left.trailingAnchor), fileScroll.bottomAnchor.constraint(equalTo: left.bottomAnchor),
-            note.topAnchor.constraint(equalTo: left.topAnchor, constant: 12),
-            note.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 12),
-            note.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -12),
-            left.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
-            { let c = left.widthAnchor.constraint(equalToConstant: 280); c.priority = .init(400); return c }(),
-        ])
+        let left = ThemedView()
+        left.fill = { $0.panel }
+        for v in [list, note] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; left.addSubview(v) }
 
-        // Right: a header, the diff and the file's findings.
-        prevBtn = FolioIconButton(symbol: "arrow.up", tip: "Previous Change", target: self, action: #selector(previousChange))
-        nextBtn = FolioIconButton(symbol: "arrow.down", tip: "Next Change", target: self, action: #selector(nextChange))
-        modeBtn = FolioIconButton(symbol: "rectangle.split.2x1", tip: "Side by Side / Unified", target: self, action: #selector(toggleMode))
-        openBtn = FolioIconButton(symbol: "arrow.up.forward.square", tip: "Open in the Editor", target: self, action: #selector(openSelected))
-        itemPrevBtn = FolioIconButton(symbol: "chevron.up.circle", tip: "Previous Finding or Comment", target: self, action: #selector(previousItem))
-        itemNextBtn = FolioIconButton(symbol: "chevron.down.circle", tip: "Next Finding or Comment", target: self, action: #selector(nextItem))
-        commentBtn = FolioIconButton(symbol: "plus.bubble", tip: "Comment on the Selected Line", target: self, action: #selector(addComment))
-        fileTitle.lineBreakMode = .byTruncatingHead
-        let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let header = NSStackView(views: [fileTitle, fileStats, spacer, changeLabel, prevBtn, nextBtn, itemPrevBtn, itemNextBtn, commentBtn, modeBtn, openBtn])
-        header.orientation = .horizontal
-        header.spacing = 6
-        header.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 6)
-        header.translatesAutoresizingMaskIntoConstraints = false
-        let headerBar = ThemedView()
-        headerBar.fill = { $0.panel }
-        headerBar.translatesAutoresizingMaskIntoConstraints = false
-        headerBar.addSubview(header)
-        diffView.translatesAutoresizingMaskIntoConstraints = false
-        diffView.onStatusChange = { [weak self] status in self?.changeLabel.stringValue = status }
         diffView.onHeadLineSelected = { [weak self] line in self?.commentLine = line; self?.updateCommentButton() }
+        diffView.onNavigatePastEnd = { [weak self] in self?.stepFile(forward: $0) }
         composerHost.orientation = .vertical
         composerHost.alignment = .leading
-        composerHost.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 8, right: 8)
-        composerHost.translatesAutoresizingMaskIntoConstraints = false
+        let diffPane = NSView()
+        for v in [diffView, composerHost, loadingArt] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; diffPane.addSubview(v) }
 
         findingsBox.orientation = .vertical
         findingsBox.alignment = .leading
         findingsBox.spacing = 2
         findingsBox.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         findingsBox.translatesAutoresizingMaskIntoConstraints = false
-        let fdoc = FlippedView()
-        fdoc.translatesAutoresizingMaskIntoConstraints = false
-        fdoc.addSubview(findingsBox)
-        findingsScroll.documentView = fdoc
+        let doc = FlippedView()
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(findingsBox)
+        findingsScroll.documentView = doc
         findingsScroll.hasVerticalScroller = true
         findingsScroll.autohidesScrollers = true
         findingsScroll.drawsBackground = false
         findingsScroll.borderType = .noBorder
         findingsScroll.translatesAutoresizingMaskIntoConstraints = false
-        let findingsPane = ThemedView()
         findingsPane.fill = { $0.panel }
-        findingsPane.topBorder = true
-        findingsPane.translatesAutoresizingMaskIntoConstraints = false
+        findingsPane.isHidden = true
         findingsPane.addSubview(findingsScroll)
-        findingsHeight = findingsPane.heightAnchor.constraint(equalToConstant: 0)
-        let findingsBottom = findingsScroll.bottomAnchor.constraint(equalTo: findingsPane.bottomAnchor)
-        findingsBottom.priority = .init(999)
 
-        placeholder.alignment = .center
-        let right = NSView()
-        right.translatesAutoresizingMaskIntoConstraints = false
-        loadingArt.translatesAutoresizingMaskIntoConstraints = false
-        for v in [headerBar, diffView, composerHost, findingsPane, placeholder, loadingArt] as [NSView] { right.addSubview(v) }
-        NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor), header.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
-            header.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            headerBar.topAnchor.constraint(equalTo: right.topAnchor), headerBar.leadingAnchor.constraint(equalTo: right.leadingAnchor),
-            headerBar.trailingAnchor.constraint(equalTo: right.trailingAnchor), headerBar.heightAnchor.constraint(equalToConstant: 32),
-            diffView.topAnchor.constraint(equalTo: headerBar.bottomAnchor), diffView.leadingAnchor.constraint(equalTo: right.leadingAnchor),
-            diffView.trailingAnchor.constraint(equalTo: right.trailingAnchor), diffView.bottomAnchor.constraint(equalTo: composerHost.topAnchor),
-            composerHost.leadingAnchor.constraint(equalTo: right.leadingAnchor), composerHost.trailingAnchor.constraint(equalTo: right.trailingAnchor),
-            composerHost.bottomAnchor.constraint(equalTo: findingsPane.topAnchor),
-            findingsPane.leadingAnchor.constraint(equalTo: right.leadingAnchor), findingsPane.trailingAnchor.constraint(equalTo: right.trailingAnchor),
-            findingsPane.bottomAnchor.constraint(equalTo: right.bottomAnchor), findingsHeight,
-            findingsScroll.topAnchor.constraint(equalTo: findingsPane.topAnchor, constant: 1),
-            findingsScroll.leadingAnchor.constraint(equalTo: findingsPane.leadingAnchor),
-            findingsScroll.trailingAnchor.constraint(equalTo: findingsPane.trailingAnchor),
-            // Below the pane's 1 pt top border; gives way while the pane is collapsed to zero height.
-            findingsBottom,
-            findingsBox.topAnchor.constraint(equalTo: fdoc.topAnchor), findingsBox.leadingAnchor.constraint(equalTo: fdoc.leadingAnchor),
-            findingsBox.trailingAnchor.constraint(equalTo: fdoc.trailingAnchor), findingsBox.bottomAnchor.constraint(equalTo: fdoc.bottomAnchor),
-            fdoc.topAnchor.constraint(equalTo: findingsScroll.contentView.topAnchor),
-            fdoc.leadingAnchor.constraint(equalTo: findingsScroll.contentView.leadingAnchor),
-            fdoc.widthAnchor.constraint(equalTo: findingsScroll.contentView.widthAnchor),
-            placeholder.centerYAnchor.constraint(equalTo: diffView.centerYAnchor),
-            loadingArt.widthAnchor.constraint(equalToConstant: 64), loadingArt.heightAnchor.constraint(equalToConstant: 64),
-            loadingArt.centerXAnchor.constraint(equalTo: placeholder.centerXAnchor),
-            loadingArt.bottomAnchor.constraint(equalTo: placeholder.topAnchor, constant: -12),
-            placeholder.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 24),
-            placeholder.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -24),
-            right.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
-        ])
-
-        split.isVertical = true
-        split.dividerStyle = .thin
+        notesSplit = ReviewPanes.notes(diffPane, findingsPane)
+        let split = ReviewPanes.files(left, notesSplit)
         split.translatesAutoresizingMaskIntoConstraints = false
-        split.addArrangedSubview(left)
-        split.addArrangedSubview(right)
-        split.setHoldingPriority(.init(260), forSubviewAt: 0)
         addSubview(split)
         NSLayoutConstraint.activate([
+            list.topAnchor.constraint(equalTo: left.topAnchor), list.bottomAnchor.constraint(equalTo: left.bottomAnchor),
+            list.leadingAnchor.constraint(equalTo: left.leadingAnchor), list.trailingAnchor.constraint(equalTo: left.trailingAnchor),
+            note.topAnchor.constraint(equalTo: left.topAnchor, constant: 12),
+            note.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 12),
+            note.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -12),
+            diffView.topAnchor.constraint(equalTo: diffPane.topAnchor), diffView.leadingAnchor.constraint(equalTo: diffPane.leadingAnchor),
+            diffView.trailingAnchor.constraint(equalTo: diffPane.trailingAnchor), diffView.bottomAnchor.constraint(equalTo: composerHost.topAnchor),
+            composerHost.leadingAnchor.constraint(equalTo: diffPane.leadingAnchor), composerHost.trailingAnchor.constraint(equalTo: diffPane.trailingAnchor),
+            composerHost.bottomAnchor.constraint(equalTo: diffPane.bottomAnchor),
+            loadingArt.widthAnchor.constraint(equalToConstant: 64), loadingArt.heightAnchor.constraint(equalToConstant: 64),
+            loadingArt.centerXAnchor.constraint(equalTo: diffView.centerXAnchor),
+            loadingArt.bottomAnchor.constraint(equalTo: diffView.centerYAnchor),
+            findingsScroll.topAnchor.constraint(equalTo: findingsPane.topAnchor), findingsScroll.bottomAnchor.constraint(equalTo: findingsPane.bottomAnchor),
+            findingsScroll.leadingAnchor.constraint(equalTo: findingsPane.leadingAnchor),
+            findingsScroll.trailingAnchor.constraint(equalTo: findingsPane.trailingAnchor),
+            findingsBox.topAnchor.constraint(equalTo: doc.topAnchor), findingsBox.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
+            findingsBox.trailingAnchor.constraint(equalTo: doc.trailingAnchor), findingsBox.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
+            doc.topAnchor.constraint(equalTo: findingsScroll.contentView.topAnchor),
+            doc.leadingAnchor.constraint(equalTo: findingsScroll.contentView.leadingAnchor),
+            doc.widthAnchor.constraint(equalTo: findingsScroll.contentView.widthAnchor),
             split.topAnchor.constraint(equalTo: topAnchor), split.leadingAnchor.constraint(equalTo: leadingAnchor),
             split.trailingAnchor.constraint(equalTo: trailingAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        updateCommentButton()
         showFile(nil)
-        updateEditorAction()
     }
-
-    private func updateEditorAction() { openBtn?.isHidden = !showsEditorAction }
 
     private func updateCommentButton() {
         let ok = onPostComment != nil && commentLine != nil && loadedPath != nil
-        commentBtn?.isEnabled = ok
-        commentBtn?.toolTip = ok ? "Comment on line \(commentLine ?? 0)"
+        commentBtn.isEnabled = ok
+        commentBtn.toolTip = ok ? "Comment on Line \(commentLine ?? 0)"
             : "Select a line on the new side of the diff to comment on it"
-        commentBtn?.isHidden = onPostComment == nil
+        commentBtn.isHidden = onPostComment == nil
     }
 
     // MARK: State
 
     public func update(diff: ReviewDiff?, findings: [ReviewFinding], comments: [ReviewComment] = [], message: String?) {
         let previous = selectedIndex.flatMap { $0 < files.count ? files[$0].path : nil }
-        let sameFiles = files.map(\.path) == (diff?.files ?? []).map(\.path)
+        let sameChange = selectedIndex.flatMap { $0 < files.count ? files[$0] : nil }.map { old in
+            diff?.files.contains { $0.path == old.path && $0.section == old.section } ?? false
+        } ?? false
         files = diff?.files ?? []
         self.findings = findings
         self.comments = comments
         items = Self.navItems(files: files, findings: findings, comments: comments)
         if let id = focusedItemID, !items.contains(where: { $0.id == id }) { focusedItemID = nil }
-        rows.forEach { $0.removeFromSuperview() }
-        rows = files.enumerated().map { i, file in
-            let row = ChangedFileRow(file: file, findings: findings.filter { $0.file == file.path })
-            row.onClick = { [weak self] in self?.selectByUser(i) }
-            row.onDoubleClick = { [weak self] in self?.openFile(i) }
-            fileStack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: fileStack.widthAnchor, constant: -12).isActive = true
-            return row
-        }
+        viewed.formIntersection(files)
+        showFiles()
         note.stringValue = message ?? ""
-        note.isHidden = (message ?? "").isEmpty
-        fileScroll.isHidden = !note.isHidden && files.isEmpty
+        note.isHidden = (message ?? "").isEmpty || !files.isEmpty
+        list.isHidden = files.isEmpty
         if let previous, let i = files.firstIndex(where: { $0.path == previous }) {
             selectedIndex = i
-            rows[i].isSelected = true
-            if sameFiles { showFindings() } else { select(i) }
+            list.select(i)
+            // The file's diff did not change: only its findings may have, and the reader keeps their place.
+            if sameChange { showFindings() } else { select(i) }
         } else if !files.isEmpty {
             // Start where the attention is: the first file with a finding, else the first file.
             let first = files.firstIndex { f in findings.contains { $0.file == f.path && $0.status != .rejected } } ?? 0
@@ -257,17 +195,59 @@ import MokaReview
 
     public var fileCount: Int { files.count }
     var findingCount: Int { findings.count }
-    var fileRowCount: Int { rows.count }
+    var fileRowCount: Int { list.files.count }
     var shownFindingCount: Int { findingsBox.arrangedSubviews.compactMap { $0 as? FindingBlockView }.count }
     var shownItemCount: Int { shownFindingCount + findingsBox.arrangedSubviews.filter { $0 is ReviewCommentBlockView }.count }
     var navigationOrderForTesting: [String] { items.map(\.id) }
 
-    /// Shows the file at `index` in the diff.
-    func select(_ index: Int?) {
+    private func showFiles() {
+        list.show([ChangedFileGroup(files: files.map { file in
+            ChangedFileItem(path: file.path, oldPath: file.isRenamed ? file.oldPath : nil, change: file.change, stats: file.stats,
+                            dots: findings.filter { $0.file == file.path && $0.status != .rejected }.map { RV.severity($0.severity) },
+                            isChecked: viewed.contains(file))
+        })])
+    }
+
+    private func setViewed(_ index: Int, _ on: Bool) {
+        guard files.indices.contains(index) else { return }
+        if on { viewed.insert(files[index]) } else { viewed.remove(files[index]) }
+        showFiles()
+    }
+    func setViewedForTesting(_ index: Int, _ on: Bool) { setViewed(index, on) }
+    var viewedForTesting: [String] { viewed.map(\.path).sorted() }
+
+    private func menuItems(_ index: Int) -> [NSMenuItem] {
+        guard files.indices.contains(index) else { return [] }
+        let file = files[index]
+        var items = [NSMenuItem(title: "Copy Path", action: #selector(copyPath(_:)), keyEquivalent: "")]
+        if onOpenFile != nil, !file.isDeleted {
+            items.insert(NSMenuItem(title: "Open in Editor", action: #selector(openClicked(_:)), keyEquivalent: ""), at: 0)
+        }
+        for item in items { item.target = self; item.tag = index }
+        return items
+    }
+    @objc private func openClicked(_ sender: NSMenuItem) { openFile(sender.tag) }
+    @objc private func copyPath(_ sender: NSMenuItem) {
+        guard files.indices.contains(sender.tag) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(files[sender.tag].path, forType: .string)
+    }
+
+    /// Shows the file at `index` in the diff, at its first finding or change, or at its last change.
+    func select(_ index: Int?, atLastChange: Bool? = nil) {
         guard let index, index < files.count else { return }
         selectedIndex = index
-        for (i, r) in rows.enumerated() { r.isSelected = i == index }
-        showFile(files[index])
+        list.select(index)
+        showFile(files[index], atLastChange: atLastChange)
+    }
+
+    /// The next or previous file, at its first or last change: F7 runs through the whole request.
+    private func stepFile(forward: Bool) {
+        let next = selectedIndex.map { $0 + (forward ? 1 : -1) } ?? 0
+        guard files.indices.contains(next) else { NSSound.beep(); return }
+        focusedItemID = nil
+        requestedFocusID = nil
+        select(next, atLastChange: !forward)
     }
 
     /// The reviewer picked a file: whatever navigation was under way no longer applies.
@@ -368,6 +348,7 @@ import MokaReview
         view.translatesAutoresizingMaskIntoConstraints = false
         composerTarget = (file, line)
         composer = view
+        composerHost.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 8, right: 8)
         composerHost.addArrangedSubview(view)
         view.widthAnchor.constraint(equalTo: composerHost.widthAnchor, constant: -16).isActive = true
     }
@@ -402,64 +383,43 @@ import MokaReview
         composerTarget = nil
         composer?.removeFromSuperview()
         composer = nil
+        composerHost.edgeInsets = NSEdgeInsets()   // the diff takes its room
     }
 
-    /// Opens the file at `index` in the editor, at its first changed line.
+    /// Opens the file at `index` in the editor: where the reader is when its diff is on show, else at its first change.
     func openFile(_ index: Int?) {
-        guard let index, index < files.count, onOpenFile != nil else { return }
-        onOpenFile?(files[index].path, ReviewPositions.firstChange(in: files[index]))
-    }
-
-    /// Opens the finding at `index` (in all findings) in the editor, at its line.
-    func openFinding(_ index: Int?) {
-        guard let index, index < findings.count, findings[index].anchored else { return }
-        onOpenFile?(findings[index].file, findings[index].line)
+        guard let index, index < files.count, onOpenFile != nil, !files[index].isDeleted else { return }
+        let shown = index == selectedIndex && loadedPath == files[index].path ? diffView.lineForEditor : nil
+        onOpenFile?(files[index].path, shown ?? ReviewPositions.firstChange(in: files[index]))
     }
 
     // MARK: Showing a file
 
-    private func showFile(_ file: ReviewDiffFile?) {
+    /// `atLastChange`: the reader stepped here from change to change, so not to the first finding.
+    private func showFile(_ file: ReviewDiffFile?, atLastChange: Bool? = nil) {
         loadToken += 1
         let token = loadToken
-        for b in [prevBtn, nextBtn, modeBtn, openBtn] { b?.isEnabled = file != nil }
-        itemPrevBtn?.isEnabled = !items.isEmpty
-        itemNextBtn?.isEnabled = !items.isEmpty
+        // Another version of the file on show (the request moved on): the reader keeps their place.
+        let sameFile = file != nil && loadedPath == file?.path
+        itemPrevBtn.isEnabled = !items.isEmpty
+        itemNextBtn.isEnabled = !items.isEmpty
         loadedPath = nil
         commentLine = nil
         updateCommentButton()
-        guard let file else {
-            fileTitle.stringValue = ""
-            fileStats.attributedStringValue = NSAttributedString()
-            changeLabel.stringValue = ""
-            diffView.isHidden = true
-            placeholder.stringValue = files.isEmpty ? "" : "Select a file to see its changes."
-            placeholder.isHidden = placeholder.stringValue.isEmpty
-            pendingLoad = nil
-            loadingArt.stopAnimation(nil)
-            showFindings()
-            return
-        }
-        fileTitle.stringValue = file.path
-        let stats = NSMutableAttributedString()
-        stats.append(RV.attributed("+\(file.additions)", RV.mono(11), RV.green))
-        stats.append(RV.attributed(" −\(file.deletions)", RV.mono(11), RV.red))
-        fileStats.attributedStringValue = stats
+        pendingLoad = nil
+        loadingArt.stopAnimation(nil)
         showFindings()
-        if file.isBinary {
-            diffView.isHidden = true
-            placeholder.stringValue = "Binary file: no text to compare."
-            placeholder.isHidden = false
-            pendingLoad = nil
-            loadingArt.stopAnimation(nil)
+        guard let file else {
+            diffView.showMessage(files.isEmpty ? "" : "Select a file to see its changes.")
             return
         }
-        placeholder.stringValue = "Loading…"
-        placeholder.isHidden = false
+        func say(_ text: String) { diffView.showMessage(text, title: file.path, stats: file.stats, canOpen: !file.isDeleted) }
+        if file.isBinary { return say(UncomparedFile.binary.message) }
         pendingLoad = token
         Task { [weak self] in
             try? await Task.sleep(for: Self.loadingArtDelay)
             guard let self, self.pendingLoad == token, token == self.loadToken else { return }
-            self.diffView.isHidden = true   // the pot must not be drawn over the previous file's diff
+            self.diffView.showMessage("Loading…", title: file.path, stats: file.stats)
             self.loadingArt.startAnimation(nil)
         }
         Task { [weak self] in
@@ -469,23 +429,22 @@ import MokaReview
             self.pendingLoad = nil
             self.loadingArt.stopAnimation(nil)
             guard let contents else {
-                self.diffView.isHidden = true
-                self.placeholder.stringValue = "This file's versions could not be read."
-                    + (self.showsEditorAction ? " Open it in the editor instead." : "")
+                self.diffView.showMessage(UncomparedFile.unreadable.message, title: file.path, stats: file.stats, canOpen: !file.isDeleted)
                 return
             }
-            self.placeholder.isHidden = true
-            self.diffView.isHidden = false
-            let name = (file.path as NSString).lastPathComponent
-            self.diffView.show(title: file.path, leftTitle: file.isNew ? "(new file)" : "Base · \(name)", left: contents.old,
-                               rightTitle: file.isDeleted ? "(deleted)" : "Head · \(name)", right: contents.new,
-                               language: Language.detect(path: file.path))
+            let name = (file.path as NSString).lastPathComponent, oldName = (file.oldPath as NSString).lastPathComponent
+            self.diffView.show(title: file.path, leftTitle: file.isNew ? "Base · new file" : "Base · \(file.isRenamed ? oldName : name)", left: contents.old,
+                               rightTitle: file.isDeleted ? "Head · deleted" : "Head · \(name)", right: contents.new,
+                               language: Language.detect(path: file.path), stats: file.stats, atLastChange: atLastChange == true,
+                               keepingPosition: sameFile)
+            guard self.diffView.messageForTesting == nil else { return }   // no text to compare
             self.loadedPath = file.path
             self.updateCommentButton()
             // Start at the item being navigated to, else at the first open finding of the file, else at the first change.
             if let id = self.focusedItemID, self.items.contains(where: { $0.id == id && $0.file == file.path }) {
                 self.revealFocusedLine()
-            } else if let line = self.findings.first(where: { $0.file == file.path && $0.anchored && $0.status != .rejected })?.line {
+            } else if !sameFile, atLastChange == nil,
+                      let line = self.findings.first(where: { $0.file == file.path && $0.anchored && $0.status != .rejected })?.line {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, token == self.loadToken else { return }
                     self.layoutSubtreeIfNeeded()
@@ -498,10 +457,11 @@ import MokaReview
 
     private func showFindings() {
         findingsBox.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        guard let i = selectedIndex, i < files.count else { findingsHeight.constant = 0; return }
-        let file = files[i]
-        let here = items.filter { $0.file == file.path }
-        guard !here.isEmpty else { findingsHeight.constant = 0; return }
+        let shown = selectedIndex.flatMap { $0 < files.count ? files[$0] : nil }
+        let here = items.filter { $0.file == shown?.path }
+        findingsPane.isHidden = here.isEmpty
+        notesSplit.panesChanged()
+        guard let file = shown, !here.isEmpty else { return }
         let caption = lineLabel(font: RV.sans(UI.Font.caption, .semibold))
         let c = NSMutableAttributedString()
         c.append(RV.attributed("FINDINGS AND COMMENTS IN THIS FILE", RV.sans(UI.Font.caption, .semibold), RV.secondary))
@@ -514,7 +474,7 @@ import MokaReview
             switch item.kind {
             case .finding(let finding):
                 let open = expanded.contains(finding.id)
-                let lines = open && finding.anchored ? CodeSnippetView.lines(in: file, start: finding.startLine, line: finding.line) : []
+                let lines = open ? CodeSnippetView.lines(in: file, for: finding) : []
                 let block = FindingBlockView(finding: finding, snippet: lines, expanded: open, showsLocation: true,
                                              canOpen: finding.anchored && showsEditorAction)
                 block.onToggle = { [weak self] now in
@@ -543,9 +503,6 @@ import MokaReview
             findingsBox.addArrangedSubview(card)
             card.widthAnchor.constraint(equalTo: findingsBox.widthAnchor, constant: -16).isActive = true
         }
-        findingsBox.layoutSubtreeIfNeeded()
-        // Up to 40% of the tab; the rest scrolls.
-        findingsHeight.constant = min(findingsBox.fittingSize.height + 2, max(120, bounds.height * 0.4))
         if let focusedCard {
             DispatchQueue.main.async { focusedCard.scrollToVisible(focusedCard.bounds) }
         }
@@ -553,10 +510,6 @@ import MokaReview
 
     // MARK: Actions
 
-    @objc private func previousChange() { diffView.previousChange() }
-    @objc private func nextChange() { diffView.nextChange() }
-    @objc private func toggleMode() { diffView.toggleMode() }
-    @objc private func openSelected() { openFile(selectedIndex) }
     @objc private func previousItem() { focusPrevious() }
     @objc private func nextItem() { focusNext() }
 }
@@ -605,71 +558,7 @@ import MokaReview
     override func mouseDown(with event: NSEvent) { onSelect?() }
 }
 
-/// One file of the request: status letter, name and folder, +/− and a dot per finding in its severity colour.
-@MainActor final class ChangedFileRow: NSView {
-    var onClick: (() -> Void)?
-    var onDoubleClick: (() -> Void)?
-    var isSelected = false { didSet { needsDisplay = true } }
-    private var hovering = false { didSet { needsDisplay = true } }
-
-    init(file: ReviewDiffFile, findings: [ReviewFinding]) {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        let (letter, color): (String, NSColor) = file.isNew ? ("A", RV.green) : file.isDeleted ? ("D", RV.red)
-            : file.isRenamed ? ("R", RV.blue) : ("M", RV.orange)
-        let status = lineLabel(letter, font: RV.mono(11, bold: true), color: color)
-        status.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let name = (file.path as NSString).lastPathComponent
-        let folder = (file.path as NSString).deletingLastPathComponent
-        let title = lineLabel(name, font: RV.sans(UI.Font.body, .medium), color: file.isDeleted ? RV.dim : RV.text)
-        title.lineBreakMode = .byTruncatingMiddle
-        let folderLabel = lineLabel(folder.isEmpty ? "project root" : folder, font: RV.mono(10), color: RV.dim)
-        folderLabel.lineBreakMode = .byTruncatingHead
-        let names = NSStackView(views: [title, folderLabel])
-        names.orientation = .vertical
-        names.alignment = .leading
-        names.spacing = 1
-        names.setHuggingPriority(.init(1), for: .horizontal)
-        names.setClippingResistancePriority(.init(200), for: .horizontal)
-        toolTip = file.path
-
-        let right = NSMutableAttributedString()
-        let open = findings.filter { $0.status != .rejected }
-        for f in open.prefix(5) { right.append(RV.attributed("●", RV.mono(9), RV.severity(f.severity))) }
-        if open.count > 5 { right.append(RV.attributed("+\(open.count - 5)", RV.mono(9), RV.secondary)) }
-        if !open.isEmpty { right.append(RV.attributed("  ", RV.mono(10), RV.dim)) }
-        right.append(RV.attributed("+\(file.additions)", RV.mono(10), RV.green))
-        right.append(RV.attributed(" −\(file.deletions)", RV.mono(10), RV.red))
-        let stats = lineLabel()
-        stats.attributedStringValue = right
-        stats.setContentCompressionResistancePriority(.required, for: .horizontal)
-        stats.setContentHuggingPriority(.required, for: .horizontal)
-
-        let row = NSStackView(views: [status, names, stats])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 7
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor), heightAnchor.constraint(equalToConstant: 36),
-        ])
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
-        setAccessibilityRole(.row)
-        setAccessibilityLabel(file.path)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard isSelected || hovering else { return }
-        let t = ChromeTheme.current(for: self)
-        (isSelected ? t.selected : t.hover).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
-    }
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-    override func mouseDown(with event: NSEvent) { event.clickCount >= 2 ? onDoubleClick?() : onClick?() }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+private extension ReviewDiffFile {
+    var change: ChangedFileItem.Change { isNew ? .added : isDeleted ? .deleted : isRenamed ? .renamed : .modified }
+    var stats: ChangedFileItem.Stats? { isBinary ? nil : .init(added: additions, removed: deletions) }
 }

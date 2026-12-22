@@ -305,12 +305,12 @@ extension ProjectWindowController {
     /// Shows a question and waits for the answer (`alertResponder` answers it in tests).
     private func answer(_ alert: NSAlert) async -> NSApplication.ModalResponse {
         if let alertResponder { return alertResponder(alert) }
-        guard let window else { return alert.runModal() }
-        return await withCheckedContinuation { c in alert.beginSheetModal(for: window) { c.resume(returning: $0) } }
+        guard let window else { return alert.runInStyle() }
+        return await withCheckedContinuation { c in alert.beginInStyle(for: window) { c.resume(returning: $0) } }
     }
 
     private func presentWorkflowAlert(_ alert: NSAlert) {
-        if let window { alert.beginSheetModal(for: window, completionHandler: nil) } else { alert.runModal() }
+        alert.beginInStyle(for: window)
     }
 
     /// Drops the workflows. The runner is suspended: walkers let go and running steps become interrupted (their
@@ -530,6 +530,7 @@ extension ProjectWindowController {
         case .needsUser(.questions): return "Answer the step’s questions"
         case .needsUser(.loopCap): return "A loop reached its pass limit. Decide how to proceed."
         case .needsUser(.nothingToReview): return "No changes to review. Check the coder’s work."
+        case .needsUser(.reviewIncomplete): return "Some changes were not reviewed. Decide whether to go on."
         case .needsUser(.sessionWaiting): return "The agent is waiting for input or permission"
         case .completed: return "Completed. Ready to finish."
         case .failed(let message): return message.isEmpty ? "Failed" : "Failed: \(message)"

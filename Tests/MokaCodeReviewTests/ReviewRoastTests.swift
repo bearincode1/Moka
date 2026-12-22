@@ -103,4 +103,43 @@ final class ReviewRoastTests: XCTestCase {
             ViewSnapshot.write(v, size: v.bounds.size, dark: true, name: "review-overview-dark")
         }
     }
+
+    /// The Changes tab: the files with their findings, and the diff of the selected one with its notes under it.
+    func testChangesTabInBothAppearances() async throws {
+        let old = (1...40).map { "    let value\($0) = compute(\($0))" }
+        var new = old; new[19] = "    let value20 = compute(20, cached: true)"; new.insert("    log(value20)", at: 20)
+        let diff = ReviewDiffParser.parse("""
+        diff --git a/Sources/App/Totals.swift b/Sources/App/Totals.swift
+        index 1111111..2222222 100644
+        --- a/Sources/App/Totals.swift
+        +++ b/Sources/App/Totals.swift
+        @@ -20,1 +20,2 @@
+        -\(old[19])
+        +\(new[19])
+        +\(new[20])
+        diff --git a/README.md b/README.md
+        index 1111111..2222222 100644
+        --- a/README.md
+        +++ b/README.md
+        @@ -1,1 +1,1 @@
+        -# App
+        +# The App
+        """)
+        let finding = ReviewFinding(id: "f", file: "Sources/App/Totals.swift", line: 20, title: "The cache is never cleared",
+                                    comment: "A changed rate keeps returning the old total.", rationale: "",
+                                    nextAction: "", severity: .high, category: .correctness, anchored: true)
+        for dark in [false, true] {
+            let v = ReviewChangesListView(frame: NSRect(x: 0, y: 0, width: 1000, height: 560))
+            let host = NSWindow(contentRect: v.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            host.isReleasedWhenClosed = false
+            host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.contentView = v
+            v.loadContents = { _ in (old.joined(separator: "\n"), new.joined(separator: "\n")) }
+            v.update(diff: diff, findings: [finding], message: nil)
+            for _ in 0..<30 { v.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 20_000_000) }
+            XCTAssertEqual(v.shownFindingCount, 1)
+            XCTAssertFalse(v.diffHiddenForTesting)
+            ViewSnapshot.write(v, size: v.frame.size, dark: dark, name: "review-changes-\(dark ? "dark" : "light")")
+        }
+    }
 }

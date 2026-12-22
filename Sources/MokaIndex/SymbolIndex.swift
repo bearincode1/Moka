@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 import MokaCore
 
-struct IndexStamp: Codable, Sendable { var mtime: Double; var size: Int; var hash: String }
+struct IndexStamp: Codable, Sendable, Equatable { var mtime: Double; var size: Int; var hash: String }
 struct IndexCacheEntry: Codable, Sendable { var used: Double; var symbols: PHPFileSymbols }
 struct IndexCacheFile: Codable { var version: Int; var entries: [String: IndexCacheEntry]; var stamps: [String: IndexStamp] }
 
@@ -43,7 +43,9 @@ public actor SymbolIndex {
     // derived (lazy)
     private var dirty = true
     private var orderedFiles: [(path: String, syms: PHPFileSymbols)] = []
-    private var refs: [Ref] = []
+    private var refs: [[Ref]] = []   // by file, as orderedFiles
+    private var slots: [String: Int] = [:]
+    private var changed: Set<String> = []
     private var typeMap: [String: [Ref]] = [:]
     private var funcMap: [String: [Ref]] = [:]
     private var memberMap: [String: [Ref]] = [:]
@@ -146,8 +148,12 @@ public actor SymbolIndex {
         newFiles.reserveCapacity(results.count)
         var parsed = 0, reused = 0
         usedHashes = []
+        // Entries not used for 30 days are dropped, so the dates only need writing now and then.
+        let recently = Date().timeIntervalSince1970 - 3 * 86400
+        var worthSaving = false
         for r in results {
             newFiles[r.path] = FileEntry(hash: r.stamp.hash, symbols: r.symbols)
+            if r.parsed || stamps[r.path] != r.stamp || (cacheEntries[r.stamp.hash]?.used ?? 0) < recently { worthSaving = true }
             stamps[r.path] = r.stamp
             usedHashes.insert(r.stamp.hash)
             if r.parsed { parsed += 1; cacheEntries[r.stamp.hash] = IndexCacheEntry(used: Date().timeIntervalSince1970, symbols: r.symbols) }
@@ -157,7 +163,7 @@ public actor SymbolIndex {
         dirty = true
         lastBuildStats = (parsed, reused)
         progress?(total, total)
-        saveCache()
+        if worthSaving { saveCache() }
     }
 
     private static func scan(paths: [String], cache: [String: IndexCacheEntry], stamps: [String: IndexStamp],
@@ -209,31 +215,92 @@ public actor SymbolIndex {
     public func update(path: String, text: String) async {
         let data = Data(text.utf8)
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        if files[path]?.hash == hash { return }   // a save and its file event bring the same text twice
         let syms = PHPSymbolExtractor.extract(source: text, path: path)
         files[path] = FileEntry(hash: hash, symbols: syms)
-        dirty = true
+        changed.insert(path)
+    }
+
+    /// Reads again files that changed on disk, and drops the ones that are gone.
+    public func refresh(paths: [String]) async {
+        for path in paths {
+            if let data = FileManager.default.contents(atPath: path) {
+                guard data.count < 5_000_000 else { continue }
+                await update(path: path, text: String(decoding: data, as: UTF8.self))
+            } else {
+                await remove(path: path)
+            }
+        }
     }
 
     public func remove(path: String) async {
-        if files.removeValue(forKey: path) != nil { dirty = true }
+        if files.removeValue(forKey: path) != nil { changed.insert(path) }
     }
 
     // MARK: Derived structures
 
+    /// Brings the lookups up to date: all of them after a build, else only the files that changed since.
     private func rebuildIfNeeded() {
-        guard dirty else { return }
-        dirty = false
-        orderedFiles = files.map { ($0.key, $0.value.symbols) }.sorted { $0.0 < $1.0 }
-        refs = []; typeMap = [:]; funcMap = [:]; memberMap = [:]
-        for (fi, f) in orderedFiles.enumerated() {
-            for (si, s) in f.syms.symbols.enumerated() {
-                let r = Ref(file: Int32(fi), sym: Int32(si), lname: Array(s.name.lowercased().utf8))
-                refs.append(r)
-                if let c = s.container { memberMap[c.lowercased(), default: []].append(r) }
-                else if s.kind.isPHPType { typeMap[s.qualifiedName.lowercased(), default: []].append(r) }
-                else if s.kind == .function { funcMap[s.qualifiedName.lowercased(), default: []].append(r) }
+        if dirty {
+            dirty = false
+            changed = []
+            slots = [:]; orderedFiles = []; refs = []; typeMap = [:]; funcMap = [:]; memberMap = [:]
+            for path in files.keys.sorted() { add(path) }
+            return
+        }
+        guard !changed.isEmpty else { return }
+        var keys = Set<MapKey>()
+        for path in changed.sorted() {
+            keys.formUnion(remove(slotOf: path))
+            if files[path] != nil { keys.formUnion(add(path)) }
+        }
+        changed = []
+        // As after a build: the declarations of one name go by their file's path.
+        for key in keys {
+            update(key) { list in
+                guard list.count > 1 else { return }
+                list.sort { a, b in a.file == b.file ? a.sym < b.sym : orderedFiles[Int(a.file)].path < orderedFiles[Int(b.file)].path }
             }
         }
+    }
+
+    private enum MapKey: Hashable { case type(String), function(String), member(String) }
+
+    private static func key(_ s: PHPSymbolRecord) -> MapKey? {
+        if let c = s.container { return .member(c.lowercased()) }
+        if s.kind.isPHPType { return .type(s.qualifiedName.lowercased()) }
+        return s.kind == .function ? .function(s.qualifiedName.lowercased()) : nil
+    }
+
+    private func update(_ key: MapKey, _ change: (inout [Ref]) -> Void) {
+        switch key {
+        case .type(let k): change(&typeMap[k, default: []]); if typeMap[k]?.isEmpty == true { typeMap[k] = nil }
+        case .function(let k): change(&funcMap[k, default: []]); if funcMap[k]?.isEmpty == true { funcMap[k] = nil }
+        case .member(let k): change(&memberMap[k, default: []]); if memberMap[k]?.isEmpty == true { memberMap[k] = nil }
+        }
+    }
+
+    @discardableResult private func add(_ path: String) -> Set<MapKey> {
+        guard let syms = files[path]?.symbols else { return [] }
+        let slot = slots[path] ?? orderedFiles.count
+        if slot == orderedFiles.count { orderedFiles.append((path, syms)); refs.append([]) } else { orderedFiles[slot].syms = syms }
+        slots[path] = slot
+        var keys = Set<MapKey>()
+        refs[slot] = syms.symbols.enumerated().map { si, s in
+            let r = Ref(file: Int32(slot), sym: Int32(si), lname: Array(s.name.lowercased().utf8))
+            if let key = Self.key(s) { keys.insert(key); update(key) { $0.append(r) } }
+            return r
+        }
+        return keys
+    }
+
+    /// Takes the file's symbols out of the lookups. Its slot stays, empty, for when the file comes back.
+    private func remove(slotOf path: String) -> Set<MapKey> {
+        guard let slot = slots[path] else { return [] }
+        let keys = Set(orderedFiles[slot].syms.symbols.compactMap(Self.key))
+        for key in keys { update(key) { $0.removeAll { $0.file == Int32(slot) } } }
+        refs[slot] = []
+        return keys
     }
 
     private func record(_ r: Ref) -> PHPSymbolRecord { orderedFiles[Int(r.file)].syms.symbols[Int(r.sym)] }
@@ -409,7 +476,8 @@ public actor SymbolIndex {
             var fq = trimmed.lowercased()
             if fq.hasPrefix("\\") { fq.removeFirst() }
             let q = Array(fq.utf8)
-            for ref in refs {
+            for (n, ref) in refs.joined().enumerated() {
+                if n % 8192 == 0, Task.isCancelled { return [] }   // the next keystroke is already waiting
                 let rec = record(ref)
                 if rec.container != nil { continue }
                 if let kinds, !kinds.contains(rec.kind) { continue }
@@ -429,7 +497,8 @@ public actor SymbolIndex {
             }
         } else {
             let q = Array(trimmed.lowercased().utf8)
-            for ref in refs {
+            for (n, ref) in refs.joined().enumerated() {
+                if n % 8192 == 0, Task.isCancelled { return [] }   // the next keystroke is already waiting
                 let rec = record(ref)
                 if let kinds, !kinds.contains(rec.kind) { continue }
                 let t = Self.tier(q: q, lname: ref.lname, original: { rec.name })
@@ -543,7 +612,7 @@ public actor SymbolIndex {
             // best effort: unique-ish method / property by name anywhere
             let target = word.lowercased()
             var out: [SourceLocation] = []
-            for ref in refs where String(decoding: ref.lname, as: UTF8.self) == target {
+            for ref in refs.joined() where String(decoding: ref.lname, as: UTF8.self) == target {
                 let rec = record(ref)
                 if rec.kind == .method || rec.kind == .property { out.append(info(ref).location) }
                 if out.count >= 20 { break }

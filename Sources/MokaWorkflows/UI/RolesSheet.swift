@@ -3,11 +3,11 @@ import MokaCodeReview
 import MokaCore
 
 /// The roles steps can use: the list (name, id, scope) on the left, the selected role on the right. Built-in roles are
-/// read-only, with "Customize for project" (a project copy with the same id, which then applies). Project and user roles
+/// read-only, with "Customize for Project" (a project copy with the same id, which then applies). Project and user roles
 /// are edited in place: name, access, instructions, profile and model. As in the recipe inspector, single-line fields
 /// commit when their editing ends, the instructions after a pause in typing and when they lose the focus (or the sheet
 /// closes), popups at once; every commit writes the role's file (`WorkflowLibrary.saveRole`). A role that shadows one
-/// of the same id offers "Revert to built-in" (or to the user role), any other one Delete, both after asking. New role
+/// of the same id offers "Revert to Built-in" (or to the user role), any other one Delete, both after asking. New role
 /// asks for the id first; it is fixed once the role exists. When the project's Workflows settings pick the agent for a
 /// role, a note says so: they apply over the role's own profile and model.
 @MainActor public final class RolesSheet: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
@@ -47,15 +47,15 @@ import MokaCore
     private let idLabel = lineLabel(font: RV.mono(UI.Font.body), color: RV.secondary)
     private let note = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.secondary)
     private let saveError = WrapLabel("", font: RV.sans(UI.Font.body), color: RV.red)
-    private let customizeButton = WorkflowButton(title: "Customize for project", style: .secondary, size: .small, target: nil, action: nil)
-    private let revertButton = WorkflowButton(title: "Revert to built-in", style: .secondary, size: .small, target: nil, action: nil)
+    private let customizeButton = WorkflowButton(title: "Customize for Project", style: .secondary, size: .small, target: nil, action: nil)
+    private let revertButton = WorkflowButton(title: "Revert to Built-in", style: .secondary, size: .small, target: nil, action: nil)
     private let deleteButton = WorkflowButton(title: "Delete", style: .secondary, size: .small, target: nil, action: nil)
-    private let newButton = WorkflowButton(title: "+ New role", style: .secondary, size: .small, target: nil, action: nil)
+    private let newButton = WorkflowButton(title: "New Role", symbol: "plus", style: .secondary, size: .small, target: nil, action: nil)
     private let doneButton = WorkflowButton(title: "Done", style: .primary, target: nil, action: nil)
     private var doneTwin: RoastButtonTwin!
     private var createTwin: RoastButtonTwin!
     private var cancelTwin: RoastButtonTwin!
-    private let draftTitle = lineLabel("New role", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
+    private let draftTitle = lineLabel("New Role", font: RV.sans(UI.Font.title, .semibold), color: RV.text)
     private var observer: RoastAppearanceObserver?
     private let detail = NSStackView()
     private let draft = NSStackView()
@@ -195,7 +195,7 @@ import MokaCore
         let fallback = fallbackScope(id, below: scope)
         customizeButton.isHidden = scope != .builtIn
         revertButton.isHidden = scope == .builtIn || fallback == nil
-        revertButton.title = fallback == .user ? "Revert to user role" : "Revert to built-in"
+        revertButton.title = fallback == .user ? "Revert to User Role" : "Revert to Built-in"
         deleteButton.isHidden = scope == .builtIn || fallback != nil
     }
 
@@ -337,10 +337,10 @@ import MokaCore
         let alert = NSAlert()
         alert.messageText = message
         alert.informativeText = informative
-        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: button).hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         let finish: (NSApplication.ModalResponse) -> Void = { done($0 == .alertFirstButtonReturn) }
-        if let window = view.window { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
+        alert.beginInStyle(for: view.window, completion: finish)
     }
 
     // MARK: NSTableView
@@ -550,7 +550,7 @@ import MokaCore
             draftTitle,
             labeled("ID", idField),
             idError,
-            inspectorRow(createTwin.views + cancelTwin.views + [draftSpacer], flexible: [draftSpacer]),
+            inspectorRow([draftSpacer] + cancelTwin.views + createTwin.views, flexible: [draftSpacer]),
         ], spacing: 12)
         draft.setViews([draftFields], in: .top)
         draft.orientation = .vertical
@@ -563,20 +563,20 @@ import MokaCore
             root.addSubview(v)
         }
         NSLayoutConstraint.activate([
-            list.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
-            list.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            list.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
+            list.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
             list.widthAnchor.constraint(equalToConstant: 240),
             list.bottomAnchor.constraint(equalTo: bottom.topAnchor, constant: -12),
-            detail.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
+            detail.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
             detail.leadingAnchor.constraint(equalTo: list.trailingAnchor, constant: 20),
-            detail.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
+            detail.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
             detail.bottomAnchor.constraint(lessThanOrEqualTo: bottom.topAnchor, constant: -12),
             draft.topAnchor.constraint(equalTo: detail.topAnchor),
             draft.leadingAnchor.constraint(equalTo: detail.leadingAnchor),
             draft.trailingAnchor.constraint(equalTo: detail.trailingAnchor),
-            bottom.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            bottom.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            bottom.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14),
+            bottom.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+            bottom.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+            bottom.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -20),
         ])
     }
 }

@@ -4,7 +4,7 @@ import MokaCore
 
 /// The Workflows tool window: the sidebar (Runs above Recipes) and, for the selection, the run view or the recipe
 /// editor.
-@MainActor public final class WorkflowsPanel: ThemedView, NSSplitViewDelegate {
+@MainActor public final class WorkflowsPanel: ThemedView {
     /// Asks before a recipe file is deleted: message, informative text, the button that confirms, and the answer.
     typealias Confirm = (_ message: String, _ informative: String, _ button: String, _ done: @escaping (Bool) -> Void) -> Void
     /// Shows why a recipe could not be deleted: the title and the message.
@@ -44,33 +44,27 @@ import MokaCore
     private let library: WorkflowLibrary
     /// For the run view's Files tab.
     private let git: WorkflowGit
-    let sidebar = WorkflowSidebar()
-    private let split = ThemedSplitView()
-    /// The sidebar's width as the user last dragged it, kept across launches.
-    nonisolated private static let sidebarWidthKey = "MokaWorkflowsSidebarWidth"
+    let sidebar: WorkflowSidebar
+    /// The sidebar beside the detail, at the width the user leaves it.
+    let split: PaneSplitView
     /// The sidebar's width before the user drags it (Folio II).
     static let initialSidebarWidth: CGFloat = 212
-    private var sidebarWidth: CGFloat = {
-        let saved = UserDefaults.standard.double(forKey: WorkflowsPanel.sidebarWidthKey)
-        return saved >= 200 ? saved : WorkflowsPanel.initialSidebarWidth
-    }()
     private let right = ThemedView()
-    /// Holds the sidebar at the user's width. It follows every drag of the divider: a fixed constant here pinned the
-    /// sidebar at one width, so drags snapped back and any relayout of the detail (opening Transcript) jumped it again.
-    private lazy var sidebarWidthConstraint = sidebar.widthAnchor.constraint(equalToConstant: sidebarWidth)
-        .withPriority(.init(400))
+    private let defaults: UserDefaults
     /// The selected run's view.
     private(set) var runView: RunView?
     /// The selected recipe's editor.
     private(set) var editor: RecipeEditorView?
-    private let placeholder = WrapLabel("Select a run, or launch a recipe with ▶.", font: WF.text(14),
-                                        color: RV.secondary)
+    private let placeholder = EmptyState(symbol: "recipes", title: "Select a run, or launch a recipe")
     private var selection: Selection?
     private var observerToken: ObserverToken?
     /// The open "Run Recipe…" chooser, until a recipe is chosen.
     private(set) var recipeChooser: RecipeChooser?
 
-    public init(runner: WorkflowRunner, library: WorkflowLibrary, git: WorkflowGit) {
+    public init(runner: WorkflowRunner, library: WorkflowLibrary, git: WorkflowGit, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        sidebar = WorkflowSidebar(defaults: defaults)
+        split = PaneSplitView(sideBySide: true, position: .first(Self.initialSidebarWidth), defaults: defaults)
         self.runner = runner
         self.library = library
         self.git = git
@@ -103,20 +97,15 @@ import MokaCore
     public func applyIslands(radius: CGFloat, gap: CGFloat?) {
         sidebar.cornerRadius = radius
         right.cornerRadius = radius
-        split.islandGap = gap
+        split.gap = gap
     }
 
     public var isSidebarHidden: Bool {
         get { sidebar.isHidden }
         set {
             guard newValue != sidebar.isHidden else { return }
-            if newValue { sidebarWidth = sidebar.frame.width }
             sidebar.isHidden = newValue
-            split.adjustSubviews()
-            if !newValue, sidebarWidth >= 200 {
-                sidebarWidthConstraint.constant = sidebarWidth
-                split.setPosition(sidebarWidth, ofDividerAt: 0)
-            }
+            split.panesChanged()
         }
     }
 
@@ -214,7 +203,7 @@ import MokaCore
 
     private func makeEditor(_ entry: RecipeEntry) -> RecipeEditorView {
         let library = library
-        let view = RecipeEditorView(entry: entry, library: library, roles: { library.roles }, agents: agents)
+        let view = RecipeEditorView(entry: entry, library: library, roles: { library.roles }, agents: agents, defaults: defaults)
         view.onRun = { [weak self] in self?.onLaunch?($0) }
         view.onOpenJSON = { [weak self] in self?.onOpenJSON?($0) }
         view.onEditRoles = { [weak self] in self?.onEditRoles?() }
@@ -232,7 +221,7 @@ import MokaCore
     }
 
     private func makeRunView(_ id: UUID) -> RunView {
-        let view = RunView(runner: runner, runID: id, git: git)
+        let view = RunView(runner: runner, runID: id, git: git, defaults: defaults)
         view.onOpenSession = { [weak self] in self?.onOpenSession?($0) }
         view.onOpenFile = { [weak self] path, line in self?.onOpenFile?(path, line) }
         view.onFinish = { [weak self] in self?.onFinish?($0) }
@@ -266,7 +255,7 @@ import MokaCore
             let alert = NSAlert()
             alert.messageText = "Could not create the recipe"
             alert.informativeText = error.localizedDescription
-            if let window { alert.beginSheetModal(for: window, completionHandler: nil) } else { alert.runModal() }
+            alert.beginInStyle(for: window)
             return
         }
         library.reload()
@@ -300,17 +289,17 @@ import MokaCore
         let alert = NSAlert()
         alert.messageText = message
         alert.informativeText = informative
-        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: button).hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         let finish: (NSApplication.ModalResponse) -> Void = { done($0 == .alertFirstButtonReturn) }
-        if let window { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
+        alert.beginInStyle(for: window, completion: finish)
     }
 
     private func showError(_ title: String, _ message: String) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
-        if let window { alert.beginSheetModal(for: window, completionHandler: nil) } else { alert.runModal() }
+        alert.beginInStyle(for: window)
     }
 
     // MARK: Layout
@@ -334,67 +323,16 @@ import MokaCore
         sidebar.onDeleteRecipe = { [weak self] id in self?.deleteRecipe(id) }
 
         right.fill = { $0.editor }
-        placeholder.translatesAutoresizingMaskIntoConstraints = false
-        right.addSubview(placeholder)
-        placeholder.alignment = .center
-        NSLayoutConstraint.activate([
-            placeholder.centerYAnchor.constraint(equalTo: right.centerYAnchor),
-            placeholder.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 24),
-            placeholder.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -24),
-            right.widthAnchor.constraint(greaterThanOrEqualToConstant: 360),
-            sidebar.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
-        ])
+        placeholder.center(in: right, of: right)
 
-        split.isVertical = true
-        split.delegate = self
-        // The panes start at sizes their minimum widths fit in; at zero size the split's first layout breaks them.
-        split.frame = bounds
-        sidebar.frame = NSRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height)
-        right.frame = NSRect(x: sidebarWidth + 1, y: 0, width: bounds.width - sidebarWidth - 1, height: bounds.height)
+        split.minimums = (200, 360)
+        split.remember(as: "recipes.sidebar")
+        split.setPanes(sidebar, right)
         split.translatesAutoresizingMaskIntoConstraints = false
-        split.addArrangedSubview(sidebar)
-        split.addArrangedSubview(right)
-        split.setHoldingPriority(.init(260), forSubviewAt: 0)
-        split.setHoldingPriority(.init(240), forSubviewAt: 1)
         addSubview(split)
         NSLayoutConstraint.activate([
             split.leadingAnchor.constraint(equalTo: leadingAnchor), split.trailingAnchor.constraint(equalTo: trailingAnchor),
             split.topAnchor.constraint(equalTo: topAnchor), split.bottomAnchor.constraint(equalTo: bottomAnchor),
-            sidebarWidthConstraint,
         ])
-    }
-
-    /// The split resizes its panes in proportion when the panel's size changes; the sidebar keeps its width.
-    public override func layout() {
-        super.layout()
-        guard !sidebar.isHidden, sidebarWidth >= 200, split.bounds.width - sidebarWidth >= 360,
-              abs(sidebar.frame.width - sidebarWidth) > 0.5 else { return }
-        split.setPosition(sidebarWidth, ofDividerAt: 0)
-    }
-
-    // MARK: NSSplitViewDelegate
-
-    public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat,
-                          ofSubviewAt dividerIndex: Int) -> CGFloat {
-        min(proposedMaximumPosition, splitView.bounds.width - 360)
-    }
-
-    public func splitViewDidResizeSubviews(_ notification: Notification) {
-        // Only the user's drags: a narrow window or the detail's minimum widths also move the divider, and taking
-        // those would keep the sidebar narrow once there is room again.
-        let event = NSApp.currentEvent?.type
-        guard event == .leftMouseDragged || event == .leftMouseUp,
-              (notification.userInfo?["NSSplitViewDividerIndex"] as? Int) == 0 else { return }
-        rememberSidebarWidth()
-    }
-
-    /// Keeps the sidebar at its current width from now on (and on the next launch).
-    func rememberSidebarWidth() {
-        guard !sidebar.isHidden else { return }
-        let width = sidebar.frame.width
-        guard width >= 200 else { return }
-        sidebarWidth = width
-        sidebarWidthConstraint.constant = width
-        UserDefaults.standard.set(Double(width), forKey: Self.sidebarWidthKey)
     }
 }

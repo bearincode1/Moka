@@ -34,8 +34,9 @@ final class IconCatalogTests: XCTestCase {
         XCTAssertEqual(folio?.isTemplate, true)
     }
 
+    /// The kit's icons, and "compose", drawn in the same line for the pencil the kit has none of.
     func testEveryFolioIconFromTheKitIsBundled() {
-        let kit = ["agents", "arrow", "back", "bell", "both", "branch", "check", "close", "cup", "db", "doc", "done", "down",
+        let kit = ["agents", "arrow", "back", "bell", "both", "branch", "check", "close", "compose", "cup", "db", "doc", "done", "down",
                    "folder", "git", "live", "lock", "map", "more", "next", "open", "panel", "pause", "play", "plus", "pulse",
                    "recipes", "refresh", "right", "search", "settings", "steps", "tasks", "terminal"]
         XCTAssertEqual(FolioIcons.names, kit)
