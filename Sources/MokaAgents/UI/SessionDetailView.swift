@@ -452,7 +452,7 @@ import MokaTasks
             c.onAnswerQuestion = { [weak self] q, answers in self?.manager.answerQuestion(id, question: q, answers) }
             c.questionDraft = { [weak self] q in self?.manager.questionDraft(id, question: q) }
             // A workflow's step goes on through its run (Retry).
-            if rec?.status == .failed, rec?.origin != .workflow { c.limitReset = rec?.limitResetsAt }
+            if rec?.status == .failed, rec?.origin != .workflow { c.goesOnAt = rec?.limitResetsAt?.addingTimeInterval(manager.limitMargin) }
             c.onGoOnAfterLimit = { [weak self] in self?.manager.goOnAfterLimit(id) }
             c.onQuestionDraft = { [weak self] q, answers in self?.manager.setQuestionDraft(id, question: q, answers) }
         }

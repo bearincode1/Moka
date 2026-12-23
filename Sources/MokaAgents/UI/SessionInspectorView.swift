@@ -269,7 +269,8 @@ import MokaGitUI
         b.alignment = .left
         b.imagePosition = .imageLeading
         b.imageHugsTitle = true
-        b.image = FileIcons.icon(for: f.path, size: 14)
+        b.image = FileGlyph.open()
+        b.contentTintColor = style.chrome.secondaryText
         let kind: ChangedFile.Kind = switch f.status.first {
         case "A": .added
         case "D": .deleted
@@ -359,7 +360,8 @@ import MokaGitUI
         b.alignment = .left
         b.imagePosition = .imageLeading
         b.imageHugsTitle = true
-        b.image = FileIcons.icon(for: f.path, size: 14)
+        b.image = FileGlyph.open()
+        b.contentTintColor = style.chrome.secondaryText
         b.attributedTitle = FileChangeStyle.attributed(path: " " + (f.path as NSString).lastPathComponent, oldPath: nil, kind: f.change.kind,
                                                         font: UI.Font.ui(13))
         b.cell?.lineBreakMode = .byTruncatingMiddle

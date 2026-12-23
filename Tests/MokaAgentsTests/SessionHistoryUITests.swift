@@ -52,6 +52,7 @@ final class SessionHistoryUITests: SessionGitTestCase {
         try await waitFor("history files") { i.fileNames.sorted() == ["a.php", "b.txt"] }
         settle(i)
         let b = try XCTUnwrap(allViews(i).compactMap { $0 as? NSButton }.first { $0.title.contains("b.txt") })
+        XCTAssertEqual(b.image?.isTemplate, true, "Moka's own glyph, not the icon of the Mac's app for the type")
         b.performClick(nil)
         XCTAssertEqual(opened.map(\.path), ["b.txt"])
         XCTAssertFalse(texts(i).contains { $0.hasPrefix("Review ") || $0 == "Open Review" })

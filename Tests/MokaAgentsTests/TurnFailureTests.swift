@@ -140,7 +140,8 @@ final class TurnFailureTests: XCTestCase {
     // MARK: Usage limits
 
     func testAWorkflowStepWaitsForTheLimitToReset() async throws {
-        let m = try manager([["say": "Editing…", "error": limit(Date().addingTimeInterval(1.5))], ["say": "done"]])
+        // Far enough off that a busy Mac has the agent running before it.
+        let m = try manager([["say": "Editing…", "error": limit(Date().addingTimeInterval(6))], ["say": "done"]])
         let id = try await start(m, origin: .workflow)
         try await waitFor("the wait") { record(m, id)?.waitsUntil != nil }
         let waiting = try XCTUnwrap(record(m, id))

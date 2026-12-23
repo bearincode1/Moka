@@ -1,5 +1,4 @@
 import AppKit
-import UniformTypeIdentifiers
 import MokaCore
 
 struct TurnFile: Equatable {
@@ -8,19 +7,13 @@ struct TurnFile: Equatable {
     var removed: Int = 0
 }
 
-/// File-type icons for file lists (transcript cards, session tree), cached by extension.
-@MainActor enum FileIcons {
-    private static var cache: [String: NSImage] = [:]
-    static func icon(for path: String, size: CGFloat = 14) -> NSImage {
-        let ext = (path as NSString).pathExtension.lowercased()
-        let key = "\(ext)@\(size)"
-        if let i = cache[key] { return i }
-        let type = UTType(filenameExtension: ext) ?? .data
-        let img = (NSWorkspace.shared.icon(for: type).copy() as? NSImage) ?? NSImage()
-        img.size = NSSize(width: size, height: size)
-        cache[key] = img
-        return img
-    }
+/// The glyphs beside file names. Moka's own: the system's file-type icons are those of whichever app opens the type
+/// (PhpStorm for .php, say), though these files open in Moka.
+@MainActor enum FileGlyph {
+    /// A row that opens its file here when clicked.
+    static func open(size: CGFloat = 14) -> NSImage? { MokaCore.FolioIconButton.glyph("arrow.up.forward.square", size: size, label: "Open") }
+    /// A file that is only named.
+    static func file(size: CGFloat = 14) -> NSImage? { MokaCore.FolioIconButton.glyph("doc", size: size, label: "File") }
 }
 
 @MainActor final class TurnFileRow: ClickRow {}

@@ -835,7 +835,8 @@ import MokaGit
             button.isBordered = false
             button.alignment = .left
             button.imagePosition = .imageLeading
-            button.image = FileIcons.icon(for: file.path, size: 15)
+            button.image = FileGlyph.open(size: 15)
+            button.contentTintColor = TX.secondary
             button.imageHugsTitle = true
             button.font = UI.Font.ui(UI.Font.base)
             button.cell?.lineBreakMode = .byTruncatingMiddle

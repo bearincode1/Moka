@@ -51,8 +51,8 @@ import MokaGit
     var agentName: String? = nil
     /// When the session last did something: the latest turn's head says how long ago.
     var lastActivity: Date? = nil
-    /// When the usage limit that broke off the last turn resets, while the user can have the session go on then.
-    var limitReset: Date? = nil
+    /// When the session would go on after the usage limit that broke off its last turn, while the user can ask for it.
+    var goesOnAt: Date? = nil
     var onGoOnAfterLimit: () -> Void = {}
     /// The look in effect for the transcript's appearance; `TranscriptView` fills it in before configuring items.
     var style = TranscriptStyle.resolve(for: nil)
@@ -721,8 +721,8 @@ func stripCodeFences(_ text: String) -> String {
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
-    func configure(reset: Date, context: TranscriptContext) {
-        button.title = reset > Date() ? "Go On at " + reset.formatted(date: .omitted, time: .shortened) : "Go On"
+    func configure(at time: Date, context: TranscriptContext) {
+        button.title = time > Date() ? "Go On at " + time.formatted(date: .omitted, time: .shortened) : "Go On"
         onGoOn = context.onGoOnAfterLimit
     }
     @objc func tap() { onGoOn() }
@@ -958,9 +958,9 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
                                      apply: { ($0 as? TurnSummaryView)?.configure(files: files, context: ctx) }))
             }
         }
-        if let reset = ctx.limitReset {
-            entries.append(Entry(id: "limit", kind: "limit", fingerprint: reset.hashValue, make: { LimitResetView() },
-                                 apply: { ($0 as? LimitResetView)?.configure(reset: reset, context: ctx) }))
+        if let time = ctx.goesOnAt {
+            entries.append(Entry(id: "limit", kind: "limit", fingerprint: time.hashValue, make: { LimitResetView() },
+                                 apply: { ($0 as? LimitResetView)?.configure(at: time, context: ctx) }))
         }
         var desired: [NSView] = []
         var seen: Set<String> = []

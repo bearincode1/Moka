@@ -428,11 +428,15 @@ final class TranscriptRoastTests: XCTestCase {
                 func button(in v: NSView) -> LimitResetView? {
                     v as? LimitResetView ?? v.subviews.lazy.compactMap { button(in: $0) }.first
                 }
-                XCTAssertTrue(button(in: d.transcript)?.title.hasPrefix("Go On at ") == true)
+                let offered = button(in: d.transcript)?.title ?? ""
+                XCTAssertTrue(offered.hasPrefix("Go On at "))
                 ViewSnapshot.write(d, size: NSSize(width: 760, height: 500), dark: dark, name: "detail-limit-\(dark ? "dark" : "light")")
                 button(in: d.transcript)?.tap()
                 d.refresh(); settle(d)
-                XCTAssertEqual(managers.last?.sessions.first { $0.id == rec.id }?.status, .starting)
+                let waiting = managers.last?.sessions.first { $0.id == rec.id }
+                XCTAssertEqual(waiting?.status, .starting)
+                XCTAssertEqual(offered, "Go On at " + (waiting?.waitsUntil?.formatted(date: .omitted, time: .shortened) ?? "-"),
+                               "the button names the time the session then waits for")
                 XCTAssertNil(button(in: d.transcript))
                 ViewSnapshot.write(d, size: NSSize(width: 760, height: 500), dark: dark, name: "detail-waits-\(dark ? "dark" : "light")")
             }

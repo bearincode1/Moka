@@ -124,7 +124,8 @@ import MokaCore
         fill = { $0.selected }
         cornerRadius = UI.Radius.medium
         translatesAutoresizingMaskIntoConstraints = false
-        let icon = NSImageView(image: FileIcons.icon(for: name.components(separatedBy: ":").first ?? name, size: 12))
+        let icon = NSImageView(image: FileGlyph.file(size: 12) ?? NSImage())
+        icon.contentTintColor = TX.secondary
         let label = NSTextField(labelWithString: name)
         label.font = UI.Font.monoUI(11)
         label.lineBreakMode = .byTruncatingMiddle
