@@ -182,7 +182,7 @@ final class TranscriptRoastTests: XCTestCase {
     // MARK: Detail view
 
     private func detail(_ items: [TranscriptEvent] = [], status: SessionStatus = .working,
-                        limitResetsAt: Date? = nil) -> (SessionDetailView, AgentSessionRecord) {
+                        limitResetsAt: Date? = nil, undo: TurnUndo? = nil) -> (SessionDetailView, AgentSessionRecord) {
         let dir = NSTemporaryDirectory() + "roast-detail-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: dir + "/store", withIntermediateDirectories: true)
         tempDirs.append(dir)
@@ -194,6 +194,7 @@ final class TranscriptRoastTests: XCTestCase {
         let store = SessionStore(directory: URL(fileURLWithPath: dir + "/store"))
         store.save([rec])
         for e in items { store.appendTranscript(e.data(), session: rec.id) }
+        store.saveUndo(SavedUndo(last: undo), rec.id)
         let m = SessionManager(projectRoot: dir, store: store, settings: AppSettings(), projectSettings: ProjectSettings(),
                                profiles: AgentProfile.builtIns)
         managers.append(m)
@@ -441,6 +442,64 @@ final class TranscriptRoastTests: XCTestCase {
                 ViewSnapshot.write(d, size: NSSize(width: 760, height: 500), dark: dark, name: "detail-waits-\(dark ? "dark" : "light")")
             }
         }
+    }
+
+    // MARK: Undoing a turn
+
+    private func undo(message: Int, undone: Bool = false) -> TurnUndo {
+        let mark = FilesMark(tree: "t", head: "h", branch: "refs/heads/main")
+        return TurnUndo(message: message, before: mark, after: mark,
+                        files: [TurnFile(path: "app/Cart.php", added: 8, removed: 2), TurnFile(path: "composer.lock", added: 40, removed: 12)], undone: undone)
+    }
+
+    private func edit(_ path: String) -> TranscriptEvent {
+        .update(["sessionUpdate": "tool_call", "toolCallId": path, "title": "Edit \(path)", "kind": "edit", "status": "completed",
+                 "content": [["type": "diff", "path": path, "oldText": "a\n", "newText": "a\nb\n"]]])
+    }
+    private func say(_ text: String) -> TranscriptEvent {
+        .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": text]])
+    }
+    private func cards(_ d: SessionDetailView) -> [TurnSummaryView] {
+        func all(_ v: NSView) -> [TurnSummaryView] { (v as? TurnSummaryView).map { [$0] } ?? v.subviews.flatMap(all) }
+        return all(d.transcript)
+    }
+
+    /// The button stands on the turn it undoes, which need not be the last: an answer after it changed no file.
+    func testTheTurnThatCanBeUndoneOffersIt() {
+        let events: [TranscriptEvent] = [.user(text: "one", attachments: []), edit("a.php"), say("Done."),
+                                         .user(text: "two", attachments: []), edit("app/Cart.php"), say("The cart is ready."),
+                                         .user(text: "why?", attachments: []), say("Because.")]
+        for dark in [true, false] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let (d, _) = detail(events, status: .doneUnreviewed, undo: undo(message: 2))
+                settle(d)
+                XCTAssertEqual(cards(d).map(\.undoTitle), [nil, "Undo Turn"])
+                XCTAssertEqual(cards(d)[0].reviewButtonForTesting.frame.width, cards(d)[0].frame.width, "Review Changes fills the row")
+                XCTAssertTrue(d.moreMenuTitlesForTesting.contains("Undo Last Turn"))
+                ViewSnapshot.write(d, size: NSSize(width: 760, height: 620), dark: dark, name: "detail-undo-\(dark ? "dark" : "light")")
+
+                let (redo, _) = detail(events + [.note(text: "Turn undone. 2 files are as they were before it.")], status: .idle,
+                                       undo: undo(message: 2, undone: true))
+                settle(redo)
+                XCTAssertEqual(cards(redo).map(\.undoTitle), [nil, "Redo Turn"])
+                XCTAssertTrue(cards(redo)[1].reviewButtonForTesting.isHidden, "nothing of it is left to review")
+                XCTAssertTrue(redo.moreMenuTitlesForTesting.contains("Redo Last Turn"))
+                ViewSnapshot.write(redo, size: NSSize(width: 760, height: 660), dark: dark, name: "detail-redo-\(dark ? "dark" : "light")")
+            }
+        }
+    }
+
+    /// A turn that changed files with commands only has no edits in its transcript: the files come from the undo.
+    func testATurnWithoutEditsInItsTranscriptGetsItsFiles() {
+        let events: [TranscriptEvent] = [.user(text: "update the packages", attachments: []), say("Updated.")]
+        let (d, _) = detail(events, status: .doneUnreviewed, undo: undo(message: 1))
+        settle(d)
+        XCTAssertEqual(cards(d).map(\.titleText), ["2 files changed"])
+        XCTAssertEqual(cards(d).first?.undoTitle, "Undo Turn")
+        let (working, _) = detail(events, status: .doneUnreviewed, undo: undo(message: 1))
+        managers.last?.setStatusForTesting(managers.last!.sessions[0].id, .working)
+        working.refresh(); settle(working)
+        XCTAssertEqual(cards(working).count, 0, "not while the agent works")
     }
 
     // MARK: Snapshots

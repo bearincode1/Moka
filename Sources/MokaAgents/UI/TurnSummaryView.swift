@@ -1,7 +1,7 @@
 import AppKit
 import MokaCore
 
-struct TurnFile: Equatable {
+struct TurnFile: Codable, Equatable, Sendable {
     var path: String
     var added: Int
     var removed: Int = 0
@@ -19,17 +19,22 @@ struct TurnFile: Equatable {
 @MainActor final class TurnFileRow: ClickRow {}
 
 /// The files the agent edited during a turn, between hairlines: each name with its `+n` in meadow and `−n` in poppy,
-/// collapsed after four, and a full-width "Review changes ›" that opens the review.
+/// collapsed after four, and a full-width "Review changes ›" that opens the review. The last turn that changed files has
+/// Undo Turn beside it or, once undone, Redo Turn alone.
 @MainActor final class TurnSummaryView: NSView {
     static let collapsedCount = 4
     static let rowHeight: CGFloat = 30
     private let allChanges = FolioButton(.secondary, title: "Review Changes", chevron: true)
+    private let undoButton = FolioButton(.secondary, title: "Undo Turn")
+    /// Keeps Redo Turn at its own width when it is alone.
+    private let filler = NSView()
     private let list = NSStackView()
     private let more = NSButton(title: "", target: nil, action: nil)
     private let topRule = HairlineView()
     private let bottomRule = HairlineView()
     private var expanded = false
     private var files: [TurnFile] = []
+    private var undo: TurnUndo?
     private var ctx: TranscriptContext?
 
     init() {
@@ -41,19 +46,22 @@ struct TurnFile: Equatable {
         list.orientation = .vertical; list.alignment = .leading; list.spacing = 0
         more.isBordered = false
         more.target = self; more.action = #selector(toggle)
-        let stack = NSStackView(views: [topRule, list, more, allChanges, bottomRule])
+        undoButton.target = self; undoButton.action = #selector(undoTapped)
+        let actions = NSStackView(views: [allChanges, undoButton, filler])
+        actions.spacing = 8
+        let stack = NSStackView(views: [topRule, list, more, actions, bottomRule])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 0
         stack.setCustomSpacing(6, after: topRule)
         stack.setCustomSpacing(8, after: list)
         stack.setCustomSpacing(8, after: more)
-        stack.setCustomSpacing(14, after: allChanges)
+        stack.setCustomSpacing(14, after: actions)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        for v in [topRule, list, allChanges, bottomRule] as [NSView] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        for v in [topRule, list, actions, bottomRule] as [NSView] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
@@ -64,9 +72,12 @@ struct TurnFile: Equatable {
     var showMoreTitle: String? { more.isHidden ? nil : more.title }
     var reviewButtonForTesting: FolioButton { allChanges }
     func toggleForTesting() { toggle() }
+    var undoTitle: String? { undoButton.isHidden ? nil : undoButton.title }
+    func undoForTesting() { undoTapped() }
 
-    func configure(files: [TurnFile], context: TranscriptContext) {
-        self.files = files; ctx = context
+    /// `undo`: set on the turn that can be undone or redone.
+    func configure(files: [TurnFile], undo: TurnUndo? = nil, context: TranscriptContext) {
+        self.files = files; self.undo = undo; ctx = context
         render()
     }
 
@@ -108,7 +119,16 @@ struct TurnFile: Equatable {
             list.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
         }
-        allChanges.isHidden = context.worktreeRemoved && context.onOpenHistoryFile == nil
+        allChanges.isHidden = undo?.undone == true || (context.worktreeRemoved && context.onOpenHistoryFile == nil)
+        filler.isHidden = !allChanges.isHidden
+        list.alphaValue = undo?.undone == true ? 0.6 : 1
+        undoButton.isHidden = undo == nil
+        if let undo {
+            undoButton.title = undo.undone ? "Redo Turn" : "Undo Turn"
+            let n = undo.files.count
+            undoButton.toolTip = (n == 1 ? "Puts 1 file back as it was " : "Puts \(n) files back as they were ")
+                + (undo.undone ? "after this turn" : "before this turn. Files that Git ignores stay as they are.")
+        }
         more.isHidden = files.count <= Self.collapsedCount
         more.attributedTitle = NSAttributedString(string: expanded ? "Show less" : "Show \(files.count - Self.collapsedCount) more",
                                                   attributes: [.font: UI.Font.ui(12.5), .foregroundColor: c.secondaryText])
@@ -129,4 +149,5 @@ struct TurnFile: Equatable {
 
     @objc private func toggle() { expanded.toggle(); render() }
     @objc private func openReview() { ctx?.onReview() }
+    @objc private func undoTapped() { ctx?.onUndo() }
 }

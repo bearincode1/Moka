@@ -121,6 +121,27 @@ public final class SessionStore {
         try? fm.removeItem(at: reviewURL(id))
     }
 
+    /// Where the files of a session's last turns are stored, a folder a turn (`TurnUndo`).
+    func undoFolder(_ id: UUID) -> URL { transcriptURL(id).deletingLastPathComponent().appendingPathComponent("undo") }
+
+    func undo(_ id: UUID) -> SavedUndo {
+        guard let data = try? Data(contentsOf: undoFolder(id).appendingPathComponent("undo.json")) else { return SavedUndo() }
+        return (try? JSONDecoder().decode(SavedUndo.self, from: data)) ?? SavedUndo()
+    }
+
+    /// Saves which turns can be undone and removes the files of the others.
+    func saveUndo(_ undo: SavedUndo, _ id: UUID) {
+        let folder = undoFolder(id), kept = Set([undo.last, undo.running].compactMap { $0?.id.uuidString })
+        guard !kept.isEmpty else { try? fm.removeItem(at: folder); return }
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try JSONEncoder().encode(undo).write(to: folder.appendingPathComponent("undo.json"), options: .atomic)
+        } catch { log.error("Failed to save undo.json: \(error.localizedDescription)") }
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where UUID(uuidString: name) != nil && !kept.contains(name) {
+            try? fm.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
     public func delete(session: UUID) {
         lock.lock(); defer { lock.unlock() }
         try? transcriptHandles.removeValue(forKey: session)?.close()

@@ -455,6 +455,11 @@ import MokaTasks
             if rec?.status == .failed, rec?.origin != .workflow { c.goesOnAt = rec?.limitResetsAt?.addingTimeInterval(manager.limitMargin) }
             c.onGoOnAfterLimit = { [weak self] in self?.manager.goOnAfterLimit(id) }
             c.onQuestionDraft = { [weak self] q, answers in self?.manager.setQuestionDraft(id, question: q, answers) }
+            if let undo = manager.turnUndo(id) {
+                let messages = manager.transcript(id).items.reduce(0) { if case .user = $1 { return $0 + 1 } else { return $0 } }
+                c.undo = (undo, max(0, messages - undo.message))
+            }
+            c.onUndo = { [weak self] in self?.undoTurn() }
         }
         c.worktreeRemoved = removed
         c.agentName = rec.map(agentName)
@@ -659,6 +664,9 @@ import MokaTasks
         if narrowHeader, rec.conversationOnly != true {
             add(reviewButton.title.replacingOccurrences(of: "  ", with: " "), "plus.forwardslash.minus", #selector(review))
         }
+        if let undo = manager.turnUndo(rec.id) {
+            add(undo.undone ? "Redo Last Turn" : "Undo Last Turn", undo.undone ? "arrow.uturn.forward" : "arrow.uturn.backward", #selector(undoTurn))
+        }
         menu.addItem(.separator())
         let worktree = worktreeSwitch(rec)
         add(worktree.title, worktree.symbol, #selector(openWorktree), enabled: worktree.isEnabled && onOpenWorktree != nil)
@@ -677,6 +685,30 @@ import MokaTasks
         guard !suppressMenuPopUp else { return }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 4), in: moreButton)
     }
+    /// Undoes the last turn that changed files or, when that is done, redoes it.
+    @objc private func undoTurn() {
+        guard undoing == nil, let id = sessionID, let undo = manager.turnUndo(id), let rec = record else { return }
+        undoing = Task { [weak self] in
+            guard let self else { return }
+            defer { self.undoing = nil }
+            do {
+                let plan = try await self.manager.planUndo(id)
+                var overwriting: Set<String> = []
+                if let question = UndoQuestion(undone: undo.undone, inPlace: self.manager.isInPlace(rec), files: plan.files.count,
+                                               changedSince: plan.changedSince, left: plan.left, commits: plan.commits) {
+                    guard let answer = await question.ask(on: self.window) else { return }
+                    if answer == .all { overwriting = Set(plan.changedSince) }
+                }
+                try await self.manager.undoTurn(id, overwriting: overwriting)
+            } catch {
+                let a = NSAlert()
+                a.messageText = undo.undone ? "The turn was not redone" : "The turn was not undone"
+                a.informativeText = error.localizedDescription
+                a.beginInStyle(for: self.window)
+            }
+        }
+    }
+    private var undoing: Task<Void, Never>?
     @objc private func openTerminal() { if let id = sessionID { onOpenTerminal?(id) } }
     @objc private func renameTapped() { if let id = sessionID { onRename?(id) } }
     @objc private func deleteTapped() { if let id = sessionID { onDelete?(id) } }

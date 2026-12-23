@@ -54,6 +54,9 @@ import MokaGit
     /// When the session would go on after the usage limit that broke off its last turn, while the user can ask for it.
     var goesOnAt: Date? = nil
     var onGoOnAfterLimit: () -> Void = {}
+    /// The turn that can be undone or redone, and how many of the user's messages came after it.
+    var undo: (turn: TurnUndo, later: Int)? = nil
+    var onUndo: () -> Void = {}
     /// The look in effect for the transcript's appearance; `TranscriptView` fills it in before configuring items.
     var style = TranscriptStyle.resolve(for: nil)
 }
@@ -938,7 +941,9 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         ctx.style = style
         if let f = style.attributes(for: .prose)[.font] as? NSFont { ctx.font = f }
         var entries: [Entry] = []
-        let turns = turnFiles(items, running: running)
+        var turns = turnFiles(items, running: running)
+        let undoAt = ctx.undo.flatMap { Self.turnEnd(items, later: $0.later) }
+        if let undoAt, let undo = ctx.undo, turns[undoAt] == nil { turns[undoAt] = undo.turn.files }
         let heads = Self.turnHeads(items)
         let lastHead = heads.max()
         for (index, item) in items.enumerated() {
@@ -953,9 +958,11 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
             entries.append(Entry(id: id, kind: Self.kind(item), fingerprint: Self.fingerprint(item, queued: ctx.queuedUserIDs.contains(id)),
                                  make: { Self.makeView(item) }, apply: { ($0 as? TranscriptItemView)?.configure(item, context: ctx) }))
             if let files = turns[index] {
+                let undo = index == undoAt ? ctx.undo?.turn : nil
                 var h = Hasher(); for f in files { h.combine(f.path); h.combine(f.added); h.combine(f.removed) }
+                h.combine(undo?.undone); h.combine(undo?.files.count)
                 entries.append(Entry(id: "turn-" + id, kind: "turn", fingerprint: h.finalize(), make: { TurnSummaryView() },
-                                     apply: { ($0 as? TurnSummaryView)?.configure(files: files, context: ctx) }))
+                                     apply: { ($0 as? TurnSummaryView)?.configure(files: files, undo: undo, context: ctx) }))
             }
         }
         if let time = ctx.goesOnAt {
@@ -1009,6 +1016,14 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
 
     static let activityKinds: Set<String> = ["tool", "thought", "instructions"]
     /// The gap between two entries: tight between activity lines and under a turn's head, 14 before its prose.
+    /// The last item of the turn that `later` of the user's messages follow; nil when it is not shown.
+    static func turnEnd(_ items: [TranscriptItem], later: Int) -> Int? {
+        guard later > 0 else { return items.indices.last }
+        let messages = items.indices.filter { if case .user = items[$0] { return true } else { return false } }
+        guard messages.count >= later, messages[messages.count - later] > 0 else { return nil }
+        return messages[messages.count - later] - 1
+    }
+
     static func spacing(after a: String, before b: String) -> CGFloat {
         if a == "head" { return activityKinds.contains(b) ? 10 : 8 }
         if activityKinds.contains(a) && activityKinds.contains(b) { return 12 }

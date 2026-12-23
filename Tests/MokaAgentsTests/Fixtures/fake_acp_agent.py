@@ -3,6 +3,7 @@
 Scenarios: basic, permission, escape, crash, silent, flood, load, usage."""
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -266,7 +267,7 @@ def prompt_usage(rid):
 def prompt_script(rid, msg):
     """Answers each prompt with the next step of the JSON list in argv[2] (kept across processes in <argv[2]>.n), and
     logs what it was sent to <argv[2]>.log, one JSON line a prompt. A step: {"say": text, "error": {...}} or
-    {"say": text, "usage": {...}, "stop": reason}."""
+    {"say": text, "usage": {...}, "stop": reason}, either with "sh": a command to run in the session's folder first."""
     path = sys.argv[2]
     n = int(open(path + ".n").read()) if os.path.exists(path + ".n") else 0
     with open(path + ".n", "w") as f:
@@ -275,6 +276,8 @@ def prompt_script(rid, msg):
         f.write(json.dumps("\n".join(b.get("text", "") for b in msg["params"]["prompt"])) + "\n")
     steps = json.load(open(path))
     step = steps[min(n, len(steps) - 1)]
+    if "sh" in step:
+        subprocess.run(step["sh"], shell=True, cwd=cwd, stdout=subprocess.DEVNULL, check=True)
     if "say" in step:
         chunk(step["say"])
     if "error" in step:
@@ -334,6 +337,7 @@ def main():
                     f.write(json.dumps("set %s %s" % (msg["params"]["configId"], msg["params"]["value"])) + "\n")
             respond(rid, {})
         elif method == "session/load" and scenario == "script":
+            cwd = (msg.get("params") or {}).get("cwd", cwd)
             respond(rid, {"configOptions": [
                 {"id": "model", "category": "model", "name": "Model", "currentValue": "model-b",
                  "options": [{"value": "model-a", "name": "Model A"}, {"value": "model-b", "name": "Model B"}]}]})

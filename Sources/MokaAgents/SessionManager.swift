@@ -87,6 +87,12 @@ public final class SessionManager {
         var review = FileReview()
         var reviewRevision = 0
         var turnStart: [String: String]?
+        /// The last turn that changed files, and the one that runs.
+        var undo = SavedUndo()
+        /// Files are being put back: no turn starts meanwhile.
+        var undoing = false
+        /// Looks at what a turn did that Moka's quitting cut off.
+        var settling: Task<Void, Never>?
         var transcript = Transcript()
         var transcriptLoaded = false
         /// The running turn carries the project instructions and has not delivered them yet.
@@ -154,6 +160,7 @@ public final class SessionManager {
         for i in loaded.indices {
             let rt = Runtime()
             rt.review = loaded[i].worktreeRemoved ? FileReview() : store.review(loaded[i].id)
+            rt.undo = loaded[i].worktreeRemoved ? SavedUndo() : store.undo(loaded[i].id)
             rt.usage = TokenUsageTracker(snapshot: loaded[i].reportedTokens, total: loaded[i].tokenUsage ?? TokenUsage())
             if loaded[i].waitsUntil != nil { loaded[i].waitsUntil = nil; repaired = true }
             if loaded[i].status == .idle, !rt.review.pending.isEmpty { loaded[i].status = .doneUnreviewed; repaired = true }
@@ -172,6 +179,9 @@ public final class SessionManager {
         }
         sessions = loaded
         if repaired { store.save(sessions) }
+        for (id, rt) in runtimes where rt.undo.running != nil {
+            rt.settling = Task { [weak self] in await self?.closeUndo(id, rt) }
+        }
     }
 
     // MARK: Queries
@@ -685,8 +695,8 @@ public final class SessionManager {
         let limit = max(1, settings.maxConcurrentAgents)
         // Connecting (resume) jobs hold a slot too: each one starts an agent process.
         func occupied() -> Int { sessions.filter { isBusy($0.status) || runtimes[$0.id]?.turnActive == true }.count }
-        while !waiting.isEmpty, occupied() < limit {
-            let id = waiting.removeFirst()
+        while let next = waiting.firstIndex(where: { runtimes[$0]?.undoing != true }), occupied() < limit {
+            let id = waiting.remove(at: next)
             guard let rt = runtimes[id], !rt.turnActive, !rt.queued.isEmpty else { continue }
             launchTurn(id, rt)
         }
@@ -746,8 +756,11 @@ public final class SessionManager {
         func keepInstructions() { if rt.instructionsInFlight { rt.instructionsInFlight = false; restoreInstructions(id) } }
         defer { keepInstructions() }
         var summary: String?
+        var news: String?
+        var toldNews = false
         var failure: AgentFailure?
         var retries = 0
+        let goesOn = turn.isGoOn
         while true {
             do {
                 if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
@@ -756,8 +769,11 @@ public final class SessionManager {
                 if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
                 if let s = rt.summaryForNextPrompt { summary = s; rt.summaryForNextPrompt = nil }
                 if rt.turnStart == nil {
+                    async let opened: Void = openUndo(id, rt, goesOn: goesOn)
                     await refreshReview(id)
+                    await opened
                     rt.turnStart = rt.review.pending.mapValues(\.version)
+                    news = rt.undo.last?.news
                 }
                 guard !isShutDown else { return }
                 if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
@@ -766,8 +782,9 @@ public final class SessionManager {
                 if let failure, hasWork(id) {
                     blocks = [.text([summary, Self.goOn(after: failure)].compactMap { $0 }.joined(separator: "\n\n"))]
                 } else {
-                    blocks = [.text([turn.instructions, summary, turn.text].compactMap { $0 }.joined(separator: "\n\n"))] + turn.attachments
+                    blocks = [.text([turn.instructions, summary, news, turn.text].compactMap { $0 }.joined(separator: "\n\n"))] + turn.attachments
                 }
+                if news != nil, !toldNews { rt.undo.last?.toldUndone.toggle(); toldNews = true }
                 let reason = try await client.prompt(blocks)
                 guard !isShutDown else { return }
                 await finishTurn(id, rt, reason)
@@ -789,7 +806,10 @@ public final class SessionManager {
                     return
                 }
                 keepInstructions()
-                if let summary, !hasWork(id) { rt.summaryForNextPrompt = summary } // the agent never took it in
+                if !hasWork(id) {   // the agent never took it in
+                    if let summary { rt.summaryForNextPrompt = summary }
+                    if toldNews { rt.undo.last?.toldUndone.toggle() }
+                }
                 if f.kind == .usageLimit, await breakOff(id, rt, f, turn: turn) { return }
                 await failTurn(id, rt, f)
                 return
@@ -837,8 +857,112 @@ public final class SessionManager {
             if status(id) != .failed { setStatus(id, .failed) }
         }
         rt.limitWaits = 0
-        await updateReview(id, start: rt.turnStart)
+        await settleFiles(id, rt)
         endTurn(id, rt)
+    }
+
+    // MARK: Undoing a turn
+
+    /// The turn that can be undone or redone now: the last one that changed files, while nothing works on them.
+    func turnUndo(_ id: UUID) -> TurnUndo? {
+        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }), tracksUndo(rec), let undo = rt.undo.last,
+              rt.undo.running == nil, !rt.undoing, !rt.turnActive, rt.queued.isEmpty, !rec.status.isActive,
+              rec.pr?.round?.phase != .running, rec.pr?.round?.phase != .ready,   // its fixes are about to be pushed
+              !sessions.contains(where: { $0.id != id && $0.worktreePath == rec.worktreePath && $0.status.isActive }) else { return nil }
+        return undo
+    }
+
+    /// What `undoTurn` would do now.
+    func planUndo(_ id: UUID) async throws -> CheckoutMarks.Plan {
+        guard let undo = turnUndo(id), let after = undo.after, let marks = marks(id, undo) else { throw Self.nothingToUndo }
+        return undo.undone ? try await marks.plan(from: undo.before, to: after) : try await marks.plan(from: after, to: undo.before)
+    }
+
+    /// Puts the project's files back as they were before the last turn that changed them or, when that is done, as the
+    /// turn had left them. Files that changed since are kept, except those in `overwriting`.
+    func undoTurn(_ id: UUID, overwriting: Set<String> = []) async throws {
+        guard var undo = turnUndo(id), let after = undo.after, let marks = marks(id, undo), let rt = runtimes[id] else { throw Self.nothingToUndo }
+        rt.undoing = true
+        changed(id)
+        defer { rt.undoing = false; changed(id); pump() }
+        let plan = undo.undone ? try await marks.plan(from: undo.before, to: after) : try await marks.plan(from: after, to: undo.before)
+        guard !plan.files.isEmpty || plan.changedSince.contains(where: overwriting.contains) else {
+            throw SessionManagerError.failed(plan.changedSince.isEmpty ? "The files are already as they were. Nothing was changed."
+                                                                       : "\(TurnUndo.list(plan.changedSince)) changed since. Nothing was changed.")
+        }
+        let done = try await marks.move(plan, overwriting: overwriting)
+        guard !isShutDown, runtimes[id] === rt else { return }
+        (undo.before, undo.after) = undo.undone ? (done.now, done.result) : (done.result, done.now)
+        undo.undone.toggle()
+        rt.undo.last = undo
+        store.saveUndo(rt.undo, id)
+        record(id, .note(text: TurnUndo.note(undone: undo.undone, done)))
+        if !done.failures.isEmpty { record(id, .error(text: "Not put back:\n" + done.failures.joined(separator: "\n"))) }
+        await refreshReview(id)
+        await refreshDiffStat(id)
+    }
+
+    private static var nothingToUndo: SessionManagerError { .failed("There is no turn to undo now.") }
+
+    /// A run decides what becomes of its steps' files, and a session that cannot write has nothing to undo.
+    private func tracksUndo(_ rec: AgentSessionRecord) -> Bool {
+        rec.origin == .agents && rec.conversationOnly != true && rec.readOnly != true && !rec.worktreeRemoved
+    }
+
+    private func marks(_ id: UUID, _ undo: TurnUndo) -> CheckoutMarks? {
+        sessions.first { $0.id == id }.map {
+            CheckoutMarks(root: $0.worktreePath, objects: store.undoFolder(id).appendingPathComponent(undo.id.uuidString).path,
+                          excluding: copiedFiles($0))
+        }
+    }
+
+    /// Marks the files before a turn. One that goes on with the turn a usage limit broke off belongs to it, unless the
+    /// files changed in between.
+    private func openUndo(_ id: UUID, _ rt: Runtime, goesOn: Bool) async {
+        await rt.settling?.value
+        guard let rec = sessions.first(where: { $0.id == id }), tracksUndo(rec) else { return }
+        let last = rt.undo.last
+        if goesOn, var turn = last, !turn.undone, let after = turn.after, let marks = marks(id, turn), (try? await marks.mark()) == after {
+            turn.after = nil
+            rt.undo.running = turn
+        } else {
+            let messages = transcript(id).items.reduce(0) { if case .user = $1 { return $0 + 1 } else { return $0 } }
+            var turn = TurnUndo(message: messages - queuedCount(id), before: FilesMark(tree: "", head: "", branch: ""))
+            if let mark = try? await marks(id, turn)?.mark() {
+                turn.before = mark
+                rt.undo.running = turn
+            } else { rt.undo = SavedUndo() }   // nobody could tell this turn's changes from those before it
+        }
+        guard !isShutDown, runtimes[id] === rt else { return }
+        store.saveUndo(rt.undo, id)
+    }
+
+    /// Marks the files after a turn. One that changed none leaves the turn before it to undo.
+    private func closeUndo(_ id: UUID, _ rt: Runtime) async {
+        guard var turn = rt.undo.running, let marks = marks(id, turn) else { return }
+        var last: TurnUndo?
+        if let after = try? await marks.mark(), after.branch == turn.before.branch, let files = try? await marks.changes(from: turn.before, to: after) {
+            turn.after = after
+            turn.files = files
+            last = files.isEmpty ? rt.undo.last : turn
+        }
+        guard !isShutDown, runtimes[id] === rt else { return }   // looked at again after a relaunch
+        rt.undo = SavedUndo(last: last)
+        store.saveUndo(rt.undo, id)
+        changed(id)
+    }
+
+    private func dropUndo(_ id: UUID) {
+        guard let rt = runtimes[id], rt.undo != SavedUndo() else { return }
+        rt.undo = SavedUndo()
+        store.saveUndo(rt.undo, id)
+    }
+
+    /// What a turn left in the files: for the review, and to undo it.
+    private func settleFiles(_ id: UUID, _ rt: Runtime) async {
+        async let closed: Void = closeUndo(id, rt)
+        await updateReview(id, start: rt.turnStart)
+        await closed
     }
 
     // MARK: Usage limits
@@ -858,7 +982,7 @@ public final class SessionManager {
         rt.limitWaits += 1
         answerAllPending(id, rt)
         record(id, .note(text: Self.sentence(failure.message)))
-        await updateReview(id, start: rt.turnStart)
+        await settleFiles(id, rt)
         waitForLimit(id, rt, reset: reset)
         endTurn(id, rt)
         return true
@@ -896,7 +1020,7 @@ public final class SessionManager {
     private func finishTurn(_ id: UUID, _ rt: Runtime, _ reason: StopReason) async {
         // Before anything else: an answer given from now on must not reach the agent outside a turn.
         if reason == .end_turn { releaseQuestions(rt) }
-        await updateReview(id, start: rt.turnStart)
+        await settleFiles(id, rt)
         if reason == .end_turn { releaseQuestions(rt) }
         let changes = !rt.review.pending.isEmpty
         answerAllPending(id, rt)
@@ -1388,6 +1512,7 @@ public final class SessionManager {
             }
             return
         }
+        dropUndo(id)
         mutate(id, save: true) { $0.finish = state }
         if state != .discarded { markDone(id) }
     }
@@ -1500,6 +1625,7 @@ public final class SessionManager {
         runtimes[id]?.review = FileReview()
         runtimes[id]?.reviewRevision += 1
         store.deleteReview(id)
+        dropUndo(id)
         mutate(id, save: true) { $0.worktreeGone = true }
         return warnings
     }
