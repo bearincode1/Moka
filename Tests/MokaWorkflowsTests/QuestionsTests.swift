@@ -147,7 +147,7 @@ final class QuestionsTests: XCTestCase {
         XCTAssertEqual(store.output(run: id, key: key), again)
     }
 
-    func testRetryStartsAFreshRound() async throws {
+    func testRetryKeepsTheAnswersAndMayAskAgain() async throws {
         let (runner, host, _, id) = try await atQuestions()
         let s0 = host.starts[0]
         runner.answerQuestions(id, key: key, answers: [nil, nil]); await settle()
@@ -155,9 +155,9 @@ final class QuestionsTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.executions[key]?.state, .failed)
 
         runner.retry(id, key: key); await settle()
-        XCTAssertNil(runner.run(id)?.executions[key]?.questions)
         XCTAssertEqual(host.starts.count, 2)
-        XCTAssertEqual(host.starts[1].prompt, s0.prompt, "the step runs afresh")
+        XCTAssertTrue(host.starts[1].prompt.hasPrefix(s0.prompt), "the new session starts from the step's prompt")
+        XCTAssertTrue(host.starts[1].prompt.contains("Which database? — Postgres"), host.starts[1].prompt)
         host.complete(host.starts[1].id, questionsReply); await settle()
         XCTAssertEqual(runner.run(id)?.status, .needsUser(.questions), "and may ask again")
         XCTAssertEqual(runner.run(id)?.executions[key]?.answersSent, false)

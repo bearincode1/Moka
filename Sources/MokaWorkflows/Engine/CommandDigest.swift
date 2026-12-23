@@ -10,11 +10,19 @@ enum CommandDigest {
     static let maxCharacters = 4_000
 
     private static let failureWords = try! NSRegularExpression(
-        pattern: #"\b(errors?|fail|fails|failed|failures?|failing|assert\w*|fatal|exceptions?|\w+(Error|Exception)|traceback|panic(ked)?)\b|[✗✘×❌●]|^\s*E\s{2,}"#,
+        pattern: #"\b(errors?|fail|fails|failed|failures?|failing|assert\w*|fatal|exceptions?|\w+(Error|Exception)|traceback|panic(ked)?)\b|[✗✘×❌●]|^\s*E\s{2,}|^not ok\b"#,
         options: [.caseInsensitive])
     /// "0 failures", "no errors": summaries of a clean run, not failures.
     private static let noFailures = try! NSRegularExpression(
         pattern: #"\b(0|no)\s+(failures?|errors?|failed|failing)\b|\(0 unexpected\)"#, options: [.caseInsensitive])
+
+    /// A line that reports a test that passed or began, whose name may well hold a failure word ("✓ shows an error").
+    private static let passing = try! NSRegularExpression(
+        pattern: #"^(?:[✓✔√☑]|PASS\b|ok\b|--- PASS\b)|\b(?:passed|started)\b(?: after)?[^a-z]*(?:m?s|sec(?:ond)?s?)?[).]*$"#,
+        options: [.caseInsensitive])
+    /// "3 failed, 10 passed (1.2m)": a count of failures makes a summary one, whatever it ends on.
+    private static let failureCount = try! NSRegularExpression(
+        pattern: #"\b[1-9]\d*\s+(?:failed|failures?|errors?|failing)\b"#, options: [.caseInsensitive])
 
     static func make(command: String, exitCode: Int32, timedOut: Bool, timeoutSec: Int, output: String) -> String {
         let header: String
@@ -31,13 +39,27 @@ enum CommandDigest {
         var failures: [String] = []
         if !timedOut {
             var seen: Set<String> = []
-            for line in lines where looksLikeFailure(line) && seen.insert(line).inserted { failures.append(line) }
+            for line in lines where looksLikeFailure(line) && seen.insert(line).inserted {
+                failures.append(line)
+                if failures.count == maxLines { break } // no more would fit
+            }
         }
         return fit(header: header, failures: failures, tail: tail)
     }
 
+    /// The last lines of a command's output, for a node that hands on what it printed.
+    static func tail(_ output: String, lines: Int = 200) -> String {
+        var start = output.endIndex
+        for _ in 0..<lines {
+            guard let nl = output[..<start].lastIndex(of: "\n") else { return output }
+            start = nl
+        }
+        return String(output[output.index(after: start)...])
+    }
+
     static func looksLikeFailure(_ line: String) -> Bool {
         let range = NSRange(line.startIndex..., in: line)
+        if passing.firstMatch(in: line, range: range) != nil, failureCount.firstMatch(in: line, range: range) == nil { return false }
         let cleaned = noFailures.stringByReplacingMatches(in: line, range: range, withTemplate: "")
         return failureWords.firstMatch(in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned)) != nil
     }

@@ -36,11 +36,14 @@ final class InspectorRoastTests: XCTestCase {
 
     /// A seeded session (no agent process) with a plan in its transcript.
     private func makeInspector(status: SessionStatus = .working, flow: Bool = true, stat: DiffStat? = DiffStat(added: 128, removed: 34, files: 5),
-                               withPlan: Bool = true, width: CGFloat = 300, height: CGFloat = 760, dark: Bool = false) -> (SessionInspectorView, UUID) {
+                               withPlan: Bool = true, context: ContextUsage? = nil, tokens: TokenUsage? = nil,
+                               width: CGFloat = 300, height: CGFloat = 760, dark: Bool = false) -> (SessionInspectorView, UUID) {
         var r = AgentSessionRecord(title: "Fix login retries", profileID: "claude", worktreePath: repo + ".worktrees/fix-login", branch: "agent/fix-login",
                                    baseBranch: "main", status: status, diffStat: stat)
         r.startedFrom = flow ? .flow : .agents
         r.costUSD = 1.84
+        r.contextUsage = context
+        r.tokenUsage = tokens
         r.lastActivity = Date()
         let store = SessionStore(directory: URL(fileURLWithPath: storeDir))
         store.save([r])
@@ -137,11 +140,34 @@ final class InspectorRoastTests: XCTestCase {
         }
     }
 
+    // MARK: Context window
+
+    func testTheContextWindowShowsHowFullItIs() {
+        RoastTestTheme.with(dark: false, roast: true) {
+            let (i, _) = makeInspector(withPlan: false, context: ContextUsage(used: 124_000, size: 200_000),
+                                       tokens: TokenUsage(input: 1_200_000, output: 34_000, cachedInput: 1_044_000))
+            XCTAssertEqual(i.sectionTitles, ["Status", "Agent", "Context", "Workspace", "Changes"])
+            XCTAssertEqual(i.progressBars.map(\.fraction), [0.62])
+            XCTAssertEqual(i.progressBars.map(\.warns), [false])
+            let (full, _) = makeInspector(withPlan: false, context: ContextUsage(used: 170_000, size: 200_000))
+            XCTAssertEqual(full.progressBars.map(\.warns), [true])
+            let (unknown, _) = makeInspector(withPlan: false, context: ContextUsage(used: 170_000))
+            XCTAssertEqual(unknown.sectionTitles, ["Status", "Agent", "Workspace", "Changes"], "no size, no bar")
+        }
+        XCTAssertEqual(SessionInspectorView.contextText(ContextUsage(used: 124_000, size: 200_000)), "124k of 200k · 62%")
+        XCTAssertEqual(SessionInspectorView.tokensText(TokenUsage(input: 1_200_000, output: 34_000, cachedInput: 1_044_000)),
+                       "1.2M tokens in (87% from cache) · 34k out")
+        XCTAssertEqual(SessionInspectorView.tokensText(TokenUsage(input: 900, output: 20)), "900 tokens in · 20 out")
+    }
+
     func testSnapshots() {
         for dark in [true, false] {
             RoastTestTheme.with(dark: dark, roast: true) {
                 let (i, _) = makeInspector(height: 820, dark: dark)
                 ViewSnapshot.write(i, size: NSSize(width: 300, height: 820), dark: dark, name: dark ? "inspector-dark-roast" : "inspector-light-roast")
+                let (full, _) = makeInspector(status: .idle, context: ContextUsage(used: 171_000, size: 200_000),
+                                              tokens: TokenUsage(input: 1_200_000, output: 34_000, cachedInput: 1_044_000), height: 820, dark: dark)
+                ViewSnapshot.write(full, size: NSSize(width: 300, height: 820), dark: dark, name: "inspector-context-\(dark ? "dark" : "light")")
             }
         }
     }

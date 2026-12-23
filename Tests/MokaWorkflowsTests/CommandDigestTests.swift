@@ -102,6 +102,29 @@ final class CommandDigestTests: XCTestCase {
         XCTAssertEqual(f, ["linker command failed"])
     }
 
+    /// Passing tests with a failure word in their name must not push the real failures out.
+    func testPassingLinesAreNotFailures() {
+        let output = """
+        ✓ shows an error when the code is invalid (3 ms)
+        ✔ Test "throws an exception" passed after 0.001 seconds.
+        PASS src/error.test.js
+        ok 12 - returns an error for no input
+        --- PASS: TestFatal (0.00s)
+        Test Case '-[AppTests.T test_error_shown]' started.
+        Test Case '-[AppTests.T fails on error]' passed (0.001 seconds).
+        ✗ adds two numbers
+        3 failed, 10 passed (1.2m)
+        not ok 13 - adds
+        """
+        let f = failureSection(digest(output))
+        XCTAssertEqual(f, ["✗ adds two numbers", "3 failed, 10 passed (1.2m)", "not ok 13 - adds"])
+    }
+
+    func testAFailureFarFromTheEndIsKept() {
+        let output = "src/a.swift:3: error: wrong type\n" + (1...5000).map { "test \($0) passed" }.joined(separator: "\n")
+        XCTAssertEqual(failureSection(digest(output)), ["src/a.swift:3: error: wrong type"])
+    }
+
     func testTimedOut() {
         let output = (1...30).map { "line \($0)" }.joined(separator: "\n")
         let d = digest(output, exit: -1, timedOut: true)

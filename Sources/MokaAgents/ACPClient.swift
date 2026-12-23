@@ -42,6 +42,10 @@ public final class ACPClient: @unchecked Sendable {
     /// cancelled when the agent withdraws the question.
     public var onQuestion: (@MainActor (QuestionForm, [String: Any]) async -> QuestionReply)?
     public private(set) var configOptions: [AgentConfigOption] = []
+    /// The names of the slash commands the agent offers.
+    public private(set) var commands: [String] = []
+    /// The tokens a prompt used, when the agent reports them with its result (on the main thread, before `prompt` returns).
+    public var onTurnUsage: ((TokenUsage) -> Void)?
     /// The model the agent reports for the session (`models.currentModelId`), when it reports one.
     public private(set) var currentModel: String?
     /// The current mode id when the agent reports it.
@@ -139,7 +143,9 @@ public final class ACPClient: @unchecked Sendable {
     public func prompt(_ blocks: [ContentBlock]) async throws -> StopReason {
         let c = try conn()
         let r = try await c.request("session/prompt", ["sessionId": currentSession(), "prompt": blocks.map(\.json)]) as? [String: Any]
-        await MainActor.run {}  // updates are hopped to main in order; make sure they landed first
+        // Updates are hopped to main in order: this makes sure they landed first.
+        let usage = TokenUsage(turn: r?["usage"] as? [String: Any])
+        await MainActor.run { if let usage { onTurnUsage?(usage) } }
         return (r?["stopReason"] as? String).flatMap(StopReason.init(rawValue:)) ?? .end_turn
     }
 
@@ -213,6 +219,9 @@ public final class ACPClient: @unchecked Sendable {
             if case .configOptions(let options) = update {
                 self?.configOptions = options
                 self?.onConfigOptionsChanged?(options)
+            }
+            if u["sessionUpdate"] as? String == "available_commands_update" {
+                self?.commands = (u["availableCommands"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
             }
             self?.onUpdate?(update)
             self?.onRawUpdate?(u)

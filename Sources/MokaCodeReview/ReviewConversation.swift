@@ -15,7 +15,10 @@ actor ReviewConversation {
     private(set) var model: String?
     private(set) var inputCharacters = 0
 
-    init(open: @escaping Open) { self.open = open }
+    /// Seconds before a prompt that a passing problem broke off is sent again.
+    private let retryDelay: Double
+
+    init(retryDelay: Double = 5, open: @escaping Open) { self.open = open; self.retryDelay = retryDelay }
 
     /// Opens the first session, so an agent that cannot start fails the run before anything is asked.
     func start() async throws { _ = try await current() }
@@ -39,8 +42,21 @@ actor ReviewConversation {
 
     /// Asks for an answer that `decode` reads. When it cannot, or finds something wrong in it, the agent is told what in
     /// the same session and has one more try; of two readable answers the one with fewer problems counts.
+    ///
+    /// A passing problem between the agent and its model does not cost the review: the prompt is sent once more, in a new
+    /// session.
     func reply<Answer: Sendable>(_ prompt: @Sendable (_ isNew: Bool) -> String,
                                  decode: @Sendable (String) throws -> (Answer, problems: [String])) async throws -> Answer {
+        do { return try await ask(prompt, decode: decode) } catch {
+            let failure = AgentFailure(error)
+            guard failure.kind == .transient || failure.isUnexplained else { throw error }
+            try await Task.sleep(nanoseconds: UInt64(retryDelay * 1_000_000_000))
+            return try await ask(prompt, decode: decode)
+        }
+    }
+
+    private func ask<Answer: Sendable>(_ prompt: @Sendable (_ isNew: Bool) -> String,
+                                       decode: @Sendable (String) throws -> (Answer, problems: [String])) async throws -> Answer {
         let session = try await current()
         let text = prompt(!introduced)
         inputCharacters += text.count

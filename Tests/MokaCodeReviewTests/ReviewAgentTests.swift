@@ -168,6 +168,38 @@ final class ReviewAgentTests: XCTestCase {
         XCTAssertEqual(fired.text, "", "a finished prompt must not stop the shared client later")
     }
 
+    /// An agent that keeps working is not cut off, however long it takes; one that goes silent is.
+    func testTimeoutCountsFromTheLastSignOfWork() async throws {
+        let clock = ActivityClock()
+        let value = try await withThrowingTimeout(0.3, since: { clock.last }) {
+            for _ in 0..<8 { try await Task.sleep(nanoseconds: 100_000_000); clock.touch() }
+            return 1
+        }
+        XCTAssertEqual(value, 1)
+        do {
+            _ = try await withThrowingTimeout(0.2, since: { clock.last }) { try await Task.sleep(nanoseconds: 5_000_000_000) }
+            XCTFail("expected a timeout")
+        } catch let error as ReviewAgentError {
+            guard case .timedOut = error else { return XCTFail("wrong case \(error)") }
+        }
+    }
+
+    func testAPassingProblemIsAskedAgainInANewSession() async throws {
+        let log = TextBuffer()
+        let failures = FailureList([JSONRPCError(code: -32603, message: "Internal error", data: ["errorKind": "overloaded"])])
+        let conversation = ReviewConversation(retryDelay: 0) { FlakySession(log: log, failures: failures) }
+        let answer = try await conversation.reply({ isNew in isNew ? "intro" : "more" }, decode: { ($0, problems: []) })
+        XCTAssertEqual(answer, "ok")
+        XCTAssertEqual(log.text, "[intro][closed][intro]", "the new session is told what the review is about")
+
+        let wrong = FailureList([JSONRPCError(code: -32602, message: "Unknown model")])
+        let other = ReviewConversation(retryDelay: 0) { FlakySession(log: log, failures: wrong) }
+        do {
+            _ = try await other.reply({ _ in "x" }, decode: { ($0, problems: []) })
+            XCTFail("expected the agent's error")
+        } catch { XCTAssertEqual(error.localizedDescription, "Unknown model") }
+    }
+
     func testCancellingTheCallerReachesTheOperation() async throws {
         let cancelled = TextBuffer()
         let task = Task {
@@ -182,4 +214,23 @@ final class ReviewAgentTests: XCTestCase {
         _ = try? await task.value
         XCTAssertEqual(cancelled.text, "x")
     }
+}
+
+/// Errors a stub session throws, in order, before it answers.
+private final class FailureList: @unchecked Sendable {
+    private let lock = NSLock()
+    private var left: [Error]
+    init(_ errors: [Error]) { left = errors }
+    func next() -> Error? { lock.withLock { left.isEmpty ? nil : left.removeFirst() } }
+}
+
+private struct FlakySession: ReviewAgentSession {
+    let log: TextBuffer
+    let failures: FailureList
+    func ask(_ prompt: String) async throws -> String {
+        log.append("[\(prompt)]")
+        if let error = failures.next() { throw error }
+        return "ok"
+    }
+    func close() { log.append("[closed]") }
 }

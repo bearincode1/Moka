@@ -13,7 +13,7 @@
         "report": "{{run.dir}}/report.md"
       },
       "id": "investigate",
-      "prompt": "Investigate the following brief by reading the codebase.\n\nBrief:\n{{brief}}\n\nWrite a Markdown report to {{run.dir}}/report.md that answers the brief. Cite every claim with file:line references (for example Sources/Foo/Bar.swift:42). State clearly what you could not determine. Do not modify any other files.",
+      "prompt": "Investigate the following brief by reading the codebase.\n\nBrief:\n{{brief}}\n\nReply with the report only, as Markdown: it answers the brief, the answer first. Cite every claim with file:line references (for example Sources/Foo/Bar.swift:42). State clearly what you could not determine. Do not modify any file: your reply is saved as the report.",
       "role": "researcher",
       "title": "Investigate",
       "type": "step"

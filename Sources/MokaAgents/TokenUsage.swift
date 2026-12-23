@@ -38,6 +38,16 @@ public struct TokenUsage: Codable, Equatable, Hashable, Sendable {
     public var total: Int { TokenCount.adding(input, output) }
     public var isEmpty: Bool { input == 0 && output == 0 && cachedInput == 0 }
 
+    /// The counts of one turn, from the `usage` of a prompt's result. Its input leaves out what the cache took part in.
+    public init?(turn json: [String: Any]?) {
+        guard let json else { return nil }
+        func count(_ key: String) -> Int? { TokenCount.reported(json[key]) }
+        guard let input = count("inputTokens"), let output = count("outputTokens") else { return nil }
+        let read = count("cachedReadTokens") ?? 0
+        self.init(input: TokenCount.adding(TokenCount.adding(input, read), count("cachedWriteTokens") ?? 0), output: output, cachedInput: read)
+        if isEmpty { return nil }
+    }
+
     public static func + (l: TokenUsage, r: TokenUsage) -> TokenUsage {
         TokenUsage(input: TokenCount.adding(l.input, r.input), output: TokenCount.adding(l.output, r.output),
                    cachedInput: TokenCount.adding(l.cachedInput, r.cachedInput))
@@ -87,6 +97,10 @@ public struct TokenUsageTracker: Equatable, Sendable {
         snapshot = cumulative
         return add(delta)
     }
+
+    /// The counts of the turn that just ended, for an agent that reports them with the turn's result. What it already
+    /// told in snapshots during the turn is not counted again.
+    public mutating func apply(turn counts: TokenUsage) { if turn.isEmpty { _ = add(counts) } }
 
     /// A snapshot to start from without counting it (history replayed by `session/load`).
     public mutating func rebase(_ cumulative: TokenUsage) { snapshot = cumulative }

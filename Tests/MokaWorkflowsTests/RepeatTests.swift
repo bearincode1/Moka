@@ -63,8 +63,8 @@ final class RepeatTests: XCTestCase {
         XCTAssertFalse(host.starts[0].prompt.contains("<<<output"))
         XCTAssertTrue(host.starts[0].prompt.contains("fix: [] verdict []"), "empty on the first pass")
         host.complete(host.starts[0].id, "done"); await settle()
-        host.complete(host.starts[1].id, "fix x"); await settle()
-        XCTAssertTrue(host.starts[2].prompt.contains("<<<output of r\nfix x\n>>>"))
+        host.complete(host.starts[1].id, "fix x\nVERDICT: CHANGES_REQUESTED"); await settle()
+        XCTAssertTrue(host.starts[2].prompt.contains("<<<output of r\nfix x\nVERDICT: CHANGES_REQUESTED\n>>>"))
         host.complete(host.starts[2].id, "done"); await settle()
         host.complete(host.starts[3].id, "fixed\nVERDICT: APPROVED"); await settle()
         XCTAssertEqual(runner.run(id)?.status, .completed)
@@ -75,7 +75,11 @@ final class RepeatTests: XCTestCase {
         let id = try await runner.launch(request(recipe(
             loop([step("impl"), step("r", role: "reviewer")], max: 2, until: .verdict(.approved, of: "r")), step("after"))))
         await settle()
-        for i in 0..<4 { host.complete(host.starts[i].id, "looks fine"); await settle() }
+        for i in 0..<4 {
+            host.complete(host.starts[i].id, "looks fine"); await settle()
+            if i % 2 == 1 { host.complete(host.starts[i].id, "still fine"); await settle() } // r, asked for its verdict
+        }
+        XCTAssertEqual(host.sends.count, 2, "once per execution")
 
         let run = try XCTUnwrap(runner.run(id))
         XCTAssertEqual(host.starts.count, 4, "two passes, then the cap; nothing after the loop runs")

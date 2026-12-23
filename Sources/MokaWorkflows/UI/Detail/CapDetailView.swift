@@ -48,6 +48,9 @@ import MokaCore
         case .verdict(.passed, _)?: unmet = "passing"
         default: unmet = "meeting its stop condition"
         }
+        if execution?.changedNothing == true {
+            return "\(node.id) changed nothing in pass \(execution?.pass ?? passes) and is still without \(unmet)"
+        }
         return "\(node.id) reached \(passes) \(passes == 1 ? "pass" : "passes") without \(unmet)"
     }
 

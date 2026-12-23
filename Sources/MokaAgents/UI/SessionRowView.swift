@@ -31,7 +31,13 @@ public enum SessionFormat {
     }
 
     /// The status a row or tab shows: the review phase when there is one, else the session's own status.
-    static func displayStatus(_ r: AgentSessionRecord) -> String { phaseText(r) ?? statusText(r.status) }
+    static func displayStatus(_ r: AgentSessionRecord) -> String { waitText(r) ?? phaseText(r) ?? statusText(r.status) }
+
+    /// "Waits until 9:31": the session goes on by itself once the usage limit resets.
+    static func waitText(_ r: AgentSessionRecord) -> String? {
+        guard r.status == .starting, let until = r.waitsUntil else { return nil }
+        return "Waits until " + until.formatted(date: .omitted, time: .shortened)
+    }
 
     static func relative(_ d: Date, now: Date = Date()) -> String {
         let s = max(0, Int(now.timeIntervalSince(d)))
@@ -45,6 +51,15 @@ public enum SessionFormat {
     static func diffText(_ d: DiffStat) -> String { "+\(d.added) −\(d.removed)" }
 
     /// 1,076 (thousands separators, locale independent).
+    /// "950", "12k", "1.2M"
+    static func compact(_ n: Int) -> String {
+        switch n {
+        case ..<1000: return "\(n)"
+        case ..<999_500: return "\(Int((Double(n) / 1000).rounded()))k"
+        default: return String(format: "%.1fM", Double(n) / 1_000_000)
+        }
+    }
+
     public static func grouped(_ n: Int) -> String {
         let s = String(abs(n))
         var out = ""
@@ -289,13 +304,13 @@ final class DotView: NSView {
         // An empty `whereText` is a conversation, which works nowhere in particular.
         agentLine.stringValue = ([agentName, whereText ?? flowStep ?? "direct"] + (whereText != nil ? [flowStep].compactMap { $0 } : []))
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        let label = SessionFormat.phaseText(r) ?? RoastWording.label(for: r.status, today: SessionFormat.statusText(r.status))
+        let label = SessionFormat.waitText(r) ?? SessionFormat.phaseText(r) ?? RoastWording.label(for: r.status, today: SessionFormat.statusText(r.status))
         activityLine.font = UI.Font.ui(12.5)
         if permission != nil {
             activityLine.stringValue = SessionFormat.rowSubtitle(r, agent: agentName, permissionTitle: permission?.title)
             activityLine.textColor = chrome.secondaryText
         } else if working {
-            activityLine.stringValue = activity.flatMap { $0.isEmpty ? nil : $0 } ?? label
+            activityLine.stringValue = SessionFormat.waitText(r) ?? activity.flatMap { $0.isEmpty ? nil : $0 } ?? label
             activityLine.textColor = chrome.accent
         } else {
             activityLine.stringValue = label

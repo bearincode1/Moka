@@ -1,5 +1,5 @@
 {
-  "description": "Requirements → design loop → approved spec → plan → code loop with parallel reviews → validate",
+  "description": "Requirements → design loop → approved spec → plan → code loop with parallel reviews → validate, and code again what does not hold",
   "inputs": {
     "task": {
       "kind": "prompt",
@@ -28,8 +28,9 @@
           "artifacts": {
             "design": "{{run.dir}}/design.md"
           },
+          "continueSession": true,
           "id": "design-draft",
-          "prompt": "Design the change for {{artifacts.requirements}}.\nReviewer feedback from the last pass (may be empty):\n{{design-review.output}}",
+          "prompt": "Design the change for {{artifacts.requirements}}.\nReviewer feedback from the last pass (may be empty):\n{{design-review.output}}\n\nWhen the user asks for changes to the requirements too, change {{artifacts.requirements}} as well.",
           "role": "designer",
           "type": "step"
         },
@@ -66,58 +67,58 @@
       "type": "step"
     },
     {
-      "id": "code-loop",
-      "maxIterations": 3,
-      "onMaxIterations": "pause",
-      "steps": [
-        {
-          "continueSession": true,
-          "id": "implement",
-          "prompt": "Implement {{artifacts.tasks}} following {{artifacts.design}}. Done means every acceptance criterion in {{artifacts.requirements}} holds. Name the ids you could not meet on the PROBLEMS line.\n\nCorrectness review to address (may be empty):\n{{review-correctness.output}}\n\nTest review to address (may be empty):\n{{review-tests.output}}\n\nTest results from the last pass (may be empty; failing tests are must-fix):\n{{run-tests.output}}\n\nTest command: {{project.testCommand}} (empty: use the project's usual one)",
-          "role": "coder",
-          "type": "step"
-        },
-        {
-          "command": "{{project.testCommand}}",
-          "commandTimeoutSec": 1800,
-          "id": "run-tests",
-          "prompt": "Build the project and run its tests and linters. Do not change any file.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nList each command with pass or fail; quote output only for failures, at most 40 lines per failure. PASSED only if everything passes; anything else is FAILED.",
-          "role": "validator",
-          "type": "step"
-        },
-        {
-          "branches": [
-            {
-              "checks": [
-                "run-tests"
-              ],
-              "id": "review-correctness",
-              "role": "reviewer",
-              "type": "review"
-            },
-            {
-              "id": "review-tests",
-              "prompt": "Check that the diff against {{run.baseCommit}} gives every acceptance criterion in {{artifacts.requirements}} a test or its stated manual check.",
-              "role": "test-reviewer",
-              "type": "step"
-            }
-          ],
-          "id": "reviews",
-          "joinPolicy": "allSettled",
-          "type": "parallel"
-        }
-      ],
-      "stopCondition": {
-        "of": "reviews",
-        "verdict": "approved"
-      },
-      "type": "repeat"
-    },
-    {
       "id": "validate-gate",
       "maxIterations": 2,
       "onMaxIterations": "pause",
       "steps": [
+        {
+          "id": "code-loop",
+          "maxIterations": 3,
+          "onMaxIterations": "pause",
+          "steps": [
+            {
+              "continueSession": true,
+              "id": "implement",
+              "prompt": "Implement {{artifacts.tasks}} following {{artifacts.design}}. Done means every acceptance criterion in {{artifacts.requirements}} holds. Name the ids you could not meet on the PROBLEMS line.\n\nCorrectness review to address (may be empty):\n{{review-correctness.output}}\n\nTest review to address (may be empty):\n{{review-tests.output}}\n\nTest results from the last pass (may be empty; failing tests are must-fix):\n{{run-tests.output}}\n\nWhat the last validation found (may be empty; every `fail` is must-fix):\n{{validate.output}}\n\nTest command: {{project.testCommand}} (empty: use the project's usual one)",
+              "role": "coder",
+              "type": "step"
+            },
+            {
+              "command": "{{project.testCommand}}",
+              "commandTimeoutSec": 1800,
+              "id": "run-tests",
+              "prompt": "Build the project and run its tests and linters. Do not change any file.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nList each command with pass or fail; quote output only for failures, at most 40 lines per failure. PASSED only if everything passes; anything else is FAILED.",
+              "role": "validator",
+              "type": "step"
+            },
+            {
+              "branches": [
+                {
+                  "checks": [
+                    "run-tests"
+                  ],
+                  "id": "review-correctness",
+                  "role": "reviewer",
+                  "type": "review"
+                },
+                {
+                  "id": "review-tests",
+                  "prompt": "Check that the diff against {{run.baseCommit}} gives every acceptance criterion in {{artifacts.requirements}} a test or its stated manual check.",
+                  "role": "test-reviewer",
+                  "type": "step"
+                }
+              ],
+              "id": "reviews",
+              "joinPolicy": "allSettled",
+              "type": "parallel"
+            }
+          ],
+          "stopCondition": {
+            "of": "reviews",
+            "verdict": "approved"
+          },
+          "type": "repeat"
+        },
         {
           "id": "validate",
           "prompt": "Validate the work against {{artifacts.requirements}}. Run the tests and each criterion's check. Fix trivial failures.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nGive one line per criterion, `AC-n: pass` or `AC-n: fail — <evidence>`, then the verdict.",

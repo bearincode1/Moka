@@ -129,6 +129,8 @@ import MokaGit
         }
         switch execution?.state {
         case .running?: placeholder.stringValue = "The review is running."
+        case .done? where execution?.verdict == .changesRequested && execution?.reviewKey == nil:
+            placeholder.stringValue = "Not reviewed in this pass: a check failed, so the changes went back to the coder first."
         case .done? where execution?.verdict == nil: placeholder.stringValue = "Skipped: there was nothing to review."
         case .done?: placeholder.stringValue = "The stored review is missing."
         case .failed?: placeholder.stringValue = execution?.error ?? "The review failed."

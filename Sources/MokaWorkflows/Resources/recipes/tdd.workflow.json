@@ -1,5 +1,5 @@
 {
-  "description": "Test-driven: write a failing test → confirm it fails for the right reason → implement until the tests pass → review",
+  "description": "Test-driven: write a failing test → confirm it fails for the right reason → implement until the tests pass and review approves",
   "inputs": {
     "behavior": {
       "kind": "prompt",
@@ -42,7 +42,7 @@
         {
           "continueSession": true,
           "id": "implement",
-          "prompt": "Make the new tests pass without changing them.\n\nBehavior:\n{{behavior}}\n\nThe tests:\n{{write-test.output}}\n\nTest command: {{project.testCommand}} (empty: use the project's usual one)\n\nResult of the last test run (may be empty):\n{{green.output}}",
+          "prompt": "Make the new tests pass without changing them.\n\nBehavior:\n{{behavior}}\n\nThe tests:\n{{write-test.output}}\n\nTest command: {{project.testCommand}} (empty: use the project's usual one)\n\nResult of the last test run (may be empty):\n{{green.output}}\n\nReview findings to address (may be empty):\n{{review.output}}",
           "role": "coder",
           "type": "step"
         },
@@ -53,21 +53,21 @@
           "prompt": "Run the full test suite. Do not change any file.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nList the command with pass or fail; quote output only for failures, at most 40 lines per failure. PASSED only if every test passes; anything else is FAILED.",
           "role": "validator",
           "type": "step"
+        },
+        {
+          "checks": [
+            "green"
+          ],
+          "id": "review",
+          "role": "reviewer",
+          "type": "review"
         }
       ],
       "stopCondition": {
-        "of": "green",
-        "verdict": "passed"
+        "of": "review",
+        "verdict": "approved"
       },
       "type": "repeat"
-    },
-    {
-      "checks": [
-        "green"
-      ],
-      "id": "review",
-      "role": "reviewer",
-      "type": "review"
     }
   ],
   "version": 1

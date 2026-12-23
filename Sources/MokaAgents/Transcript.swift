@@ -10,6 +10,8 @@ public enum TranscriptItem: Identifiable {
     /// Questions the agent asked; `outcome` is nil while they wait for the user.
     case question(id: UUID, form: QuestionForm, outcome: QuestionOutcome?)
     case error(id: UUID, text: String)
+    /// Something Moka did or saw that is no error: a turn tried again, one cut off by the agent's limit.
+    case note(id: UUID, text: String)
     /// The project-instructions block Moka put before the session's first prompt, and the files inlined in it.
     case instructions(id: UUID, text: String, files: [String])
 
@@ -17,7 +19,7 @@ public enum TranscriptItem: Identifiable {
     public var id: String {
         switch self {
         case .user(let id, _, _), .agent(let id, _), .thought(let id, _), .plan(let id, _),
-             .permission(let id, _, _), .question(let id, _, _), .error(let id, _), .instructions(let id, _, _):
+             .permission(let id, _, _), .question(let id, _, _), .error(let id, _), .note(let id, _), .instructions(let id, _, _):
             return id.uuidString
         case .tool(let info): return info.id
         }
@@ -138,6 +140,10 @@ public struct Transcript {
         items.append(.error(id: UUID(), text: s))
     }
 
+    public mutating func addNote(_ s: String) {
+        items.append(.note(id: UUID(), text: s))
+    }
+
     private func toolIndex(_ id: String) -> Int? { toolIndexes[id] }
 }
 
@@ -151,6 +157,7 @@ public enum TranscriptEvent {
     case question(id: UUID, params: [String: Any])
     case questionAnswer(id: UUID, QuestionOutcome)
     case error(text: String)
+    case note(text: String)
     case instructions(text: String, files: [String])
 
     /// One JSON line (no trailing newline, no embedded newlines).
@@ -170,6 +177,7 @@ public enum TranscriptEvent {
             case .cancelled: break
             }
         case .error(let text): d = ["t": "error", "text": text]
+        case .note(let text): d = ["t": "note", "text": text]
         case .instructions(let text, let files): d = ["t": "instructions", "text": text, "files": files]
         }
         return (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])) ?? Data("{}".utf8)
@@ -239,6 +247,9 @@ public enum TranscriptEvent {
         case "error":
             guard let text = d["text"] as? String else { return nil }
             self = .error(text: text)
+        case "note":
+            guard let text = d["text"] as? String else { return nil }
+            self = .note(text: text)
         case "instructions":
             guard let text = d["text"] as? String else { return nil }
             self = .instructions(text: text, files: d["files"] as? [String] ?? [])
@@ -257,6 +268,7 @@ extension Transcript {
         case .question(let id, let params): if let form = QuestionForm(params: params) { addQuestion(form, id: id) }
         case .questionAnswer(let id, let outcome): closeQuestion(id, outcome)
         case .error(let text): addError(text)
+        case .note(let text): addNote(text)
         case .instructions(let text, let files): addInstructions(text, files: files)
         }
     }

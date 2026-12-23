@@ -1,5 +1,5 @@
 {
-  "description": "Root-cause a bug → approved bugfix spec → reproduce with a failing test and fix until review approves → verify",
+  "description": "Root-cause a bug → approved bugfix spec → reproduce with a failing test and fix until review approves → verify, and fix again what does not hold",
   "inputs": {
     "bug": {
       "kind": "prompt",
@@ -27,45 +27,57 @@
       "type": "approval"
     },
     {
-      "id": "fix-loop",
-      "maxIterations": 3,
+      "id": "verify-loop",
+      "maxIterations": 2,
       "onMaxIterations": "pause",
       "steps": [
         {
-          "continueSession": true,
-          "id": "fix",
-          "prompt": "Fix the bug described in {{artifacts.bugfix}}. Done means every acceptance criterion in {{artifacts.bugfix}} holds. Name the ids you could not meet on the PROBLEMS line.\nFirst reproduce it with a failing test that fails for the reason under Root cause, then fix the code so the test passes. Keep everything under Unchanged behavior working.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nReview findings to address (may be empty):\n{{fix-review.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}",
-          "role": "coder",
-          "type": "step"
+          "id": "fix-loop",
+          "maxIterations": 3,
+          "onMaxIterations": "pause",
+          "steps": [
+            {
+              "continueSession": true,
+              "id": "fix",
+              "prompt": "Fix the bug described in {{artifacts.bugfix}}. Done means every acceptance criterion in {{artifacts.bugfix}} holds. Name the ids you could not meet on the PROBLEMS line.\nFirst reproduce it with a failing test that fails for the reason under Root cause, then fix the code so the test passes. Keep everything under Unchanged behavior working.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nReview findings to address (may be empty):\n{{fix-review.output}}\n\nTest results from the last pass (may be empty):\n{{run-tests.output}}\n\nWhat the last verification found (may be empty; every `fail` is must-fix):\n{{verify.output}}",
+              "role": "coder",
+              "type": "step"
+            },
+            {
+              "command": "{{project.testCommand}}",
+              "commandTimeoutSec": 1800,
+              "id": "run-tests",
+              "prompt": "Build the project and run its tests and linters. Do not change any file.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nList each command with pass or fail; quote output only for failures, at most 40 lines per failure. PASSED only if everything passes; anything else is FAILED.",
+              "role": "validator",
+              "type": "step"
+            },
+            {
+              "checks": [
+                "run-tests"
+              ],
+              "id": "fix-review",
+              "role": "reviewer",
+              "type": "review"
+            }
+          ],
+          "stopCondition": {
+            "of": "fix-review",
+            "verdict": "approved"
+          },
+          "type": "repeat"
         },
         {
-          "command": "{{project.testCommand}}",
-          "commandTimeoutSec": 1800,
-          "id": "run-tests",
-          "prompt": "Build the project and run its tests and linters. Do not change any file.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nList each command with pass or fail; quote output only for failures, at most 40 lines per failure. PASSED only if everything passes; anything else is FAILED.",
+          "id": "verify",
+          "prompt": "Verify the fix for {{artifacts.bugfix}}.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nRun the tests and the check of each acceptance criterion: a test reproduces the bug and now passes, and everything under Unchanged behavior still works. Fix trivial failures.\nGive one line per criterion, `AC-n: pass` or `AC-n: fail — <evidence>`, then the verdict.",
           "role": "validator",
           "type": "step"
-        },
-        {
-          "checks": [
-            "run-tests"
-          ],
-          "id": "fix-review",
-          "role": "reviewer",
-          "type": "review"
         }
       ],
       "stopCondition": {
-        "of": "fix-review",
-        "verdict": "approved"
+        "of": "verify",
+        "verdict": "passed"
       },
       "type": "repeat"
-    },
-    {
-      "id": "verify",
-      "prompt": "Verify the fix for {{artifacts.bugfix}}.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nRun the tests and the check of each acceptance criterion: a test reproduces the bug and now passes, and everything under Unchanged behavior still works. Fix trivial failures.\nGive one line per criterion, `AC-n: pass` or `AC-n: fail — <evidence>`, then the verdict.",
-      "role": "validator",
-      "type": "step"
     }
   ],
   "version": 1

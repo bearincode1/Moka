@@ -43,10 +43,11 @@ final class RecipeMapSnapshots: XCTestCase {
             ("design-loop[1]/design-review", "design-review", .done, .approved),
             ("approve-spec", "approve-spec", .done, nil),
             ("plan", "plan", .done, nil),
-            ("code-loop", "code-loop", .running, nil),
-            ("code-loop[1]/implement", "implement", .done, nil),
-            ("code-loop[2]/implement", "implement", .done, nil),
-            ("code-loop[2]/run-tests", "run-tests", .running, nil),
+            ("validate-gate", "validate-gate", .running, nil),
+            ("validate-gate[1]/code-loop", "code-loop", .running, nil),
+            ("validate-gate[1]/code-loop[1]/implement", "implement", .done, nil),
+            ("validate-gate[1]/code-loop[2]/implement", "implement", .done, nil),
+            ("validate-gate[1]/code-loop[2]/run-tests", "run-tests", .running, nil),
         ])
     }
 

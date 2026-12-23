@@ -89,6 +89,17 @@ final class FakeSessionHost: WorkflowSessionHost {
     func queuedTurns(_ id: UUID) -> Int { queued[id] ?? 0 }
     func lastError(_ id: UUID) -> String? { errors[id] }
     func wasInterrupted(_ id: UUID) -> Bool { interrupted.contains(id) }
+    /// How each session's last turn ended, when a test says so.
+    var ends: [UUID: StopReason] = [:]
+    func turnEnd(_ id: UUID) -> StopReason? { ends[id] }
+    /// Sessions whose agent did something on their last prompt.
+    var worked: Set<UUID> = []
+    func hasWork(_ id: UUID) -> Bool { worked.contains(id) }
+    /// Sessions waiting for a usage limit to reset.
+    var waits: [UUID: Date] = [:]
+    func waitsUntil(_ id: UUID) -> Date? { waits[id] }
+    var released: [[UUID]] = []
+    func release(_ ids: [UUID]) { released.append(ids) }
     func cancel(_ id: UUID) {
         cancelled.append(id)
         if !holdCancel { statuses[id] = .idle }
@@ -108,7 +119,8 @@ final class FakeSessionHost: WorkflowSessionHost {
     func tokens(_ id: UUID) -> TokenUsage? { tokens[id] }
 
     /// Ends the session's current turn with `reply`; a queued turn then starts in the same synchronous run.
-    func complete(_ id: UUID, _ reply: String) {
+    func complete(_ id: UUID, _ reply: String, end: StopReason = .end_turn) {
+        ends[id] = end
         replies[id] = reply
         replyLists[id] = nil
         set(id, .idle)
@@ -171,6 +183,9 @@ final class FakeGit: WorkflowGit {
     }
     func changedFiles(base: String, worktree: String) async -> [WorkflowChangedFile] { changes }
     func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String) { versions[path] ?? ("old", "new") }
+    /// What the worktree holds, when a test says so.
+    var tree: String?
+    func fingerprint(worktree: String) async -> String? { tree }
     var versions: [String: (old: String, new: String)] = [:]
 }
 

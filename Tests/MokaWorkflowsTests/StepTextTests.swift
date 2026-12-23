@@ -8,6 +8,23 @@ final class StepTextTests: XCTestCase {
         XCTAssertNil(StepText.verdict(in: "Looks good to me"))
     }
 
+    /// The role files show the line in backticks, and models decorate it: none of that hides a verdict.
+    func testVerdictIsReadThroughDecoration() {
+        for line in ["**VERDICT: PASSED**", "`VERDICT: PASSED`", "**Verdict:** passed", "VERDICT: PASSED.", "- VERDICT: PASSED",
+                     "> VERDICT: `PASSED`", "## VERDICT: PASSED", "VERDICT: **PASSED**", "VERDICT: PASSED — 12 tests",
+                     "VERDICT: PASSED (12 tests)"] {
+            XCTAssertEqual(StepText.verdict(in: "Report\n" + line), .passed, line)
+        }
+        for line in ["VERDICT: CHANGES REQUESTED", "**VERDICT: CHANGES_REQUESTED**", "VERDICT: changes-requested."] {
+            XCTAssertEqual(StepText.verdict(in: line), .changesRequested, line)
+        }
+        // The instruction repeated, a hedge or a denial is not a verdict.
+        for line in ["VERDICT: PASSED or FAILED", "VERDICT: PASSED / FAILED", "VERDICT: PASSED (or FAILED)", "VERDICT: NOT APPROVED",
+                     "VERDICT: <PASSED|FAILED>", "VERDICT: PASSED, except for two tests", "The verdict: passed"] {
+            XCTAssertNil(StepText.verdict(in: line), line)
+        }
+    }
+
     func testQuestionsReplyIsParsed() {
         let q = StepText.questions(in: "## Questions\n1. Which DB? — guess: Postgres\n2. Keep v1 API? (guess: yes)")
         XCTAssertEqual(q, [WorkflowQuestion(text: "Which DB?", guess: "Postgres"), WorkflowQuestion(text: "Keep v1 API?", guess: "yes")])

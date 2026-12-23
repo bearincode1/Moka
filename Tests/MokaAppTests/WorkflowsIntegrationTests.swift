@@ -992,6 +992,8 @@ final class WorkflowsIntegrationTests: XCTestCase {
         XCTAssertNil(ProjectWindowController.workflowNotificationBody(.paused("Interrupted by quit")))
         XCTAssertNil(ProjectWindowController.workflowNotificationBody(.running))
         XCTAssertEqual(ProjectWindowController.workflowNotificationBody(.failed("")), "Failed")
+        XCTAssertEqual(ProjectWindowController.workflowNotificationBody(.completed, unresolved: "verify did not pass"),
+                       "Completed, but verify did not pass. Look at it before you finish.")
     }
 
     func testNotificationClickSelectsTheRun() async throws {

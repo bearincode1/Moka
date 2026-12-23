@@ -192,7 +192,9 @@ import MokaTasks
             if waiting?.needs == .nothingToReview { title = "Nothing to review" }
             return ["Needs you", title].compactMap { $0 }.joined(separator: " · ")
         case .paused(let reason): return ["Paused", reason].compactMap { $0 }.joined(separator: " · ")
-        case .completed: return "Ready to finish · \(duration(run.updatedAt.timeIntervalSince(run.createdAt)))"
+        case .completed:
+            return ["Ready to finish", run.unresolvedText, duration(run.updatedAt.timeIntervalSince(run.createdAt))]
+                .compactMap { $0 }.joined(separator: " · ")
         case .failed(let message): return "Failed · \(message)"
         case .stopped: return "Stopped"
         case .inReview(let url): return "In review · \(url)"

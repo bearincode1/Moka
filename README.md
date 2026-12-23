@@ -27,7 +27,8 @@ the result. Written in Swift and AppKit: no JVM, no Electron.
   `.moka/workflows/` next to your code.
 - **Agent sessions.** Run several agents in parallel and follow their messages, plans and diffs natively. Moka speaks
   the [Agent Client Protocol](https://agentclientprotocol.com) to Claude Code, Codex, GitHub Copilot, Gemini CLI and
-  OpenCode. It runs no model itself: login and billing stay with each agent's CLI.
+  OpenCode. It runs no model itself: login and billing stay with each agent's CLI. A dropped connection or an overloaded
+  model is tried again, and work that hits your usage limit can go on by itself when it resets.
 - **Review.** Keep or reject each change, then open a pull request, merge locally or discard. An AI review of
   GitHub and GitLab requests gives findings, checked a second time against the code, that you accept before anything
   is posted. After a push it reads only what changed.

@@ -147,7 +147,7 @@ public struct PermissionRequest {
     }
 }
 
-public enum StopReason: String {
+public enum StopReason: String, Codable, Sendable {
     case end_turn, max_tokens, max_turn_requests, refusal, cancelled
 }
 

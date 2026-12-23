@@ -80,6 +80,27 @@ public final class GitWorkflowWorkspace: WorkflowGit {
         return files.sorted { $0.path < $1.path }
     }
 
+    /// The tree Git would commit, written through a copy of the index: the worktree's own stays as it is.
+    public func fingerprint(worktree: String) async -> String? {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("moka-index-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: dir) }
+        guard (try? fm.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+              let out = try? await Shell.output("git", ["rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", "objects"],
+                                                cwd: worktree) else { return nil }
+        let paths = out.split(separator: "\n").map(String.init)
+        guard paths.count == 2 else { return nil }
+        let index = dir.appendingPathComponent("index").path
+        let objects = dir.appendingPathComponent("objects").path
+        try? fm.copyItem(atPath: paths[0], toPath: index)
+        try? fm.createDirectory(atPath: objects, withIntermediateDirectories: true)
+        // New blobs go to the temporary folder too, so the repository does not fill up with them.
+        let env = ["GIT_INDEX_FILE=\(index)", "GIT_OBJECT_DIRECTORY=\(objects)", "GIT_ALTERNATE_OBJECT_DIRECTORIES=\(paths[1])", "git"]
+        guard let added = try? await Shell.run("env", env + ["add", "-A"], cwd: worktree), added.succeeded,
+              let tree = try? await Shell.run("env", env + ["write-tree"], cwd: worktree), tree.succeeded else { return nil }
+        return tree.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     public func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String) {
         let old = (try? await Shell.run("git", ["show", "\(base):\(path)"], cwd: worktree)).flatMap { $0.succeeded ? $0.stdout : nil } ?? ""
         return (old, Self.text(at: (worktree as NSString).appendingPathComponent(path)))

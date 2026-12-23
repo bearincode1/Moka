@@ -173,7 +173,9 @@ final class CommandReviewTests: XCTestCase {
         let (runner, host, _, _, _, store) = makeRunner()
         let id = try await runner.launch(request(recipe(step("run-tests", role: "coder"), review("rev", checks: ["run-tests"]))))
         await settle()
-        host.complete(try XCTUnwrap(host.starts.last?.id), "STATUS: done\nI could not run anything.")
+        let tests = try XCTUnwrap(host.starts.last?.id)
+        host.complete(tests, "STATUS: done\nI could not run anything."); await settle()
+        host.complete(tests, "There is none.") // asked for its verdict
         try await waitFor("the review") { runner.run(id)?.executions["rev"]?.state == .done }
         XCTAssertEqual(runner.run(id)?.executions["rev"]?.verdict, .changesRequested,
                        "tests that gave no result have not passed")
@@ -270,9 +272,13 @@ final class CommandReviewTests: XCTestCase {
         XCTAssertEqual(run.executions["rev"]?.verdict, .changesRequested)
         XCTAssertEqual(run.executions["rev"]?.state, .done)
         XCTAssertEqual(store.output(run: id, key: "rev"), """
+            Must fix:
+
             a.swift:12 [high] Null deref
               Null deref comment
               Suggested change: fix Null deref
+
+            Optional (fix one only when it is right, small and safe; the change is not held back by them):
 
             b.swift:3 [low] Naming
               Naming comment

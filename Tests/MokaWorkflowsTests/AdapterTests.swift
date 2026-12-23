@@ -317,6 +317,33 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(versions.new, "changed\nmore\n")
     }
 
+    /// What a loop compares to see whether a pass changed anything: every edit counts, staged or not, and looking at it
+    /// leaves the repository as it was.
+    func testFingerprintFollowsTheWorktreeAndTouchesNothing() async throws {
+        let git = GitWorkflowWorkspace(projectRoot: repo)
+        func objects() -> Int { FileManager.default.subpaths(atPath: repo + "/.git/objects")?.count ?? 0 }
+        let before = (index: FileManager.default.contents(atPath: repo + "/.git/index"), objects: objects())
+        let read = await git.fingerprint(worktree: repo)
+        let first = try XCTUnwrap(read)
+        let again = await git.fingerprint(worktree: repo)
+        XCTAssertEqual(again, first)
+
+        try "new\n".write(toFile: repo + "/new.txt", atomically: true, encoding: .utf8)
+        let untracked = await git.fingerprint(worktree: repo)
+        XCTAssertNotNil(untracked)
+        XCTAssertNotEqual(untracked, first, "a new file counts")
+        XCTAssertEqual(FileManager.default.contents(atPath: repo + "/.git/index"), before.index)
+        XCTAssertEqual(objects(), before.objects)
+        let status = try await Shell.output("git", ["status", "--porcelain"], cwd: repo)
+        XCTAssertEqual(status.trimmingCharacters(in: .whitespacesAndNewlines), "?? new.txt")
+
+        try FileManager.default.removeItem(atPath: repo + "/new.txt")
+        let undone = await git.fingerprint(worktree: repo)
+        XCTAssertEqual(undone, first, "the same content is the same state")
+        let none = await git.fingerprint(worktree: tempRoot + "/nowhere")
+        XCTAssertNil(none)
+    }
+
     func testChangedFilesKnowRenamesBinariesAndLinks() async throws {
         let git = GitWorkflowWorkspace(projectRoot: repo)
         let base = try await git.headCommit()
@@ -407,7 +434,7 @@ final class AdapterTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
     }
 
-    func testShellCommandRunnerKillsChildrenAndKeepsLast200Lines() async {
+    func testShellCommandRunnerKillsChildrenAndKeepsTheWholeOutput() async {
         let r = ShellCommandRunner()
         let start = Date()
         let res = await r.run("(sleep 10; echo late) & wait", cwd: NSTemporaryDirectory(), timeoutSec: 1)
@@ -416,11 +443,46 @@ final class AdapterTests: XCTestCase {
 
         let many = await r.run("seq 1 500", cwd: tempRoot, timeoutSec: 10)
         let lines = many.output.components(separatedBy: "\n")
-        XCTAssertEqual(lines.count, 200)
-        XCTAssertEqual(lines.first, "301")
+        XCTAssertEqual(lines.count, 500, "a failure early in a long log is not lost")
+        XCTAssertEqual(lines.first, "1")
         XCTAssertEqual(lines.last, "500")
         let pwd = await r.run("pwd", cwd: tempRoot, timeoutSec: 10)
         XCTAssertEqual(canonicalPath(pwd.output), tempRoot)
+    }
+
+    /// The command is over when its shell is: a server it left running must not hold it until the timeout, nor turn
+    /// tests that passed into a time-out.
+    func testShellCommandRunnerDoesNotWaitForWhatTheCommandLeftRunning() async throws {
+        let marker = "sleep 32\(Int.random(in: 100...999))"
+        let r = ShellCommandRunner()
+        let start = Date()
+        let left = await r.run("\(marker) & echo passed", cwd: NSTemporaryDirectory(), timeoutSec: 20)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 8)
+        XCTAssertEqual(left.exitCode, 0)
+        XCTAssertFalse(left.timedOut)
+        XCTAssertEqual(left.output, "passed")
+        let ps = try await Shell.run("pgrep", ["-f", marker])
+        XCTAssertEqual(ps.exitCode, 1, "process still running: \(ps.stdout)")
+    }
+
+    /// A daemon in a process group of its own survives the kill but must not hold the command.
+    func testShellCommandRunnerIsNotHeldByADaemonWithItsOutput() async throws {
+        let r = ShellCommandRunner()
+        let start = Date()
+        let script = "import os, time\nif os.fork() == 0:\n    os.setsid()\n    time.sleep(12)\n"
+        let res = await r.run("python3 -c '\(script)'; sleep 30", cwd: NSTemporaryDirectory(), timeoutSec: 2)
+        XCTAssertTrue(res.timedOut)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 8)
+    }
+
+    func testShellCommandRunnerTimesOutACommandThatClosedItsOutput() async {
+        let r = ShellCommandRunner()
+        let start = Date()
+        let res = await r.run("exec >/dev/null 2>&1; sleep 20", cwd: NSTemporaryDirectory(), timeoutSec: 1)
+        XCTAssertTrue(res.timedOut)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 6)
+        let ok = await r.run("exec >/dev/null 2>&1; sleep 0.3; exit 4", cwd: NSTemporaryDirectory(), timeoutSec: 10)
+        XCTAssertEqual(ok.exitCode, 4)
     }
 
     func testShellCommandRunnerConcurrentRunsAndSigpipe() async {

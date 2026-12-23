@@ -524,7 +524,7 @@ extension ProjectWindowController {
 
     /// A run's banner for its status: when it comes to need the user, completes or fails. Nil for the others (running,
     /// and paused, stopped or finished, which the user did).
-    static func workflowNotificationBody(_ status: RunStatus) -> String? {
+    static func workflowNotificationBody(_ status: RunStatus, unresolved: String? = nil) -> String? {
         switch status {
         case .needsUser(.approval): return "Review and approve to continue"
         case .needsUser(.questions): return "Answer the step’s questions"
@@ -532,7 +532,7 @@ extension ProjectWindowController {
         case .needsUser(.nothingToReview): return "No changes to review. Check the coder’s work."
         case .needsUser(.reviewIncomplete): return "Some changes were not reviewed. Decide whether to go on."
         case .needsUser(.sessionWaiting): return "The agent is waiting for input or permission"
-        case .completed: return "Completed. Ready to finish."
+        case .completed: return unresolved.map { "Completed, but \($0). Look at it before you finish." } ?? "Completed. Ready to finish."
         case .failed(let message): return message.isEmpty ? "Failed" : "Failed: \(message)"
         case .running, .paused, .stopped, .finished, .inReview: return nil
         }
@@ -578,7 +578,7 @@ extension ProjectWindowController {
     }
 
     private func notifyWorkflowTransition(_ run: WorkflowRun) {
-        guard let body = Self.workflowNotificationBody(run.status),
+        guard let body = Self.workflowNotificationBody(run.status, unresolved: run.unresolvedText),
               Self.shouldNotifyWorkflow(enabled: agentNotificationsEnabled, appActive: NSApp.isActive,
                                         windowActive: window?.isKeyWindow == true, selected: displayedWorkflowRunID,
                                         run: run.id) else { return }

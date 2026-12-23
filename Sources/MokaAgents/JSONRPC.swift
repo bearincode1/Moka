@@ -1,10 +1,12 @@
 import Foundation
 import MokaCore
 
-public struct JSONRPCError: Error, LocalizedError {
+public struct JSONRPCError: Error, LocalizedError, @unchecked Sendable {
     public var code: Int
     public var message: String
-    public init(code: Int, message: String) { self.code = code; self.message = message }
+    /// What the other side attached to the error (plain JSON values, never changed): agents put the real reason here.
+    public var data: Any?
+    public init(code: Int, message: String, data: Any? = nil) { self.code = code; self.message = message; self.data = data }
     public var errorDescription: String? { message }
 }
 
@@ -223,7 +225,7 @@ public final class JSONRPCConnection: @unchecked Sendable {
             lock.unlock()
             if let err = obj["error"] as? [String: Any] {
                 cont?.resume(throwing: JSONRPCError(code: err["code"] as? Int ?? -32603,
-                                                    message: err["message"] as? String ?? "error"))
+                                                    message: err["message"] as? String ?? "error", data: err["data"]))
             } else {
                 cont?.resume(returning: obj["result"] ?? NSNull())
             }

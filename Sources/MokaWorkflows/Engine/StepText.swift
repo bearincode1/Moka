@@ -12,16 +12,29 @@ public enum StepText {
     /// Rounds of questions a step may ask in one execution: the first and up to two follow-ups.
     public static let maxQuestionRounds = 3
 
-    /// The last `verdict: <value>` line of a reply, case-insensitive; `changes_requested` and `changesRequested` both match.
+    /// The last `VERDICT: <value>` line of a reply, in any case and through Markdown decoration (backticks as the role
+    /// files show it, emphasis, a bullet, a quote or a heading). `CHANGES_REQUESTED`, `changesRequested` and "changes
+    /// requested" are the same; a remark may follow in parentheses or after a dash. A line that names two verdicts (the
+    /// instruction repeated) or hedges is none.
     public static func verdict(in reply: String) -> Verdict? {
         var found: Verdict?
         for line in reply.components(separatedBy: .newlines) {
-            let t = line.trimmingCharacters(in: .whitespaces)
-            guard let r = t.range(of: #"^verdict\s*:\s*"#, options: [.regularExpression, .caseInsensitive]) else { continue }
-            let word = t[r.upperBound...].trimmingCharacters(in: .whitespaces)
-                .replacingOccurrences(of: "_", with: "").lowercased()
-            if let v = [Verdict.approved, .changesRequested, .passed, .failed].first(where: { $0.rawValue.lowercased() == word }) {
-                found = v
+            guard line.range(of: "verdict", options: .caseInsensitive) != nil else { continue }
+            let t = line.replacingOccurrences(of: #"^[\s*_`>#-]+"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"[*`]"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            guard let head = t.range(of: #"^verdict\s*:\s*"#, options: [.regularExpression, .caseInsensitive]),
+                  let word = t.range(of: #"^(approved|changes[_ -]?requested|passed|failed)(?=\s*(?:[.!]?$|[—–(]|- ))"#,
+                                     options: [.regularExpression, .caseInsensitive], range: head.upperBound..<t.endIndex)
+            else { continue }
+            // "PASSED (or FAILED)": the choice as the instruction gives it.
+            guard t[word.upperBound...].range(of: #"(?:\bor|[/|])\s*(?:approved|changes[_ -]?requested|passed|failed)\b"#,
+                                              options: [.regularExpression, .caseInsensitive]) == nil else { continue }
+            switch t[word].lowercased().first {
+            case "a": found = .approved
+            case "c": found = .changesRequested
+            case "p": found = .passed
+            default: found = .failed
             }
         }
         return found
@@ -199,9 +212,53 @@ public enum StepText {
         return .blocked(reason.trimmingCharacters(in: .whitespaces))
     }
 
-    /// What an approval gate sends the revise step: its artifact names joined with ", ", then the user's feedback.
-    public static func revise(artifacts: [String], feedback: String) -> String {
-        "Revise \(artifacts.joined(separator: ", ")) based on this feedback:\n\n\(feedback)"
+    enum Unfinished: Equatable {
+        case cutOff, noReply
+        /// The step failed with this error and the user retries it.
+        case failed(String)
+    }
+
+    /// What a step whose turn ended before it was done is sent.
+    static func goOn(_ why: Unfinished) -> String {
+        switch why {
+        case .cutOff:
+            return "You were cut off before you finished. Go on from where you were; do not start again. When you are done, "
+                + "give the step's whole result in your final message, as asked."
+        case .noReply:
+            return "Your turn ended without a final message. If the work is not finished, finish it. Then give the step's "
+                + "result, as asked."
+        case .failed(let error):
+            return "The step ended before it was done" + (error.isEmpty ? "" : ": \(error)") + (error.hasSuffix(".") ? " " : ". ")
+                + "Try again from where you were; keep the work that is already done. When you are done, give the step's whole "
+                + "result in your final message, as asked."
+        }
+    }
+
+    /// What a step whose verdict the recipe reads is sent when its reply gave none.
+    static func askVerdict(_ choices: [Verdict]) -> String {
+        "Your result has no verdict, and the recipe needs one to go on. Reply with exactly one line: "
+            + choices.map { "`VERDICT: \(word($0))`" }.joined(separator: " or ") + ". Do not do more work."
+    }
+
+    /// How a verdict is written in a reply.
+    static func word(_ v: Verdict) -> String {
+        switch v {
+        case .approved: return "APPROVED"
+        case .changesRequested: return "CHANGES_REQUESTED"
+        case .passed: return "PASSED"
+        case .failed: return "FAILED"
+        }
+    }
+
+    /// What an approval gate sends the revise step: its artifact names joined with ", ", then the user's feedback, then
+    /// the paths of the documents the user changed by hand (`edited`), which the step's own copy does not have.
+    public static func revise(artifacts: [String], feedback: String, edited: [String] = []) -> String {
+        var text = "Revise \(artifacts.joined(separator: ", ")) based on this feedback:\n\n\(feedback)"
+        if !edited.isEmpty {
+            text += "\n\nThe user edited \(edited.joined(separator: ", ")) by hand after you wrote it. Read it again as it is now "
+                + "and keep their edits."
+        }
+        return text
     }
 
     /// The feedback an approval gate sends: the passage comments grouped per artifact (in `order`, then any other

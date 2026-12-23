@@ -16,6 +16,8 @@ extension WorkflowRunner {
     /// keeps `needs == .loopCap` through interruption and stop, so a re-walk returns to the cap without another pass.
     func executeRepeat(_ node: RepeatNode, key: String, run id: UUID) async throws {
         if run(id)?.executions[key]?.needs == .loopCap { return try waitAtCap(node, key: key, run: id) }
+        // What the worktree was like when the last pass ended, for a loop whose agents change files.
+        var before: String?
         do {
             let first = run(id)?.executions[key]?.pass == nil
             updateExecution(id, key: key, nodeID: node.id, event: first ? ("● \(node.id) pass 1", "info") : nil) { e in
@@ -38,20 +40,27 @@ extension WorkflowRunner {
                         Self.markRepeatDone(&r, key: key, nodeID: node.id, verdict: outcome.verdict, at: now())
                     }
                 }
-                if pass < cap {
+                // A pass that changed nothing leaves the next one the same work and the same outcome.
+                let after = pass < cap || before != nil ? await state(of: node, run: current) : nil
+                try Task.checkCancellation()
+                let changedNothing = pass < cap && after != nil && after == before
+                before = after
+                if pass < cap, !changedNothing {
                     updateExecution(id, key: key, nodeID: node.id, event: ("● \(node.id) pass \(pass + 1)", "info")) { e in
                         e.verdict = outcome.verdict
                         e.pass = pass + 1
                     }
                     continue
                 }
-                let reached = "\(node.id) reached its cap of \(cap) passes"
+                let reached = changedNothing ? "\(node.id) changed nothing in pass \(pass)"
+                    : "\(node.id) reached its cap of \(cap) passes"
                 switch node.onMaxIterations {
                 case .pause:
                     update(id, event: (reached, "warn")) { r in
                         r.executions[key]?.verdict = outcome.verdict
                         r.executions[key]?.state = .needsUser
                         r.executions[key]?.needs = .loopCap
+                        r.executions[key]?.changedNothing = changedNothing ? true : nil
                         Self.setNeedsUser(&r, .loopCap)
                     }
                     throw WalkStop.awaitingUser(.loopCap) // the user's choice starts a new walker
@@ -77,6 +86,22 @@ extension WorkflowRunner {
             }
             throw error
         }
+    }
+
+    /// What a loop's passes work on: the worktree's files and the run's own folder, which the repository may ignore. Nil
+    /// when no agent in the loop changes files (a command tried again may well come out differently) or it is not known.
+    private func state(of node: RepeatNode, run: WorkflowRun) async -> String? {
+        guard let worktree = run.worktree,
+              writes(.loop(node), run) || node.steps.contains(where: { n in
+                  n.allNodes().contains { if case .step(let s) = $0 { return !s.artifacts.isEmpty } else { return false } }
+              }),
+              let tree = await git.fingerprint(worktree: worktree) else { return nil }
+        let dir = URL(fileURLWithPath: worktree).appendingPathComponent(Self.runDir(run.slug))
+        let files = (FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+            .sorted { $0.path < $1.path }
+        return ([tree] + files.compactMap { url in
+            (try? Data(contentsOf: url)).map { url.lastPathComponent + Self.sha256($0) }
+        }).joined(separator: "\n")
     }
 
     /// A repeat that was waiting at its cap when the run was interrupted or stopped: waits there again.
@@ -412,7 +437,12 @@ extension WorkflowRunner {
             throw fail("No agent resolved for role \(step.role)")
         }
         guard let worktree = run.worktree else { throw fail("The run has no worktree") }
-        let text = StepText.revise(artifacts: node.artifacts, feedback: feedback)
+        let edited = node.artifacts.filter { name in
+            guard let n = run.revisions[name], let asked = store.revision(run: id, artifact: name, revision: n),
+                  let url = Self.artifactURL(run, name), let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
+            return text != asked
+        }.compactMap { run.artifacts[$0] }
+        let text = StepText.revise(artifacts: node.artifacts, feedback: feedback, edited: edited)
 
         do { try await ensureWritable(id, role.access == .write) } catch {
             guard launches[ref] == token, !(error is CancellationError) else { throw CancellationError() }
@@ -459,7 +489,7 @@ extension WorkflowRunner {
 
         let reply: String
         do {
-            reply = try await awaitTurn(sid, ref: ref, token: token, nodeID: step.id, begun: begun)
+            reply = try await awaitResult(sid, ref: ref, token: token, nodeID: step.id, begun: begun)
         } catch let e as SessionFailure {
             throw fail(e.message)
         }
@@ -529,7 +559,7 @@ extension WorkflowRunner {
 // MARK: - Command and review
 
 extension WorkflowRunner {
-    /// Runs the rendered command in the run's worktree (writable) and records its output (the last lines, after
+    /// Runs the rendered command in the run's worktree (writable) and records its output (its last 200 lines, after
     /// `(timed out after N s)` when it timed out; also as `{{id.output}}`), exit code and verdict: `passed` on exit 0,
     /// else `failed`. The node is done either way. The rendered command is saved as the execution's prompt.
     ///
@@ -552,8 +582,8 @@ extension WorkflowRunner {
     }
 
     /// Runs a rendered command for a command node or a step (`asStep`) in the writable worktree and records it. A command
-    /// node's output is what the command printed (after `(timed out after N s)` when it timed out); a step's is the
-    /// digest (`CommandDigest`), with what the command printed stored apart.
+    /// node's output is the end of what the command printed (after `(timed out after N s)` when it timed out); a step's is
+    /// the digest (`CommandDigest`). All it printed is stored apart when the output does not hold it.
     func runShell(_ command: String, nodeID: String, timeoutSec: Int, asStep: Bool, key: String, worktree: String,
                   run id: UUID, ref: ExecutionRef, token: UUID, fail: (String) -> RunnerError) async throws {
         do { try await ensureWritable(id, true) } catch {
@@ -572,15 +602,19 @@ extension WorkflowRunner {
         let result = await commands.run(command, cwd: worktree, timeoutSec: timeoutSec)
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
-        let output: String
-        if asStep {
-            output = CommandDigest.make(command: command, exitCode: result.exitCode, timedOut: result.timedOut,
-                                        timeoutSec: timeoutSec, output: result.output)
-            do { try store.writeFullOutput(result.output, run: id, key: key) } catch {
-                log.error("Could not save the full output: \(error.localizedDescription)")
+        // Off the main actor: a build's log is megabytes.
+        let output = await Task.detached {
+            if asStep {
+                return CommandDigest.make(command: command, exitCode: result.exitCode, timedOut: result.timedOut,
+                                          timeoutSec: timeoutSec, output: result.output)
             }
-        } else {
-            output = result.timedOut ? "(timed out after \(timeoutSec) s)\n" + result.output : result.output
+            let tail = CommandDigest.tail(result.output)
+            return result.timedOut ? "(timed out after \(timeoutSec) s)\n" + tail : tail
+        }.value
+        guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
+        // Nil removes what an earlier try of the node left.
+        do { try store.writeFullOutput(asStep || !output.hasSuffix(result.output) ? result.output : nil, run: id, key: key) } catch {
+            log.error("Could not save the full output: \(error.localizedDescription)")
         }
         let hasOutput = save(output, run: id, key: key)
         let verdict: Verdict = result.exitCode == 0 ? .passed : .failed
@@ -602,12 +636,15 @@ extension WorkflowRunner {
     /// when it left files out, the run waits for the user, who accepts it as it is (`skip`) or reviews again. Blocking
     /// findings request changes either way.
     ///
+    /// In a loop with passes left, a check that failed asks for changes without a review: the code will change first. The
+    /// last pass reviews whatever the checks say, so the user who decides at the cap has the whole picture.
+    ///
     /// Nothing to review (no reviewable changes against the base: none yet, or only in the run's folder or in files the
     /// engine skips): the run waits for the user, who skips the review (`skip`) or asks the coder and reviews again
     /// (`reviewAgain`). The marker survives interruption and stop, so a re-walk waits again without reviewing. A stop or
     /// a cancelled parallel branch ignores the review's late result. Replay: a review interrupted (or cancelled) before
     /// it ended runs again from scratch.
-    func executeReview(_ node: ReviewNode, key: String, run id: UUID) async throws {
+    func executeReview(_ node: ReviewNode, key: String, run id: UUID, loop: (Int, Int)? = nil) async throws {
         let ref = ExecutionRef(run: id, key: key)
         let token = UUID()
         launches[ref] = token
@@ -619,6 +656,19 @@ extension WorkflowRunner {
             try awaitReviewChoice(choice, key: key, run: id, detail: run.executions[key]?.error,
                                   event: choice == .nothingToReview ? "\(node.id) has nothing to review" : "\(node.id) did not review every change")
         }
+        // A check that failed or gave no result blocks, whatever the reviewer makes of it: tests that did not pass are
+        // a blocking finding, so a loop does not approve until they do.
+        let failedChecks = Self.failedChecks(node, run: run)
+        if let loop, loop.0 < loop.1, failedChecks.contains(where: { $0.hasSuffix(" failed") }) {
+            launches[ref] = nil
+            let output = failedChecks.map { "Check \($0)." }.joined(separator: "\n\n") + "\n\nThe changes were not reviewed in this pass."
+            let hasOutput = save(output, run: id, key: key)
+            let event = failedChecks.joined(separator: ", ") + " → changes requested, not reviewed yet"
+            return update(id, event: ("└ \(node.id): \(event)", "warn")) { r in
+                Self.begin(&r, key: key, nodeID: node.id, at: now())
+                Self.finish(&r, key: key, nodeID: node.id, verdict: .changesRequested, hasOutput: hasOutput, at: now())
+            }
+        }
         guard let agent = run.agents[node.role] else { throw fail("No agent resolved for role \(node.role)") }
         guard let worktree = run.worktree else { throw fail("The run has no worktree") }
         do { try await ensureWritable(id, false) } catch {
@@ -628,8 +678,10 @@ extension WorkflowRunner {
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
         let reviewKey = "workflow|\(id.uuidString)|\(key)"
-        // The same step in the loop's last pass: this one checks what became of its findings.
+        // The step's last review, in an earlier pass of the loop: this one checks what became of its findings.
         let previousReview = run.latest[node.id].flatMap { run.executions[$0]?.reviewKey }
+            ?? run.executions.values.filter { $0.nodeID == node.id && $0.key != key && $0.reviewKey != nil }
+                .max { ($0.endedAt ?? .distantPast, $0.key) < ($1.endedAt ?? .distantPast, $1.key) }?.reviewKey
         update(id, event: ("● \(node.id) reviewing", "info")) { r in
             Self.begin(&r, key: key, nodeID: node.id, at: now())
             r.executions[key]?.reviewKey = reviewKey
@@ -665,10 +717,8 @@ extension WorkflowRunner {
         }
         guard launches[ref] == token, !Task.isCancelled else { throw CancellationError() }
 
-        // A check that failed or gave no result blocks, whatever the reviewer made of it: tests that did not pass are
-        // a blocking finding, so a loop does not approve until they do.
-        let failedChecks = Self.failedChecks(node, run: self.run(id) ?? run)
-        let output = (failedChecks.map { "Check \($0)." } + [Self.reviewOutput(review.findings.filter { $0.status != .rejected })])
+        let open = review.findings.filter { $0.status != .rejected }
+        let output = (failedChecks.map { "Check \($0)." } + [Self.reviewOutput(open, blocks: { Self.isBlocking($0, node) })])
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
         let blocking = review.findings.filter { Self.isBlocking($0, node) }.count
         let approved = blocking == 0 && failedChecks.isEmpty
@@ -755,6 +805,14 @@ extension WorkflowRunner {
             Self.setNeedsUser(&r, choice)
         }
         throw WalkStop.awaitingUser(choice)
+    }
+
+    /// The findings that hold the change back first, then the others under a line that says they are the coder's call.
+    static func reviewOutput(_ findings: [ReviewFinding], blocks: (ReviewFinding) -> Bool) -> String {
+        let must = findings.filter(blocks), other = findings.filter { !blocks($0) }
+        guard !other.isEmpty else { return reviewOutput(must) }
+        let optional = "Optional (fix one only when it is right, small and safe; the change is not held back by them):\n\n" + reviewOutput(other)
+        return must.isEmpty ? optional : "Must fix:\n\n" + reviewOutput(must) + "\n\n" + optional
     }
 
     /// One block per finding: `<file>:<line> [<severity>] <title>`, then the comment and the suggested change,

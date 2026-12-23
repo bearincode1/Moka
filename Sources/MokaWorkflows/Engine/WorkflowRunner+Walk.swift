@@ -11,6 +11,8 @@ struct TurnWaiter {
     let token: UUID
     var begun: Bool
     var settling = false
+    /// The usage limit's reset the run's log already mentions.
+    var limitNoted: Date?
     let continuation: CheckedContinuation<String, Error>
 }
 
@@ -31,6 +33,7 @@ extension WorkflowRunner {
             if walkers[id]?.generation == generation {
                 walkers[id] = nil
                 pauseRequests.remove(id)
+                releaseSessions(id)
                 notify(id) // what the user can answer depends on it
             }
         }
@@ -38,7 +41,13 @@ extension WorkflowRunner {
         do {
             try await walk(recipe.steps, prefix: nil, run: id, loop: nil)
             try Task.checkCancellation()
-            update(id, event: ("✓ Run completed · Finish… to open the PR or merge", "ok")) { $0.status = .completed }
+            let open = run(id).map(unresolved) ?? []
+            let event = open.isEmpty ? ("✓ Run completed · Finish… to open the PR or merge", "ok")
+                : ("▲ Run completed, but \(open.joined(separator: ", ")) did not pass · look at it before you finish", "warn")
+            update(id, event: event) { r in
+                r.unresolved = open.isEmpty ? nil : open
+                r.status = .completed
+            }
             await restoreWritableAtEnd(id)
         } catch is CancellationError {
             // Superseded: whoever cancelled owns the run's state.
@@ -50,6 +59,39 @@ extension WorkflowRunner {
             update(id, event: ("✗ Run failed · \(message)", "error")) { $0.status = .failed(message) }
             await restoreWritableAtEnd(id)
         }
+    }
+
+    /// The checks that ended without passing with nothing after them that could have put it right: a run ends on them
+    /// when its recipe does not say what to do then. Not what the user accepted (`continuedByUser`).
+    func unresolved(_ run: WorkflowRun) -> [String] {
+        var open: [String] = []
+        func visit(_ nodes: [WorkflowNode], prefix: String?) {
+            for node in nodes {
+                let key = prefix.map { "\($0)/\(node.id)" } ?? node.id
+                if case .sequence(let s) = node { visit(s.steps, prefix: key); continue }
+                if writes(node, run) { open = [] } // it may have fixed what failed before it
+                guard let e = run.executions[key], !e.continuedByUser, e.verdict == .failed || e.verdict == .changesRequested
+                else { continue }
+                open.append(node.id)
+            }
+        }
+        visit(run.recipe.steps, prefix: nil)
+        return open
+    }
+
+    /// Whether an agent step with write access is or is in `node`.
+    func writes(_ node: WorkflowNode, _ run: WorkflowRun) -> Bool {
+        node.allNodes().contains { n in
+            guard case .step(let step) = n else { return false }
+            return role(step.role, of: run)?.access == .write && run.latest[step.id].flatMap { run.executions[$0]?.ranCommand } != true
+        }
+    }
+
+    /// The run stands still (done, failed, stopped or waiting for the user): its agents' processes need not wait with it.
+    private func releaseSessions(_ id: UUID) {
+        guard let run = run(id) else { return }
+        let ids = Set(run.executions.values.compactMap(\.sessionID)).union(run.stepSessions.values)
+        sessions.release(ids.sorted { $0.uuidString < $1.uuidString })
     }
 
     /// A node boundary: while a pause is requested, the run is saved paused (by the first branch to hold) and the
@@ -120,7 +162,7 @@ extension WorkflowRunner {
         case .command(let node):
             try await executeCommand(node, key: key, previousID: previousID, run: id, loop: loop)
         case .review(let node):
-            try await executeReview(node, key: key, run: id)
+            try await executeReview(node, key: key, run: id, loop: loop)
         }
     }
 
@@ -209,7 +251,9 @@ extension WorkflowRunner {
 
         let sid: UUID
         var begun = true
-        if let e = self.run(id)?.executions[key], e.questions != nil {
+        if let resumed = try await goOnAfterFailure(ref, token: token, nodeID: step.id) {
+            (sid, begun) = (resumed, false)
+        } else if let e = self.run(id)?.executions[key], e.questions != nil {
             (sid, begun) = try await sendAnswers(e, step: step, prompt: prompt, title: title, agent: agent,
                                                  worktree: worktree, readOnly: role.access == .readOnly, run: run,
                                                  ref: ref, token: token, fail: fail)
@@ -277,7 +321,7 @@ extension WorkflowRunner {
 
         let reply: String
         do {
-            reply = try await awaitTurn(sid, ref: ref, token: token, nodeID: step.id, begun: begun)
+            reply = try await awaitResult(sid, ref: ref, token: token, nodeID: step.id, begun: begun)
         } catch let e as SessionFailure {
             throw fail(e.message)
         }
@@ -311,11 +355,18 @@ extension WorkflowRunner {
         if case .blocked(let reason) = StepText.status(in: reply) {
             throw failBlocked(reply, reason: reason, step: step, saveOutput: step.captureOutput, key: key, run: id, fail: fail)
         }
-        let hasOutput = try await captureTurn(reply, step: step, readOnly: role.access == .readOnly,
+        // A verdict the recipe decides on is asked for rather than read as "not passed".
+        var verdict = StepText.verdict(in: reply)
+        var output = reply
+        if verdict == nil, let choices = run.recipe.verdictChoices(of: step.id),
+           let answer = try await askVerdict(choices, sid: sid, ref: ref, token: token, nodeID: step.id) {
+            verdict = StepText.verdict(in: answer)
+            output += "\n\n" + answer
+        }
+        let hasOutput = try await captureTurn(reply, output: output, step: step, readOnly: role.access == .readOnly,
                                               saveOutput: step.captureOutput, artifacts: artifacts, key: key, run: run,
                                               worktree: worktree, fail: fail)
 
-        let verdict = StepText.verdict(in: reply)
         launches[ref] = nil
         update(id, event: ("└ \(step.id) done · \(verdict?.rawValue ?? "no verdict")", "ok")) { r in
             r.executions[key]?.state = .done
@@ -324,6 +375,8 @@ extension WorkflowRunner {
             r.executions[key]?.hasOutput = hasOutput
             r.latest[step.id] = key
         }
+        // Its next pass is a new session: this one's agent has nothing left to do.
+        if !step.continueSession { sessions.release([sid]) }
     }
 
     /// Sends the user's answers to the step's questions (`StepText.answers`). A turn sent before an interruption whose
@@ -442,16 +495,16 @@ extension WorkflowRunner {
         return fail(reason.isEmpty ? "\(step.id) is blocked" : "\(step.id) is blocked: \(reason)")
     }
 
-    /// Takes a step's finished turn: saves the reply as the output of execution `key` when `saveOutput`, writes it as
+    /// Takes a step's finished turn: saves the reply (`output`, when it differs) as the output of execution `key` when `saveOutput`, writes it as
     /// a read-only step's single artifact, then checks that every artifact exists. Returns whether the output was
     /// saved; a failure is thrown through `fail`.
-    func captureTurn(_ reply: String, step: StepNode, readOnly: Bool, saveOutput: Bool,
+    func captureTurn(_ reply: String, output: String? = nil, step: StepNode, readOnly: Bool, saveOutput: Bool,
                      artifacts: [(name: String, path: String)], key: String, run: WorkflowRun, worktree: String,
                      fail: (String) -> RunnerError) async throws -> Bool {
         var hasOutput = false
         if saveOutput {
             do {
-                try store.writeOutput(reply, run: run.id, key: key)
+                try store.writeOutput(output ?? reply, run: run.id, key: key)
                 hasOutput = true
             } catch {
                 log.error("Could not save output: \(error.localizedDescription)")
@@ -629,6 +682,11 @@ extension WorkflowRunner {
         switch status {
         case .starting, .working:
             waiters[sid]?.begun = true
+            if let until = sessions.waitsUntil(sid), until != w.limitNoted {
+                waiters[sid]?.limitNoted = until
+                let time = until.formatted(date: .omitted, time: .shortened)
+                update(id, event: ("❚❚ \(w.nodeID) reached the agent's usage limit · goes on by itself at \(time)", "warn")) { _ in }
+            }
             guard state == .needsUser else { return }
             update(id, event: ("\(w.nodeID) is working again", "info")) { r in
                 r.executions[w.ref.key]?.state = .running

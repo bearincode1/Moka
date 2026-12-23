@@ -271,6 +271,9 @@ public final class WorkflowRunner {
     }
 
     /// Resets a failed, cancelled or interrupted execution, and its enclosing containers, to pending and resumes.
+    ///
+    /// A step whose agent had begun the work goes on in its session the first time (`SessionRetry`); otherwise it starts
+    /// afresh, with the answers the user gave to its questions. A repeat that failed at its cap gets one more pass.
     public func retry(_ id: UUID, key: String) {
         let retryable: Set<NodeState> = [.failed, .cancelled, .interrupted]
         guard let run = run(id), canRestart(run), let state = run.executions[key]?.state, retryable.contains(state)
@@ -278,6 +281,17 @@ public final class WorkflowRunner {
         launches[ExecutionRef(run: id, key: key)] = nil
         let parts = key.split(separator: "/")
         let ancestors = parts.indices.dropFirst().map { parts[..<$0].joined(separator: "/") }
+        let nodeID = run.executions[key]?.nodeID ?? ""
+        let goesOn = run.executions[key].flatMap { e -> UUID? in
+            guard e.state == .failed, e.sessionRetry != .sent, case .step? = run.recipe.node(nodeID), let sid = e.sessionID,
+                  sessions.status(sid) != nil, sessions.hasWork(sid) else { return nil }
+            return sid
+        }
+        // Nothing in its last pass is left to run again: the repeat itself failed, at its cap.
+        let pass = run.executions[key]?.pass
+        let atCap = pass.map { n in
+            !run.executions.values.contains { $0.key.hasPrefix("\(key)[\(n)]/") && retryable.contains($0.state) }
+        } ?? false
         update(id, event: ("↻ Retrying \(key)", "info")) { r in
             for k in ancestors where r.executions[k].map({ retryable.contains($0.state) }) == true {
                 r.executions[k]?.state = .pending
@@ -287,19 +301,21 @@ public final class WorkflowRunner {
             e.state = .pending
             e.needs = nil
             e.error = nil
-            e.sessionID = nil
+            e.sessionID = goesOn
+            e.sessionRetry = goesOn == nil ? nil : .pending
+            if goesOn != nil { e.error = run.executions[key]?.error } // told to the agent, then cleared
             e.launchedAt = nil
             e.startedAt = nil
             e.endedAt = nil
             e.verdict = nil
             e.hasOutput = false
-            e.questions = nil // a step retried afresh may ask again
-            e.answered = false
-            e.answersSent = false
-            e.questionsNote = nil
-            e.questionRounds = []
-            e.followUps = true
+            if goesOn == nil { e.answersSent = false } // a new session gets the answers again
             e.replyBaseline = nil
+            if atCap, let pass {
+                e.extraPasses += 1
+                e.pass = pass + 1
+                e.changedNothing = nil
+            }
             e.continuedByUser = false // the re-run's output is the run's again
             r.executions[key] = e
         }
@@ -312,6 +328,7 @@ public final class WorkflowRunner {
         update(id, event: ("↻ \(e.nodeID) another pass", "info")) { r in
             r.executions[key]?.extraPasses += 1
             r.executions[key]?.pass = (e.pass ?? 0) + 1
+            r.executions[key]?.changedNothing = nil
             r.executions[key]?.state = .running
             r.executions[key]?.needs = nil
             r.status = .running

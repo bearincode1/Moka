@@ -96,7 +96,7 @@ set. Old flow runs and the sessions they started are no longer shown.
 | --- | --- |
 | **Approval gate** | Read the listed documents (one tab each, with **Open in editor**), then **Approve** or write feedback and **Request changes**. To comment on a passage, select it in the current file and press **Comment** (or right-click › Comment on Selection…): it is highlighted and listed under the document, where you can edit or delete it. Comments are kept until you send them, even if you close the app. **Request changes** sends every comment, grouped per document with its quoted passage, plus the general feedback if you wrote any. A comment whose passage is no longer in the file is marked "passage changed" and still sent. Approving with unsent comments asks first and discards them. The feedback goes to the step that writes those documents. It revises them in the same session, and the gate asks again. Each revision is kept. |
 | **Clarifying questions** (steps with `allowQuestions`) | One question at a time: what it decides, then its options with the recommended one already chosen. Pick one, choose **Other…** to write your own answer, or **Ask back instead** to send the step a question of yours. **Back** and **Next** move between the questions; the last page lists your answers (click one to change it) before **Send answers**. **Skip the rest** (⌘↩) sends what you chose so far and the recommendations for the rest. The step may ask up to 3 rounds: it answers your questions back first, and you can turn off **Let it ask a follow-up round** on the last page. Earlier rounds are listed there too. With `"allowQuestions": true` the step asks only when it needs to; with `"allowQuestions": "always"` it always asks first (1 to 5 questions about what you want, the scope and the trade-offs) and does the task once you answer. In a loop it asks first on pass 1 only; later passes ask only when they need to. |
-| **Loop hit its pass limit** | **Run one more pass**, **Continue anyway**, or **Stop**. |
+| **Loop hit its pass limit** | **Run one more pass**, **Continue anyway**, or **Stop**. The same when a pass changed nothing: the next one would only find the same, so the loop stops there and says so ("implement changed nothing in pass 2"). |
 | **Nothing to review** (a review node found no changes) | **Ask the coder** (opens the last writing step's session), **Review Again**, or **Skip**. |
 | **The agent asks for permission or input** | Open the session and answer it there. The step continues when the session goes idle. |
 
@@ -135,6 +135,21 @@ On GitLab, Moka sees each reviewer's current state only, with no time: a reviewe
 revision and asks for changes again looks unchanged, so the gate keeps waiting. Answer that round in Moka (or have
 them approve first).
 
+### When an agent breaks off
+
+A run is meant to work while you are away, so a passing problem doesn't end it:
+
+- an overloaded model, a dropped connection or a server error is tried again after 3, 15 and 45 seconds. An agent that
+  had begun its work is told to go on from where it was, not to start over. The transcript says so each time;
+- when your account's **usage limit** cuts a step off and it resets within 6 hours, the step waits and goes on by itself
+  a minute after the reset, at most twice in a row. The run's Activity says "‹step› reached the agent's usage limit ·
+  goes on by itself at 15:46" and the session reads **Waits until 15:46**. Stop the run or the session to call it off;
+- an agent that reaches its own limit for one turn is sent on, up to 3 times;
+- a step that ends its turn without a reply is asked for its result once before it fails.
+
+What is left fails the step with the reason the agent gave. **Retry** first tells the same session to go on, so the
+work it did is kept, with your answers to its questions; a second Retry starts the step afresh.
+
 ### Talking to step sessions
 
 Step sessions appear in the Agents tab, labelled with the run and step. You can message the **running** step at any
@@ -166,7 +181,8 @@ request: it pushes the code to the same request, replaces its title and descript
 run's step sessions.
 
 When its last step is done the run is **Ready to finish** (↑): the code is in its worktree, and **Finish…** is what
-is left. After a pull or merge request is opened the run is **In review**, not finished: Moka follows the request, and the
+is left. When a check outside any loop failed, or a review there asked for changes, and nothing was written after it,
+the status and the notification name it ("Ready to finish · verify did not pass"): look at it first. After a pull or merge request is opened the run is **In review**, not finished: Moka follows the request, and the
 header offers **Open PR**. The run becomes **Finished · Merged** or **Finished · Closed** when the request is merged or
 closed; the session's details then offer **Clean Up…** to remove the worktree and branches. Deleting the run and its
 worktree while the request is open asks whether to **Close the PR too** or **Leave it open**. A run never merges on its
@@ -188,12 +204,12 @@ run's Activity log: what it fixed and whether it pushed, has fixes ready, change
 
 | Recipe | What it does | Shape |
 | --- | --- | --- |
-| **feature-pipeline** | Kiro-style spec-driven feature | requirements → design loop (designer ⇄ design reviewer, ≤2) → **approve spec** → plan → code loop (implement → run tests → parallel correctness review + test review, until both approve, ≤3) → validate (≤2) |
-| **explore-plan-build** | Claude Code's recommended loop | explore (read-only) → plan with acceptance criteria → **approve plan** → build ⇄ check until it passes (≤3) → code review. A check command typed at launch runs as a command |
-| **tdd** | Test-driven development | write a failing test ⇄ confirm it fails for the right reason (≤2) → implement ⇄ run the tests until green (≤4) → code review |
+| **feature-pipeline** | Kiro-style spec-driven feature | requirements → design loop (designer ⇄ design reviewer, ≤2) → **approve spec** → plan → code loop (implement → run tests → parallel correctness review + test review, until both approve, ≤3) → validate; what it finds goes back through the code loop (≤2) |
+| **explore-plan-build** | Claude Code's recommended loop | explore (read-only) → plan with acceptance criteria → **approve plan** → build → check → code review, until the review approves (≤3). A check command typed at launch runs as a command |
+| **tdd** | Test-driven development | write a failing test ⇄ confirm it fails for the right reason (≤2) → implement → run the tests → code review, until green and approved (≤4) |
 | **openspec-change** | [OpenSpec](https://github.com/Fission-AI/OpenSpec)-style change, no CLI needed | explore → **your answers** to its questions → propose (proposal, design, tasks, spec deltas) → **approve change** → apply ⇄ review (≤3; apply may ask if the change is unclear) → archive into `openspec/` |
 | **openspec-cli** | OpenSpec with its CLI (`npm install -g @fission-ai/openspec`) | check the CLI (runs `openspec init` if there is no `openspec/`) → explore → **your answers** to its questions → write `openspec/changes/<id>/` ⇄ `openspec validate --strict` until it passes (≤3) → **approve change** → apply ⇄ review (≤3; apply may ask if the change is unclear) → `openspec archive`. Leave the change id empty to use the run's title in kebab-case (`Add dark mode` → `add-dark-mode`) |
-| **bugfix** | Root cause first | analyze → **approve bugfix spec** → fix ⇄ review (≤3) → verify |
+| **bugfix** | Root cause first | analyze → **approve bugfix spec** → fix ⇄ review (≤3) → verify; what it finds goes back to the fix (≤2) |
 | **quick-fix** | Flows as a recipe | short spec → **approve** → implement ⇄ review (≤3) |
 | **goal** | Work toward a goal | work ⇄ check until it's fully met (≤10 passes) |
 | **investigate** | Read-only question | one researcher step that writes a cited Markdown report |
@@ -210,7 +226,9 @@ review's `checks`. With a **test command** set for the project (Settings › Rec
 in the worktree and starts no agent; without one, the validator agent runs the tests as before. The launch sheet says
 which. The coder sees the last test run next to the findings. A check that failed, or an agent check that ended
 without a verdict (tests it could not run), makes the review ask for changes whatever the reviewer found, so a loop
-doesn't approve until the tests pass. A check that has not run yet does not count. Don't want that? Duplicate the recipe and remove the step.
+doesn't approve until the tests pass. While the loop has passes left, a failed check sends the coder back at once and
+the review is skipped ("not reviewed in this pass"): the code is about to change. The last pass is always reviewed.
+A check that has not run yet does not count. Don't want that? Duplicate the recipe and remove the step.
 
 **One spec shape.** quick-fix and explore-plan-build ask the planner for the same one-screen document: a title, what
 is true when it's done, **Acceptance criteria** (`AC-1: <observable> — check: <how>`, 2 to 6), Approach, Changes,
@@ -233,10 +251,11 @@ the same name takes precedence over the built-in.
 | **Parallel** | Runs branches at the same time. The join policy is `all` (the first failure cancels the rest), `allSettled` (wait for all of them) or `any` (the first success wins). Only read-only work may run in parallel. |
 | **Approval** | Stops for you on named spec documents, and names the step that revises them. `"reviewIn": "draftPR"` turns on **Review the spec in a draft PR** by default at launch (`"local"`, or nothing, leaves it off). |
 | **Command** | Runs a shell command in the worktree (600 s timeout by default). Exit 0 means `passed`, anything else `failed`. A failure is a verdict for a loop to act on, not a run failure. |
-| **Review** | Runs Moka's code review engine on the run's diff against its base. No blocking findings means `approved`, otherwise `changesRequested`. The default blocking severities are critical, high and medium. Optional `checks` names earlier steps or commands whose latest result the reviewer sees, and `level` (`essential`, `balanced`, `thorough`) overrides the project's pickiness. |
+| **Review** | Runs Moka's code review engine on the run's diff against its base. Its output lists what **must be fixed** apart from the optional findings, which don't hold the change back. No blocking findings means `approved`, otherwise `changesRequested`. The default blocking severities are critical, high and medium. Optional `checks` names earlier steps or commands whose latest result the reviewer sees, and `level` (`essential`, `balanced`, `thorough`) overrides the project's pickiness. |
 
 **Verdicts.** Agent steps get a verdict by ending their reply with `VERDICT: APPROVED`, `CHANGES_REQUESTED`, `PASSED`
-or `FAILED`. The built-in reviewer and validator roles are told to do so. A parallel gets a verdict from its branches
+or `FAILED`; bold text, a list mark or a full stop around the line don't matter. When a loop or a review reads a step's
+verdict and the reply has none, the step is asked for it once. The built-in reviewer and validator roles are told to do so. A parallel gets a verdict from its branches
 in that pass: `changesRequested` if any branch asks for changes, else `failed` if any failed, else `approved` if any
 approved, else `passed` (none when no branch gave one; under `any`, the winner's). So a loop can stop on a parallel.
 
@@ -249,7 +268,7 @@ step's result is its last message with a `STATUS:` line, a `VERDICT:` line or qu
 **A step that runs a command.** When a step's `command` renders to text, Moka runs it in the worktree and starts no
 session: exit 0 is `passed`, anything else (or a timeout) `failed`. What later steps and reviews read is a digest: one
 line when it passes; when it fails, the lines that look like failures and the last 20 lines, at most 80 lines and
-4,000 characters. The full output is in the step's detail pane. When the command renders empty, the agent runs the
+4,000 characters. A plain **Command** block hands on its last 200 lines. The full output is in the step's detail pane. When the command renders empty, the agent runs the
 step as written. A step with a command can't sit inside a parallel.
 
 **References** (filled in when the step starts; **Insert reference** in the editor lists only the valid ones):
@@ -363,10 +382,12 @@ When the same name exists in several places, the project wins over your user fol
 Most of a step's cost is the session itself and the files it reads, not its reply. So:
 
 - Set the project's **test command**. Each test run is then a shell command instead of an agent session: a one-pass
-  quick-fix starts 2 sessions instead of 3, feature-pipeline 7 instead of 9, and every further loop pass saves one
+  quick-fix starts 2 sessions instead of 3, feature-pipeline 7 instead of 8, and every further loop pass saves one
   more. A passing run hands on one line.
 - Keep the **Pointers** in an approved spec: they save the coder and reviewers from searching the code again.
 - Steps reply with a short result, not a report, so the next prompt stays small.
+- Tests that fail skip the code review of that pass, and a pass that changed nothing ends the loop.
+- A step's agent process ends once nothing goes on in its session; opening the session and writing to it starts it again.
 
 ## Limits
 

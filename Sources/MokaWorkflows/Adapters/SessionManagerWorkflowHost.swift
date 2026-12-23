@@ -115,6 +115,14 @@ public final class SessionManagerWorkflowHost: WorkflowSessionHost {
         manager.sessions.first { $0.id == id }?.interrupted ?? false
     }
 
+    public func turnEnd(_ id: UUID) -> StopReason? { manager.turnEnd(id) }
+
+    public func waitsUntil(_ id: UUID) -> Date? { manager.sessions.first { $0.id == id }?.waitsUntil }
+
+    public func hasWork(_ id: UUID) -> Bool { manager.hasWork(id) }
+
+    public func release(_ ids: [UUID]) { for id in ids { manager.disconnect(id) } }
+
     public func cancel(_ id: UUID) { manager.cancel(id) }
 
     public func close(_ id: UUID) { manager.stop(id) }

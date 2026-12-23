@@ -175,7 +175,7 @@ final class BuiltInRecipeTests: XCTestCase {
 
     func testFeaturePipelineShape() throws {
         let r = try builtInRecipe("feature-pipeline")
-        XCTAssertEqual(r.steps.map(\.id), ["requirements", "design-loop", "approve-spec", "plan", "code-loop", "validate-gate"])
+        XCTAssertEqual(r.steps.map(\.id), ["requirements", "design-loop", "approve-spec", "plan", "validate-gate"])
         XCTAssertEqual(r.inputs["task"]?.kind, .prompt)
         XCTAssertEqual(r.inputs["task"]?.required, true)
 
@@ -194,7 +194,12 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(gate.artifacts, ["requirements", "design"])
         XCTAssertEqual(gate.reviseStep, "design-draft")
 
-        guard case .loop(let code) = r.steps[4] else { return XCTFail("code-loop is not a repeat") }
+        guard case .loop(let gateLoop) = r.steps[4] else { return XCTFail("validate-gate is not a repeat") }
+        XCTAssertEqual(gateLoop.steps.map(\.id), ["code-loop", "validate"], "what does not hold goes back to the coder")
+        XCTAssertEqual(gateLoop.maxIterations, 2)
+        guard case .verdict(.passed, of: "validate")? = gateLoop.stopCondition else { return XCTFail("validate-gate stop") }
+
+        guard case .loop(let code) = gateLoop.steps[0] else { return XCTFail("code-loop is not a repeat") }
         XCTAssertEqual(code.steps.map(\.id), ["implement", "run-tests", "reviews"], "no aggregator")
         XCTAssertEqual(code.maxIterations, 3)
         guard case .verdict(.approved, of: "reviews")? = code.stopCondition else { return XCTFail("code-loop stop") }
@@ -205,10 +210,6 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(reviews.branches.map(\.id), ["review-correctness", "review-tests"])
         guard case .review(let correctness) = reviews.branches[0] else { return XCTFail("review-correctness is not a review") }
         XCTAssertEqual(correctness.role, "reviewer")
-
-        guard case .loop(let gateLoop) = r.steps[5] else { return XCTFail("validate-gate is not a repeat") }
-        XCTAssertEqual(gateLoop.steps.map(\.id), ["validate"])
-        guard case .verdict(.passed, of: "validate")? = gateLoop.stopCondition else { return XCTFail("validate-gate stop") }
     }
 
     // MARK: - Scripted runs
@@ -246,7 +247,7 @@ final class BuiltInRecipeTests: XCTestCase {
         try await finish(host, "run-tests", "STATUS: done\nswift test: pass\nVERDICT: PASSED")
         XCTAssertEqual(reviewer.briefs.first?.checks.map(\.name), ["run-tests"], "the review sees the tests' result")
         try await finish(host, "review-tests", "No findings.\nVERDICT: APPROVED")
-        XCTAssertEqual(runner.run(id)?.executions["code-loop[1]/reviews"]?.verdict, .changesRequested)
+        XCTAssertEqual(runner.run(id)?.executions["validate-gate[1]/code-loop[1]/reviews"]?.verdict, .changesRequested)
 
         // Pass 2: the coder's session continues with both reviews and the tests' result; the reviews approve.
         XCTAssertEqual(host.sends.map(\.id), [implement.id])
@@ -269,10 +270,10 @@ final class BuiltInRecipeTests: XCTestCase {
             "run-tests", "review-tests", "validate",
         ])
         XCTAssertEqual(run.executions["design-loop[1]/design-review"]?.verdict, .approved)
-        XCTAssertEqual(run.executions["code-loop[1]/reviews/review-correctness"]?.verdict, .changesRequested)
-        XCTAssertEqual(run.executions["code-loop[2]/reviews/review-correctness"]?.verdict, .approved)
-        XCTAssertEqual(run.executions["code-loop[2]/reviews"]?.verdict, .approved)
-        XCTAssertEqual(run.executions["code-loop"]?.pass, 2)
+        XCTAssertEqual(run.executions["validate-gate[1]/code-loop[1]/reviews/review-correctness"]?.verdict, .changesRequested)
+        XCTAssertEqual(run.executions["validate-gate[1]/code-loop[2]/reviews/review-correctness"]?.verdict, .approved)
+        XCTAssertEqual(run.executions["validate-gate[1]/code-loop[2]/reviews"]?.verdict, .approved)
+        XCTAssertEqual(run.executions["validate-gate[1]/code-loop"]?.pass, 2)
         XCTAssertEqual(run.executions["validate-gate[1]/validate"]?.verdict, .passed)
         XCTAssertEqual(reviewer.calls.count, 2)
         XCTAssertEqual(try artifact(runner, id, "requirements.md"), "# Requirements\nAC-1: a coupon lowers the total — check: CouponTests")
@@ -307,7 +308,7 @@ final class BuiltInRecipeTests: XCTestCase {
 
         let run = try XCTUnwrap(runner.run(id))
         XCTAssertEqual(run.status, .completed)
-        XCTAssertEqual(run.executions["code-loop[1]/run-tests"]?.verdict, .passed)
+        XCTAssertEqual(run.executions["validate-gate[1]/code-loop[1]/run-tests"]?.verdict, .passed)
         XCTAssertEqual(host.starts.map(\.title).map { $0.replacingOccurrences(of: "My run · ", with: "") }, [
             "requirements", "design-draft", "design-review", "plan", "implement", "review-tests", "validate",
         ])
@@ -382,25 +383,37 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(runner.run(id)?.approvals.map(\.artifact), ["bugfix"])
         await settle()
 
+        // Pass 1: the tests fail, so the coder goes on before anything is reviewed.
         let fix = try start(host, "fix")
         XCTAssertTrue(fix.prompt.contains("failing test"), fix.prompt)
         try await finish(host, "fix", "added a failing test, then fixed the rounding")
         try await finish(host, "run-tests", "1 failed: RoundingTest\nVERDICT: FAILED")
-        XCTAssertEqual(reviewer.briefs.first?.checks.first?.state, "failed")
-        XCTAssertEqual(runner.run(id)?.executions["fix-loop[1]/fix-review"]?.verdict, .changesRequested)
+        XCTAssertEqual(runner.run(id)?.executions["verify-loop[1]/fix-loop[1]/fix-review"]?.verdict, .changesRequested)
+        XCTAssertTrue(reviewer.calls.isEmpty)
         XCTAssertEqual(host.sends.map(\.id), [fix.id], "the coder's session continues")
-        XCTAssertTrue(host.sends[0].prompt.contains("Off by one"))
         XCTAssertTrue(host.sends[0].prompt.contains("1 failed: RoundingTest"), "the coder sees the failing test")
+        // Pass 2: the review asks for changes. Pass 3: it approves.
+        host.complete(fix.id, "fixed the rounding everywhere"); await settle()
+        try await finish(host, "run-tests", "all passed\nVERDICT: PASSED")
+        XCTAssertEqual(runner.run(id)?.executions["verify-loop[1]/fix-loop[2]/fix-review"]?.verdict, .changesRequested)
+        XCTAssertTrue(host.sends[1].prompt.contains("Off by one"))
         host.complete(fix.id, "fixed the off-by-one"); await settle()
         try await finish(host, "run-tests", "all passed\nVERDICT: PASSED")
-        XCTAssertEqual(runner.run(id)?.executions["fix-loop[2]/fix-review"]?.verdict, .approved)
+        XCTAssertEqual(runner.run(id)?.executions["verify-loop[1]/fix-loop[3]/fix-review"]?.verdict, .approved)
 
-        try await finish(host, "verify", "Tests pass.\nVERDICT: PASSED")
+        // A criterion that does not hold goes back to the coder, not to the validator again.
+        try await finish(host, "verify", "AC-1: pass\nAC-2: fail — refunds are off by a cent\nVERDICT: FAILED")
+        XCTAssertEqual(host.sends.map(\.id), [fix.id, fix.id, fix.id])
+        XCTAssertTrue(host.sends[2].prompt.contains("AC-2: fail — refunds are off by a cent"), host.sends[2].prompt)
+        host.complete(fix.id, "fixed the refunds"); await settle()
+        try await finish(host, "run-tests", "all passed\nVERDICT: PASSED")
+        try await finish(host, "verify", "AC-1: pass\nAC-2: pass\nVERDICT: PASSED")
         let run = try XCTUnwrap(runner.run(id))
         XCTAssertEqual(run.status, .completed)
-        XCTAssertEqual(run.executions["verify"]?.verdict, .passed)
-        XCTAssertEqual(host.starts.map(\.title),
-                       ["My run · analyze", "My run · fix", "My run · run-tests", "My run · run-tests", "My run · verify"])
+        XCTAssertNil(run.unresolved)
+        XCTAssertEqual(run.executions["verify-loop[2]/verify"]?.verdict, .passed)
+        XCTAssertEqual(reviewer.calls.count, 3)
+        XCTAssertEqual(Set(host.starts.map(\.title)), ["My run · analyze", "My run · fix", "My run · run-tests", "My run · verify"])
     }
 
     func testGoalLoopsUntilTheCheckPasses() async throws {
@@ -468,8 +481,9 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(run.executions["build-loop[1]/check"]?.verdict, .failed)
         XCTAssertEqual(run.executions["build-loop[2]/check"]?.verdict, .passed)
         XCTAssertEqual(run.executions["build-loop"]?.pass, 2)
-        XCTAssertEqual(run.executions["review"]?.verdict, .approved)
-        XCTAssertEqual(reviewer.calls.count, 1)
+        XCTAssertEqual(run.executions["build-loop[1]/review"]?.verdict, .changesRequested)
+        XCTAssertEqual(run.executions["build-loop[2]/review"]?.verdict, .approved)
+        XCTAssertEqual(reviewer.calls.count, 1, "not while the check fails")
         XCTAssertEqual(host.starts.map(\.title), ["My run · explore", "My run · plan", "My run · build"], "no session for the check")
         XCTAssertEqual(try artifact(runner, id, "plan.md"), planText)
     }
@@ -509,8 +523,8 @@ final class BuiltInRecipeTests: XCTestCase {
         XCTAssertEqual(run.executions["implement-loop[1]/green"]?.verdict, .failed)
         XCTAssertEqual(run.executions["implement-loop[2]/green"]?.verdict, .passed)
         XCTAssertEqual(run.executions["implement-loop"]?.pass, 2)
-        XCTAssertEqual(run.executions["review"]?.verdict, .approved)
-        XCTAssertEqual(reviewer.calls.count, 1)
+        XCTAssertEqual(run.executions["implement-loop[2]/review"]?.verdict, .approved)
+        XCTAssertEqual(reviewer.calls.count, 1, "not while a test fails")
         XCTAssertEqual(host.starts.map(\.title), [
             "My run · write-test", "My run · confirm-red", "My run · implement", "My run · green", "My run · green",
         ])

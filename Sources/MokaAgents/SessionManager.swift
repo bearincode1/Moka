@@ -70,6 +70,17 @@ public final class SessionManager {
         var connectOnly = false
         /// The project-instructions block sent before `text` (first prompt only).
         var instructions: String?
+        /// Sent by Moka to go on with a turn that broke off; the transcript does not show it.
+        var isGoOn = false
+    }
+
+    /// What the user had chosen in a session whose agent process ended, shown and changed as if it still ran, and given
+    /// back to the next one.
+    private struct Choices {
+        var modes: [(id: String, name: String)]
+        var mode: String?
+        var options: [AgentConfigOption]
+        var model: String?
     }
 
     private final class Runtime {
@@ -81,6 +92,15 @@ public final class SessionManager {
         /// The running turn carries the project instructions and has not delivered them yet.
         var instructionsInFlight = false
         var client: ACPClient?
+        var choices: Choices?
+        /// The pause before a turn is tried again.
+        var retryPause: Task<Bool, Never>?
+        /// Waits for the usage limit to reset, then goes on with the turn it broke off.
+        var limitWait: Task<Void, Never>?
+        /// Times in a row the session waited for a limit.
+        var limitWaits = 0
+        /// The turn a usage limit broke off, when the agent had not begun it.
+        var unbegun: PendingTurn?
         var acpModel: String?
         /// The thinking effort a conversation was started with; applied on the first connect like `acpModel`.
         var acpEffort: String?
@@ -135,6 +155,7 @@ public final class SessionManager {
             let rt = Runtime()
             rt.review = loaded[i].worktreeRemoved ? FileReview() : store.review(loaded[i].id)
             rt.usage = TokenUsageTracker(snapshot: loaded[i].reportedTokens, total: loaded[i].tokenUsage ?? TokenUsage())
+            if loaded[i].waitsUntil != nil { loaded[i].waitsUntil = nil; repaired = true }
             if loaded[i].status == .idle, !rt.review.pending.isEmpty { loaded[i].status = .doneUnreviewed; repaired = true }
             if loaded[i].status.isActive {
                 loaded[i].status = rt.review.pending.isEmpty ? .idle : .doneUnreviewed
@@ -176,7 +197,7 @@ public final class SessionManager {
     }
 
     /// Number of prompts waiting behind the running turn (the last that many user items of the transcript).
-    public func queuedCount(_ id: UUID) -> Int { runtimes[id]?.queued.filter { !$0.connectOnly }.count ?? 0 }
+    public func queuedCount(_ id: UUID) -> Int { runtimes[id]?.queued.filter { !$0.connectOnly && !$0.isGoOn }.count ?? 0 }
 
     private var extraProfiles: [AgentProfile] = []
 
@@ -201,8 +222,8 @@ public final class SessionManager {
     /// The agent's profile for a profile id (nil when it is no longer configured).
     public func profile(_ id: String) -> AgentProfile? { profiles.first { $0.id == id } }
 
-    /// Modes the connected agent offers; empty while not connected.
-    public func modes(_ id: UUID) -> [(id: String, name: String)] { runtimes[id]?.client?.modes ?? [] }
+    /// Modes the session's agent offers; empty before it first connects.
+    public func modes(_ id: UUID) -> [(id: String, name: String)] { runtimes[id]?.client?.modes ?? runtimes[id]?.choices?.modes ?? [] }
 
     /// A read-only session (a flow's planner) cannot switch to a mode that lets the agent act without asking
     /// (bypass permissions, accept edits, full access, auto …): read-only relies on the agent asking first.
@@ -215,9 +236,20 @@ public final class SessionManager {
         let t = text.lowercased()
         return ["bypass", "accept", "full", "yolo", "danger", "auto", "never ask", "dontask"].contains { t.contains($0) }
     }
-    /// The model / mode the connected agent reports (nil until connected or when it does not report them).
-    public func currentModel(_ id: UUID) -> String? { runtimes[id]?.client?.currentModel }
-    public func currentMode(_ id: UUID) -> String? { runtimes[id]?.client?.currentMode }
+    /// The model / mode the agent reports (nil until it first connects or when it does not report them).
+    public func currentModel(_ id: UUID) -> String? {
+        guard let rt = runtimes[id] else { return nil }
+        return rt.client == nil ? rt.choices?.model : rt.client?.currentModel
+    }
+    public func currentMode(_ id: UUID) -> String? {
+        guard let rt = runtimes[id] else { return nil }
+        return rt.client == nil ? rt.choices?.mode : rt.client?.currentMode
+    }
+
+    /// Whether the agent offers to shorten the conversation (`/compact`) and the session is at rest to do it.
+    public func canCompact(_ id: UUID) -> Bool {
+        runtimes[id]?.client?.commands.contains("compact") == true && status(id)?.isActive == false
+    }
 
     /// Token counts the session's agent reported for its latest turn; nil when it reported none.
     public func turnUsage(_ id: UUID) -> TokenUsage? {
@@ -234,8 +266,8 @@ public final class SessionManager {
     /// Context-window occupancy the agent last reported; nil when it reported none.
     public func contextUsage(_ id: UUID) -> ContextUsage? { sessions.first(where: { $0.id == id })?.contextUsage }
 
-    /// Session config options advertised by the connected ACP agent.
-    public func configOptions(_ id: UUID) -> [AgentConfigOption] { runtimes[id]?.client?.configOptions ?? [] }
+    /// Session config options the ACP agent advertised; empty before it first connects.
+    public func configOptions(_ id: UUID) -> [AgentConfigOption] { runtimes[id]?.client?.configOptions ?? runtimes[id]?.choices?.options ?? [] }
 
     /// Text of the last agent message after the last user prompt; nil when there is none.
     public func lastAgentReply(_ id: UUID) -> String? {
@@ -297,6 +329,26 @@ public final class SessionManager {
         return error
     }
 
+    /// How the session's last turn ended; nil while one runs, or when it failed.
+    public func turnEnd(_ id: UUID) -> StopReason? { sessions.first { $0.id == id }?.lastStop }
+
+    /// Whether the agent did anything on the session's last prompt (a message, a thought, a tool call, a plan).
+    public func hasWork(_ id: UUID) -> Bool {
+        for item in transcript(id).items.reversed() {
+            switch item {
+            case .user: return false
+            case .agent, .thought, .tool, .plan: return true
+            default: continue
+            }
+        }
+        return false
+    }
+
+    /// Without telling the observers: it always goes with a status change, which does.
+    private func setTurnEnd(_ id: UUID, _ reason: StopReason?) {
+        if let i = sessions.firstIndex(where: { $0.id == id }) { sessions[i].lastStop = reason }
+    }
+
     /// Models the profile's agent advertised the last time a session of it connected; empty when never seen.
     public func advertisedModels(profileID: String) -> [AgentConfigChoice] {
         AgentModelCatalog.advertised(profileID: profileID)
@@ -323,9 +375,13 @@ public final class SessionManager {
         return await lookup.value
     }
 
-    /// Switches the agent's mode; a no-op when not connected.
+    /// Switches the agent's mode; when its process ended, as soon as it connects again.
     public func setMode(_ id: UUID, _ modeId: String) async {
-        guard let c = runtimes[id]?.client else { return }
+        guard let c = runtimes[id]?.client else {
+            guard let name = runtimes[id]?.choices?.modes.first(where: { $0.id == modeId })?.name, isModeAllowed(id, modeID: modeId, name: name) else { return }
+            runtimes[id]?.choices?.mode = modeId
+            return changed(id)
+        }
         if let name = c.modes.first(where: { $0.id == modeId })?.name, !isModeAllowed(id, modeID: modeId, name: name) { return }
         try? await c.setMode(modeId)
     }
@@ -340,7 +396,11 @@ public final class SessionManager {
 
     /// Changes one agent-advertised session setting, such as model or thinking effort.
     public func setConfigOption(_ id: UUID, configID: String, value: String) async {
-        guard let c = runtimes[id]?.client else { return }
+        guard let c = runtimes[id]?.client else {
+            guard let i = runtimes[id]?.choices?.options.firstIndex(where: { $0.id == configID }) else { return }
+            runtimes[id]?.choices?.options[i].currentValue = value
+            return changed(id)
+        }
         do {
             try await c.setConfigOption(id: configID, value: value)
         } catch {
@@ -637,7 +697,16 @@ public final class SessionManager {
         rt.turnActive = true
         rt.stopRequested = false
         rt.usage.beginTurn()
-        if !turn.connectOnly { setStatus(id, nextStatus(status(id) ?? .idle, .promptSent, hasChanges: false)) }
+        rt.limitWait?.cancel()
+        rt.limitWait = nil
+        rt.unbegun = nil
+        if let rec = sessions.first(where: { $0.id == id }), rec.waitsUntil != nil || rec.limitResetsAt != nil {
+            mutate(id, save: true, touch: false) { $0.waitsUntil = nil; $0.limitResetsAt = nil }
+        }
+        if !turn.connectOnly {
+            setStatus(id, nextStatus(status(id) ?? .idle, .promptSent, hasChanges: false))
+            setTurnEnd(id, nil)
+        }
         rt.turnTask = Task { [weak self] in
             guard let self else { return }
             await self.runTurn(id, rt, &turn)
@@ -676,43 +745,152 @@ public final class SessionManager {
         rt.instructionsInFlight = turn.instructions != nil
         func keepInstructions() { if rt.instructionsInFlight { rt.instructionsInFlight = false; restoreInstructions(id) } }
         defer { keepInstructions() }
-        do {
-            if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
-            let client = try await ensureClient(id)
-            guard !isShutDown else { return }
-            if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
-            var blocks = turn.attachments
-            var text = turn.text
-            if let summary = rt.summaryForNextPrompt { text = summary + "\n\n" + text; rt.summaryForNextPrompt = nil }
-            if let instructions = turn.instructions { text = instructions + "\n\n" + text }
-            blocks.insert(.text(text), at: 0)
-            await refreshReview(id)
-            rt.turnStart = rt.review.pending.mapValues(\.version)
-            guard !isShutDown else { return }
-            if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
-            rt.instructionsInFlight = false
-            let reason = try await client.prompt(blocks)
-            guard !isShutDown else { return }
-            await finishTurn(id, rt, reason)
-        } catch {
-            keepInstructions()
-            guard !isShutDown else { return }
-            if rt.stopRequested { await finishTurn(id, rt, .cancelled); return }
-            let msg = (error as? JSONRPCError)?.message ?? error.localizedDescription
-            if msg.contains("agent exited") {
-                // The exit callback carries stderr; give it a moment to land before reporting.
-                for _ in 0..<100 where !rt.exited { try? await Task.sleep(nanoseconds: 20_000_000) }
+        var summary: String?
+        var failure: AgentFailure?
+        var retries = 0
+        while true {
+            do {
+                if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
+                let client = try await ensureClient(id)
+                guard !isShutDown else { return }
+                if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
+                if let s = rt.summaryForNextPrompt { summary = s; rt.summaryForNextPrompt = nil }
+                if rt.turnStart == nil {
+                    await refreshReview(id)
+                    rt.turnStart = rt.review.pending.mapValues(\.version)
+                }
+                guard !isShutDown else { return }
+                if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
+                rt.instructionsInFlight = false
+                var blocks: [ContentBlock]
+                if let failure, hasWork(id) {
+                    blocks = [.text([summary, Self.goOn(after: failure)].compactMap { $0 }.joined(separator: "\n\n"))]
+                } else {
+                    blocks = [.text([turn.instructions, summary, turn.text].compactMap { $0 }.joined(separator: "\n\n"))] + turn.attachments
+                }
+                let reason = try await client.prompt(blocks)
+                guard !isShutDown else { return }
+                await finishTurn(id, rt, reason)
+                return
+            } catch {
+                guard !isShutDown else { return }
+                if rt.stopRequested { keepInstructions(); await finishTurn(id, rt, .cancelled); return }
+                let f = AgentFailure(error)
+                let tries = f.kind == .transient ? retryDelays.count : f.isUnexplained ? min(1, retryDelays.count) : 0
+                if !rt.exited, retries < tries {
+                    let delay = retryDelays[retries]
+                    retries += 1
+                    failure = f
+                    record(id, .note(text: Self.sentence(f.message) + " Trying again" + (tries > 1 ? " (\(retries) of \(tries))" : "") + "."))
+                    if await pause(delay, rt) { continue }
+                    guard !isShutDown else { return }
+                    keepInstructions()
+                    await finishTurn(id, rt, .cancelled)
+                    return
+                }
+                keepInstructions()
+                if let summary, !hasWork(id) { rt.summaryForNextPrompt = summary } // the agent never took it in
+                if f.kind == .usageLimit, await breakOff(id, rt, f, turn: turn) { return }
+                await failTurn(id, rt, f)
+                return
             }
-            if !rt.exited {
-                answerAllPending(id, rt)
-                record(id, .error(text: msg))
-                rt.client?.stop(); rt.client = nil
-                setStatus(id, nextStatus(status(id) ?? .failed, .processExited, hasChanges: false))
-                if status(id) != .failed { setStatus(id, .failed) }
-            }
-            await updateReview(id, start: rt.turnStart)
-            endTurn(id, rt)
         }
+    }
+
+    /// Seconds before each new try of a turn that a passing problem broke off.
+    var retryDelays: [Double] = [3, 15, 45]
+    /// A usage limit that resets later than this is not waited for.
+    static let longestLimitWait: TimeInterval = 6 * 3600
+    /// Kept clear of the moment the limit resets, as the agent and this Mac may not agree on it.
+    var limitMargin: TimeInterval = 60
+
+    /// Waits before a turn is tried again; false when the session was cancelled or stopped meanwhile.
+    private func pause(_ seconds: Double, _ rt: Runtime) async -> Bool {
+        let wait = Task { (try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))) != nil }
+        rt.retryPause = wait
+        let slept = await wait.value
+        rt.retryPause = nil
+        return slept && !rt.stopRequested && !isShutDown
+    }
+
+    /// What Moka tells an agent whose turn broke off after it had begun the work.
+    private static func goOn(after failure: AgentFailure) -> String {
+        "Your last turn was cut off by an error, not by the user (\(failure.message)). Go on from where you were; keep the work "
+            + "that is already done."
+    }
+
+    private static func sentence(_ text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasSuffix(".") || t.hasSuffix("!") || t.hasSuffix("?") ? t : t + "."
+    }
+
+    private func failTurn(_ id: UUID, _ rt: Runtime, _ failure: AgentFailure) async {
+        if failure.message.contains("agent exited") {
+            // The exit callback carries stderr; give it a moment to land before reporting.
+            for _ in 0..<100 where !rt.exited { try? await Task.sleep(nanoseconds: 20_000_000) }
+        }
+        if !rt.exited {
+            answerAllPending(id, rt)
+            record(id, .error(text: failure.message))
+            letGo(rt)?.stop()
+            setStatus(id, nextStatus(status(id) ?? .failed, .processExited, hasChanges: false))
+            if status(id) != .failed { setStatus(id, .failed) }
+        }
+        rt.limitWaits = 0
+        await updateReview(id, start: rt.turnStart)
+        endTurn(id, rt)
+    }
+
+    // MARK: Usage limits
+
+    /// The account's limit broke off the turn. A workflow's step waits for the reset and goes on by itself, as its run
+    /// is meant to work alone; any other session fails, and the user may have it go on then (`goOnAfterLimit`). False
+    /// when there is nothing to wait for.
+    private func breakOff(_ id: UUID, _ rt: Runtime, _ failure: AgentFailure, turn: PendingTurn) async -> Bool {
+        guard let reset = failure.resetsAt, reset.timeIntervalSinceNow < Self.longestLimitWait else { return false }
+        rt.unbegun = hasWork(id) ? nil : turn
+        guard sessions.first(where: { $0.id == id })?.origin == .workflow, rt.limitWaits < 2 else {
+            // Before the status; a turn that starts from now on (a queued message) clears it again.
+            mutate(id, save: true, touch: false) { $0.limitResetsAt = reset }
+            await failTurn(id, rt, failure)
+            return true
+        }
+        rt.limitWaits += 1
+        answerAllPending(id, rt)
+        record(id, .note(text: Self.sentence(failure.message)))
+        await updateReview(id, start: rt.turnStart)
+        waitForLimit(id, rt, reset: reset)
+        endTurn(id, rt)
+        return true
+    }
+
+    /// Goes on with the turn a usage limit broke off as soon as the limit resets (`limitResetsAt`).
+    public func goOnAfterLimit(_ id: UUID) {
+        guard let rt = runtimes[id], let rec = sessions.first(where: { $0.id == id }), let reset = rec.limitResetsAt,
+              !rec.worktreeRemoved, !rt.turnActive, rt.queued.isEmpty, !isShutDown else { return }
+        waitForLimit(id, rt, reset: reset)
+    }
+
+    private func waitForLimit(_ id: UUID, _ rt: Runtime, reset: Date) {
+        let until = max(reset, Date()).addingTimeInterval(limitMargin)
+        // They go with the turn again, not with the next prompt.
+        if rt.unbegun?.instructions != nil { mutate(id, save: true, touch: false) { $0.instructionsPending = false } }
+        rt.queued.insert(rt.unbegun ?? PendingTurn(text: "The usage limit that cut off your last turn has reset. Go on from where you were; "
+                                                    + "keep the work that is already done.", attachments: [], isGoOn: true), at: 0)
+        rt.limitWait?.cancel()
+        rt.limitWait = Task { [weak self, weak rt] in
+            // In short steps: the Mac may sleep meanwhile.
+            while Date() < until {
+                guard (try? await Task.sleep(nanoseconds: UInt64(min(20, max(0.01, until.timeIntervalSinceNow)) * 1_000_000_000))) != nil else { return }
+            }
+            guard let self, let rt, !Task.isCancelled, !self.isShutDown else { return }
+            rt.limitWait = nil
+            if !self.waiting.contains(id) { self.waiting.append(id) }
+            self.pump()
+        }
+        record(id, .note(text: "Moka goes on by itself at \(until.formatted(date: .omitted, time: .shortened)). Stop the session to call it off."))
+        mutate(id, save: true) { $0.waitsUntil = until; $0.limitResetsAt = nil }
+        setStatus(id, .starting)
     }
 
     private func finishTurn(_ id: UUID, _ rt: Runtime, _ reason: StopReason) async {
@@ -734,13 +912,22 @@ public final class SessionManager {
                 next = .needsInput
             }
             if next == .idle || next == .doneUnreviewed, !rt.pendingQuestions.isEmpty { next = .needsInput }
+            switch reason {
+            case .max_tokens, .max_turn_requests:
+                // A workflow step is told to go on by its run.
+                let isStep = sessions.first { $0.id == id }?.origin == .workflow
+                record(id, .note(text: "The agent reached its limit for one turn before it finished." + (isStep ? "" : " Tell it to go on.")))
+            case .refusal: record(id, .note(text: "The agent declined to go on."))
+            case .end_turn, .cancelled: rt.limitWaits = 0
+            }
+            setTurnEnd(id, reason) // before the status: whoever sees the turn over can ask how it ended
             setStatus(id, next)
         }
         mutate(id) { r in
             if r.status == .doneUnreviewed || r.status == .idle || r.status == .needsInput { r.unread = true }
             if r.status == .doneUnreviewed || (r.status == .needsInput && changes) { r.reviewed = false }
         }
-        if rt.stopRequested { rt.client?.stop(); rt.client = nil }
+        if rt.stopRequested { letGo(rt)?.stop() }
         endTurn(id, rt)
         await refreshDiffStat(id)
     }
@@ -751,8 +938,28 @@ public final class SessionManager {
         rt.turnActive = false
         rt.stopRequested = false
         rt.turnTask = nil
-        if !rt.queued.isEmpty, !waiting.contains(id) { waiting.append(id) }
+        if !rt.queued.isEmpty, rt.limitWait == nil, !waiting.contains(id) { waiting.append(id) }
         pump()
+    }
+
+    /// Takes the agent's process away from the session, which keeps what the user had chosen for it.
+    private func letGo(_ rt: Runtime) -> ACPClient? {
+        guard let client = rt.client else { return nil }
+        rt.choices = Choices(modes: client.modes, mode: client.currentMode, options: client.configOptions, model: client.currentModel)
+        rt.client = nil
+        return client
+    }
+
+    /// Gives a new process what the user had chosen in the last one, where it offers it and starts out different.
+    private func restore(_ choices: Choices, to client: ACPClient) async {
+        for old in choices.options {
+            guard let now = client.configOptions.first(where: { $0.id == old.id }), now.currentValue != old.currentValue,
+                  now.options.contains(where: { $0.value == old.currentValue }) else { continue }
+            try? await client.setConfigOption(id: old.id, value: old.currentValue)
+        }
+        if let mode = choices.mode, client.currentMode != mode, client.modes.contains(where: { $0.id == mode }) {
+            try? await client.setMode(mode)
+        }
     }
 
     // MARK: Client management
@@ -782,6 +989,11 @@ public final class SessionManager {
             }
             guard !rt.replaySuppressed else { return }
             self.record(id, .update(raw))
+        }
+        client.onTurnUsage = { [weak self, weak rt] counts in
+            guard let self, let rt else { return }
+            rt.usage.apply(turn: counts)
+            self.mutate(id, save: true, touch: false) { $0.tokenUsage = rt.usage.total }
         }
         client.onConfigOptionsChanged = { [weak self] _ in self?.changed(id) }
         client.onRawPermission = { [weak rt] raw in rt?.rawPermission = raw }
@@ -814,6 +1026,7 @@ public final class SessionManager {
                 mutate(id, save: true) { $0.agentSessionID = newID }
             }
             AgentModelCatalog.cache(profileID: profile.id, options: client.configOptions)
+            if let choices = rt.choices { await restore(choices, to: client) }
             if let wanted = rt.acpModel, rt.forceAcpModel || !(rec.agentSessionID != nil && client.supportsLoad),
                let opt = client.configOptions.first(where: { $0.category.lowercased() == "model" }),
                opt.options.contains(where: { $0.value == wanted }), opt.currentValue != wanted {
@@ -834,6 +1047,7 @@ public final class SessionManager {
             throw SessionManagerError.failed("agent connection was stopped")
         }
         rt.client = client
+        rt.choices = nil
         onProfileVerified?(profile.id)
         return client
     }
@@ -857,28 +1071,50 @@ public final class SessionManager {
         mutate(id, save: true, touch: false) { $0 = record }
     }
 
-    private func summary(_ id: UUID) -> String {
-        let lines: [String] = transcript(id).items.suffix(20).compactMap { item in
-            switch item {
-            case .user(_, let t, _): return "User: \(t)"
-            case .agent(_, let t): return "Agent: \(t)"
-            case .thought: return nil
-            case .tool(let info): return "Tool: \(info.title) (\(info.status.rawValue))"
-            case .plan: return nil
-            case .permission(_, let r, let a): return "Permission: \(r.toolCall.title) -> \(a ?? "pending")"
-            case .question(_, let form, let outcome):
-                guard case .answered(let answers)? = outcome else { return nil }
-                return "Answered: " + zip(form.questions, answers).map { "\($0.text) -> \($1)" }.joined(separator: "; ")
-            case .error(_, let t): return "Error: \(t)"
-            case .instructions: return nil
-            }
+    /// What a new agent session is told about the conversation so far: the task, the plan, the files changed and how it
+    /// went lately. Bounded, as it goes in front of the next prompt.
+    func summary(_ id: UUID) -> String {
+        func cut(_ text: String, _ limit: Int) -> String {
+            text.count <= limit ? text : text.prefix(limit * 2 / 3) + "\n[…]\n" + text.suffix(limit / 3)
         }
-        return "Continue the task. Previous conversation summary:\n" + lines.joined(separator: "\n")
+        let items = transcript(id).items
+        var parts: [String] = []
+        let task = items.firstIndex { if case .user(_, let t, _) = $0 { return !t.isEmpty } else { return false } }
+        if let task, case .user(_, let text, _) = items[task] { parts.append("The task, in the user's words:\n" + cut(text, 4000)) }
+        if case .plan(_, let entries)? = items.last(where: { if case .plan = $0 { return true } else { return false } }), !entries.isEmpty {
+            parts.append("The plan:\n" + entries.prefix(40).map { "- [\($0.status)] \(cut($0.content, 300))" }.joined(separator: "\n"))
+        }
+        let files = pendingFiles(id).map(\.path)
+        if !files.isEmpty {
+            parts.append("Files changed so far:\n" + files.prefix(60).map { "- \($0)" }.joined(separator: "\n")
+                         + (files.count > 60 ? "\n- and \(files.count - 60) more" : ""))
+        }
+        var lines: [String] = []
+        var room = 12_000
+        for (i, item) in items.enumerated().reversed() where i != task {
+            let line: String
+            switch item {
+            case .user(_, let t, _): line = "User: \(cut(t, 2000))"
+            case .agent(_, let t): line = "Agent: \(cut(t, 2000))"
+            case .tool(let info): line = "Tool: \(cut(info.title, 200)) (\(info.status.rawValue))"
+            case .permission(_, let r, let a): line = "Permission: \(cut(r.toolCall.title, 200)) -> \(a ?? "pending")"
+            case .question(_, let form, let outcome):
+                guard case .answered(let answers)? = outcome else { continue }
+                line = "Answered: " + zip(form.questions, answers).map { "\($0.text) -> \($1)" }.joined(separator: "; ")
+            case .error(_, let t): line = "Error: \(cut(t, 500))"
+            case .thought, .plan, .note, .instructions: continue
+            }
+            room -= line.count
+            guard room > 0, lines.count < 40 else { break }
+            lines.append(line)
+        }
+        if !lines.isEmpty { parts.append("How it went lately:\n" + lines.reversed().joined(separator: "\n")) }
+        return "Continue the task. This is a new session; what happened in the previous one:\n\n" + parts.joined(separator: "\n\n")
     }
 
     private func handleExit(_ id: UUID, _ rt: Runtime, _ msg: String) {
         rt.exited = true
-        rt.client = nil
+        _ = letGo(rt)
         answerAllPending(id, rt)
         guard let s = status(id) else { return }
         // Before the status: whoever sees the session fail must see the undelivered instructions kept.
@@ -1019,6 +1255,7 @@ public final class SessionManager {
     public func cancel(_ id: UUID) {
         guard let rt = runtimes[id] else { return }
         answerAllPending(id, rt)
+        rt.retryPause?.cancel()
         rt.client?.cancel()
         dropQueued(id, rt)
     }
@@ -1027,15 +1264,15 @@ public final class SessionManager {
         stops[id, default: 0] += 1
         guard let rt = runtimes[id] else { return }
         rt.stopRequested = true
+        rt.retryPause?.cancel()
         answerAllPending(id, rt)
         dropQueued(id, rt)
         rt.connecting = nil
         if let c = rt.connectingClient { rt.connectingClient = nil; c.stop() }
-        guard let client = rt.client else {
+        guard let client = letGo(rt) else {
             if status(id) == .starting { setStatus(id, .idle) }
             return
         }
-        rt.client = nil
         if rt.turnActive {
             // Let the agent see the cancellation (and finish the turn) before the process is terminated.
             client.cancel()
@@ -1043,6 +1280,15 @@ public final class SessionManager {
         } else {
             client.stop()
         }
+    }
+
+    /// Ends the agent process of a session at rest to free what it holds; the next message connects again and goes on in
+    /// the same conversation. A session at work, with a message or a question waiting, or whose agent cannot load a
+    /// conversation again, is left alone.
+    public func disconnect(_ id: UUID) {
+        guard let rt = runtimes[id], rt.client?.supportsLoad == true, !rt.turnActive, rt.queued.isEmpty, rt.connecting == nil,
+              rt.pendingQuestions.isEmpty, status(id)?.isActive != true else { return }
+        letGo(rt)?.stop()
     }
 
     /// Puts back a first prompt's instructions that never reached the agent, for the next prompt.
@@ -1055,9 +1301,15 @@ public final class SessionManager {
         let droppedConnect = rt.queued.contains(where: \.connectOnly)
         let droppedTurns = rt.queued.contains { !$0.connectOnly }
         rt.queued.removeAll()
+        rt.limitWait?.cancel()
+        rt.limitWait = nil
+        if sessions.first(where: { $0.id == id })?.waitsUntil != nil { mutate(id, save: true, touch: false) { $0.waitsUntil = nil } }
         if !rt.turnActive || droppedConnect { resolveResumeWaiters(rt, nil) }
         waiting.removeAll { $0 == id }
-        if !rt.turnActive, status(id) == .starting { setStatus(id, .idle) }
+        if !rt.turnActive, status(id) == .starting {
+            if droppedTurns { setTurnEnd(id, .cancelled) } // it never began
+            setStatus(id, .idle)
+        }
         if droppedTurns { changed(id) } // `queuedCount` changed, also when the status did not
     }
 
@@ -1065,6 +1317,8 @@ public final class SessionManager {
         isShutDown = true
         for (id, rt) in runtimes {
             rt.stopRequested = true
+            rt.retryPause?.cancel()
+            rt.limitWait?.cancel()
             let pending = rt.pendingPermissions
             rt.pendingPermissions = [:]
             for (pid, c) in pending { record(id, .answer(id: pid, option: nil)); c.resume(returning: nil) }

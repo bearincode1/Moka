@@ -144,6 +144,7 @@ extension WorkflowRunner: FixRoundRunHooks {
                 while sessions.status(id)?.isActive == true, Date() < deadline {
                     try? await Task.sleep(nanoseconds: 50_000_000)
                 }
+                if sessions.status(id)?.isActive == true { sessions.cancel(id) } // out of time
                 guard StepText.verdict(in: sessions.agentReplies(id).joined(separator: "\n")) == .passed else {
                     return logged(run.id, "\(step.id) failed after review round \(number).")
                 }

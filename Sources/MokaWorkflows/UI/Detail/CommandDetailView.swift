@@ -39,8 +39,10 @@ import MokaCore
         commandLabel.stringValue = runner.prompt(runID, key: key) ?? node.run
         var output = execution?.hasOutput == true ? runner.output(runID, key: key) : nil
         // A step that ran as a command handed on a digest; what the command printed follows it.
-        if execution?.ranCommand == true, let full = runner.fullOutput(runID, key: key), !full.isEmpty {
-            output = (output ?? "") + "\n\nFull output\n" + full
+        // A command node handed on the last lines: the whole output is shown in their place.
+        if execution?.hasOutput == true, let full = runner.fullOutput(runID, key: key), !full.isEmpty {
+            let shown = Self.shown(full)
+            output = execution?.ranCommand == true ? (output ?? "") + "\n\nFull output\n" + shown : shown
         }
         text.string = output ?? ""
         let finished = execution?.state == .done && execution?.exitCode != nil
@@ -60,6 +62,14 @@ import MokaCore
         placeholder.isHidden = message == nil
         placeholder.working = execution?.state == .running
         scroll.isHidden = message != nil
+    }
+
+    /// A log of megabytes would hold the window while it is laid out: only its end is shown.
+    static func shown(_ output: String, limit: Int = 400_000) -> String {
+        guard output.utf8.count > limit else { return output }
+        let end = String(decoding: output.utf8.suffix(limit), as: UTF8.self)
+        let lines = end.firstIndex(of: "\n").map { end[end.index(after: $0)...] } ?? end[...]
+        return "… the first \((output.utf8.count - limit) / 1000) KB are left out\n" + lines
     }
 
     // MARK: Test hooks

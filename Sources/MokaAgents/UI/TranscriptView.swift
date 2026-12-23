@@ -51,6 +51,9 @@ import MokaGit
     var agentName: String? = nil
     /// When the session last did something: the latest turn's head says how long ago.
     var lastActivity: Date? = nil
+    /// When the usage limit that broke off the last turn resets, while the user can have the session go on then.
+    var limitReset: Date? = nil
+    var onGoOnAfterLimit: () -> Void = {}
     /// The look in effect for the transcript's appearance; `TranscriptView` fills it in before configuring items.
     var style = TranscriptStyle.resolve(for: nil)
 }
@@ -682,6 +685,49 @@ func stripCodeFences(_ text: String) -> String {
     }
 }
 
+/// A quiet line about the session itself: what Moka did when a turn broke off.
+@MainActor final class NoteItemView: NSView, TranscriptItemView {
+    private let text = wrappingLabel(13)
+    private let mark = lineIcon("info.circle")
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        mark.setAccessibilityElement(true); mark.setAccessibilityLabel("Note")
+        installGutter(mark, content: text, in: self, markerTop: 1, spacing: 4)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func configure(_ item: TranscriptItem, context: TranscriptContext) {
+        guard case .note(_, let t) = item else { return }
+        text.font = UI.Font.ui(13); text.textColor = context.style.chrome.secondaryText
+        mark.contentTintColor = context.style.chrome.mutedText
+        text.stringValue = t
+    }
+}
+
+/// Under a turn that a usage limit broke off: has the session go on by itself once the limit resets.
+@MainActor final class LimitResetView: NSView {
+    private let button = FolioButton(.secondary, title: "", compact: true, target: nil, action: nil)
+    private var onGoOn: () -> Void = {}
+    var title: String { button.title }
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        button.target = self; button.action = #selector(tap)
+        button.toolTip = "Moka tells the agent to go on when the usage limit resets"
+        button.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(button)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TX.gutter + 4),
+            button.topAnchor.constraint(equalTo: topAnchor), button.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func configure(reset: Date, context: TranscriptContext) {
+        button.title = reset > Date() ? "Go On at " + reset.formatted(date: .omitted, time: .shortened) : "Go On"
+        onGoOn = context.onGoOnAfterLimit
+    }
+    @objc func tap() { onGoOn() }
+}
+
 /// A rounded block on the faint fill that holds a diff or a tool's output.
 @MainActor final class OutputBlockView: NSView {
     init(content: NSView) {
@@ -912,6 +958,10 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
                                      apply: { ($0 as? TurnSummaryView)?.configure(files: files, context: ctx) }))
             }
         }
+        if let reset = ctx.limitReset {
+            entries.append(Entry(id: "limit", kind: "limit", fingerprint: reset.hashValue, make: { LimitResetView() },
+                                 apply: { ($0 as? LimitResetView)?.configure(reset: reset, context: ctx) }))
+        }
         var desired: [NSView] = []
         var seen: Set<String> = []
         if hidden > 0 {
@@ -998,6 +1048,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         case .permission: return "permission"
         case .question: return "question"
         case .error: return "error"
+        case .note: return "note"
         case .instructions: return "instructions"
         }
     }
@@ -1012,6 +1063,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         case .permission: return PermissionItemView()
         case .question: return QuestionItemView()
         case .error: return ErrorItemView()
+        case .note: return NoteItemView()
         case .instructions: return InstructionsItemView()
         }
     }
@@ -1020,7 +1072,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         var h = Hasher()
         switch i {
         case .user(_, let t, let a): h.combine(t.utf8.count); h.combine(a); h.combine(queued)
-        case .agent(_, let t), .thought(_, let t), .error(_, let t): h.combine(t.utf8.count)
+        case .agent(_, let t), .thought(_, let t), .error(_, let t), .note(_, let t): h.combine(t.utf8.count)
         case .tool(let t):
             h.combine(t.title); h.combine(t.status.rawValue); h.combine(t.kind.rawValue)
             h.combine(t.textRevision); h.combine(t.diffRevision)

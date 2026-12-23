@@ -34,6 +34,15 @@ public protocol WorkflowSessionHost: AnyObject {
     /// Whether the session's turn was cut short by a quit (Agents marks every session active at quit): an idle session
     /// that was interrupted did not finish its last turn, whatever its replies say.
     func wasInterrupted(_ id: UUID) -> Bool
+    /// How the session's last turn ended; nil while one runs, when it failed or when that is not known.
+    func turnEnd(_ id: UUID) -> StopReason?
+    /// When the session goes on by itself after a usage limit broke off its turn; nil while it does not wait for one.
+    func waitsUntil(_ id: UUID) -> Date?
+    /// Whether the agent did anything on the session's last prompt: it got it, and going on beats starting again.
+    func hasWork(_ id: UUID) -> Bool
+    /// Ends the agent processes of sessions the run does not need for now; a later prompt starts them again where they
+    /// were. A session at work is left alone.
+    func release(_ ids: [UUID])
     func cancel(_ id: UUID)
     func close(_ id: UUID)
     /// Called with the session id whenever a session's status changes.
@@ -49,6 +58,10 @@ public protocol WorkflowSessionHost: AnyObject {
 }
 
 extension WorkflowSessionHost {
+    public func turnEnd(_ id: UUID) -> StopReason? { nil }
+    public func hasWork(_ id: UUID) -> Bool { false }
+    public func waitsUntil(_ id: UUID) -> Date? { nil }
+    public func release(_ ids: [UUID]) {}
     public func forget(_ ids: [UUID]) {}
     public func cost(_ id: UUID) -> Double? { nil }
     public func instructions(_ id: UUID) -> InjectedInstructions? { nil }
@@ -116,6 +129,12 @@ public protocol WorkflowGit: AnyObject {
     func setWritable(_ path: String, _ writable: Bool) async throws
     func changedFiles(base: String, worktree: String) async -> [WorkflowChangedFile]
     func fileVersions(base: String, worktree: String, path: String) async -> (old: String, new: String)
+    /// Equal for two moments between which no file of the worktree changed; nil when it cannot be told.
+    func fingerprint(worktree: String) async -> String?
+}
+
+extension WorkflowGit {
+    public func fingerprint(worktree: String) async -> String? { nil }
 }
 
 @MainActor

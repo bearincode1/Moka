@@ -1,5 +1,5 @@
 {
-  "description": "Claude Code's recommended loop: explore without coding → plan with a runnable check → approve → build until the check passes → review",
+  "description": "Claude Code's recommended loop: explore without coding → plan with a runnable check → approve → build until the check passes and review approves",
   "inputs": {
     "checkCommand": {
       "default": "",
@@ -44,7 +44,7 @@
         {
           "continueSession": true,
           "id": "build",
-          "prompt": "Implement the approved plan in {{artifacts.plan}}. Done means every acceptance criterion in {{artifacts.plan}} holds. Name the ids you could not meet on the PROBLEMS line.\n\nTask:\n{{task}}\n\nResult of the last check (may be empty):\n{{check.output}}",
+          "prompt": "Implement the approved plan in {{artifacts.plan}}. Done means every acceptance criterion in {{artifacts.plan}} holds. Name the ids you could not meet on the PROBLEMS line.\n\nTask:\n{{task}}\n\nResult of the last check (may be empty):\n{{check.output}}\n\nReview findings to address (may be empty):\n{{review.output}}",
           "role": "coder",
           "type": "step"
         },
@@ -55,21 +55,21 @@
           "prompt": "Run the check of each acceptance criterion in {{artifacts.plan}}. Do not change any file.\nTest command: {{project.testCommand}} (empty: use the project's usual one)\nGive one line per criterion, `AC-n: pass` or `AC-n: fail — <evidence>`; quote output only for failures, at most 40 lines per failure. PASSED means every check passes; anything else is FAILED.",
           "role": "validator",
           "type": "step"
+        },
+        {
+          "checks": [
+            "check"
+          ],
+          "id": "review",
+          "role": "reviewer",
+          "type": "review"
         }
       ],
       "stopCondition": {
-        "of": "check",
-        "verdict": "passed"
+        "of": "review",
+        "verdict": "approved"
       },
       "type": "repeat"
-    },
-    {
-      "checks": [
-        "check"
-      ],
-      "id": "review",
-      "role": "reviewer",
-      "type": "review"
     }
   ],
   "version": 1

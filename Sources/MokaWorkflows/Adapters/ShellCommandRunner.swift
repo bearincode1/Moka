@@ -1,12 +1,16 @@
 import Foundation
 import MokaCore
 
-/// Runs a command node's shell command: `/bin/zsh -lc <command>` in `cwd`, stdout and stderr merged, the last 200 lines
-/// kept. The command runs in its own process group so the timeout can kill its children too.
+/// Runs a command node's shell command: `/bin/zsh -lc <command>` in `cwd`, stdout and stderr merged and kept whole (up
+/// to `keptBytes`). The command runs in its own process group so the timeout can kill its children too.
+///
+/// The command is over when its shell is. What it left running gets `grace` to finish writing and is then killed with
+/// its group, so a server started with `&` neither holds the step until its timeout nor makes passing tests time out.
 public struct ShellCommandRunner: WorkflowCommandRunner {
-    private static let keptLines = 200
-    /// More than any 200 lines are worth; the head of a runaway output is dropped while reading.
+    /// The head of a runaway output is dropped while reading.
     private static let keptBytes = 4_000_000
+    private static let grace: TimeInterval = 1
+    private static let pollMilliseconds: Int32 = 50
 
     public init() {}
 
@@ -69,50 +73,66 @@ public struct ShellCommandRunner: WorkflowCommandRunner {
         }
 
         if box.started(pid) { kill(-pid, SIGKILL) }
-        let timedOut = Flag()
-        let timer = DispatchSource.makeTimerSource(queue: .global())
-        timer.schedule(deadline: .now() + .seconds(max(timeoutSec, 0)))
-        timer.setEventHandler {
-            timedOut.set()
-            kill(-pid, SIGKILL)
-        }
-        timer.resume()
-
+        let deadline = Date().addingTimeInterval(TimeInterval(max(timeoutSec, 0)))
+        var timedOut = false
+        var endOfOutput = false
+        var exitedAt: Date?
         var collected = Data()
         var buffer = [UInt8](repeating: 0, count: 65_536)
-        while true {
-            let n = read(readFD, &buffer, buffer.count)
-            if n < 0 && errno == EINTR { continue }
-            if n <= 0 { break }
-            collected.append(buffer, count: n)
-            if collected.count > keptBytes { collected = collected.suffix(keptBytes) }
+        while !(endOfOutput && exitedAt != nil) {
+            var source = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
+            if endOfOutput {
+                usleep(useconds_t(pollMilliseconds) * 1000) // the command closed its output and goes on
+            } else if poll(&source, 1, pollMilliseconds) > 0 {
+                let n = read(readFD, &buffer, buffer.count)
+                if n > 0 {
+                    collected.append(buffer, count: n)
+                    if collected.count > 2 * keptBytes { collected = Data(collected.suffix(keptBytes)) }
+                } else if n == 0 || errno != EINTR {
+                    endOfOutput = true
+                }
+            }
+            if exitedAt == nil {
+                if hasExited(pid) {
+                    exitedAt = Date()
+                } else if !timedOut, Date() >= deadline {
+                    timedOut = true
+                    kill(-pid, SIGKILL)
+                }
+            } else if let exitedAt, Date().timeIntervalSince(exitedAt) > grace {
+                break
+            }
         }
+        // Anything the command left running in its group goes with it. Before the shell is reaped, so the group's id
+        // cannot have been given to another process.
+        kill(-pid, SIGKILL)
         close(readFD)
-
         var status: Int32 = 0
         while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
-        timer.cancel()
-        // Anything the command left running in its group goes with it.
-        kill(-pid, SIGKILL)
 
         let exitCode: Int32
-        if timedOut.isSet || box.isCancelled { exitCode = -1 }
+        if timedOut || box.isCancelled { exitCode = -1 }
         else if status & 0x7f == 0 { exitCode = (status >> 8) & 0xff }
         else { exitCode = 128 + (status & 0x7f) }
 
-        var lines = String(decoding: collected, as: UTF8.self).components(separatedBy: "\n")
-        if lines.last == "" { lines.removeLast() }
-        var kept = Array(lines.suffix(keptLines))
-        if box.isCancelled { kept.append("(cancelled)") }
-        return CommandResult(exitCode: exitCode, output: kept.joined(separator: "\n"), timedOut: timedOut.isSet)
+        if collected.count > keptBytes {
+            collected = Data(collected.suffix(keptBytes))
+            if let nl = collected.firstIndex(of: 0x0A) { collected = Data(collected[(nl + 1)...]) } // no half line
+        }
+        var output = String(decoding: collected, as: UTF8.self)
+        if output.hasSuffix("\n") { output.removeLast() }
+        if box.isCancelled { output += output.isEmpty ? "(cancelled)" : "\n(cancelled)" }
+        return CommandResult(exitCode: exitCode, output: output, timedOut: timedOut)
     }
-}
 
-private final class Flag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-    func set() { lock.lock(); value = true; lock.unlock() }
-    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+    /// Whether the process ended, leaving it to be reaped.
+    private static func hasExited(_ pid: pid_t) -> Bool {
+        var info = siginfo_t()
+        while waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) != 0 {
+            if errno != EINTR { return true } // no such child: nothing left to wait for
+        }
+        return info.si_pid == pid
+    }
 }
 
 /// The running command's process group, so a cancelled task can kill it.

@@ -79,8 +79,12 @@ public final class WorkflowStore {
     }
 
     /// A step that ran as a command: what the command printed (its last lines), kept next to the digest it handed on.
-    public func writeFullOutput(_ s: String, run: UUID, key: String) throws {
-        try write(s, to: file("full-outputs", run: run, name: Self.fileName(for: key)))
+    /// Nil removes it.
+    public func writeFullOutput(_ s: String?, run: UUID, key: String) throws {
+        let url = file("full-outputs", run: run, name: Self.fileName(for: key))
+        if let s { try write(s, to: url) } else if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
     }
 
     public func fullOutput(run: UUID, key: String) -> String? {

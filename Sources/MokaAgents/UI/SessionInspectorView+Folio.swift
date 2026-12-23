@@ -56,8 +56,8 @@ extension SessionInspectorView {
         (statusRow?.subviews.compactMap { $0 as? NSTextField }.first)?.stringValue
     }
     var statusDotSpec: StatusDot? { (statusRow as? StatusMarkLine)?.dotSpec }
-    var progressBars: [(fraction: CGFloat, height: CGFloat)] {
-        stack.arrangedSubviews.compactMap { ($0 as? ProgressBar).map { ($0.fraction, $0.barHeight) } }
+    var progressBars: [(fraction: CGFloat, height: CGFloat, warns: Bool)] {
+        stack.arrangedSubviews.compactMap { ($0 as? ProgressBar).map { ($0.fraction, $0.barHeight, $0.warns) } }
     }
     var changesBar: (added: Double, removed: Double)? { (stack.arrangedSubviews.first { $0 is SplitBar } as? SplitBar)?.split }
     var changesBarWidthForTesting: CGFloat? { stack.arrangedSubviews.first { $0 is SplitBar }?.frame.width }
@@ -75,14 +75,14 @@ extension SessionInspectorView {
 @MainActor final class StatusMarkLine: NSStackView {
     let dotSpec: StatusDot?
 
-    init(status: SessionStatus, style: TranscriptStyle) {
+    init(status: SessionStatus, text: String? = nil, style: TranscriptStyle) {
         dotSpec = StatusDot.dot(for: status)
         super.init(frame: .zero)
         let dot = StatusDotView(spec: dotSpec)
         let l = oneLineLabel(size: 13)
         l.font = UI.Font.ui(13, .medium)
         l.textColor = style.chrome.text
-        l.stringValue = RoastWording.label(for: status, today: SessionFormat.statusText(status))
+        l.stringValue = text ?? RoastWording.label(for: status, today: SessionFormat.statusText(status))
         addArrangedSubview(dot); addArrangedSubview(l)
         spacing = 6; alignment = .centerY
     }

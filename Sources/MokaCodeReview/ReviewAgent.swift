@@ -56,6 +56,7 @@ public enum ReviewAgentError: Error, LocalizedError {
 /// Runs the review through Moka's ACP agent profiles in read-only mode.
 public struct ACPReviewAgent: ReviewAgentRunner {
     public let profile: AgentProfile
+    /// How long the agent may show no sign of work before it is given up. A long review that keeps reading goes on.
     public let timeout: TimeInterval
     /// Model to select after the session opens, when the agent advertises it; otherwise the agent's default is kept.
     public let model: String?
@@ -90,6 +91,7 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
     private let exit = TextBuffer()
     private let reported = TokenUsageBox()
     private let reads = ReadCounter()
+    private let activity = ActivityClock()
 
     var observedReads: Int { get async { reads.count } }
 
@@ -101,8 +103,9 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
 
     func start(model: String? = nil, tools: ReviewToolsSpec? = nil) async throws {
         let buffer = self.buffer, exit = self.exit, onProgress = self.onProgress, reported = self.reported
-        let reads = self.reads
+        let reads = self.reads, activity = self.activity
         client.onUpdate = { update in
+            activity.touch()
             switch update {
             case .agentMessage(let text): buffer.append(text)
             case .toolCall(let info):
@@ -112,6 +115,7 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
             default: break
             }
         }
+        client.onTurnUsage = { reported.apply(turn: $0) }
         client.onExit = { message in exit.append(message) }
         try await client.start()
         _ = try await client.newSession(mcpServers: tools.map { [$0.mcpServer] } ?? [])
@@ -137,7 +141,9 @@ final class ACPReviewSession: ReviewAgentSession, @unchecked Sendable {
     func ask(_ prompt: String) async throws -> String {
         let client = self.client
         buffer.reset()
-        let reason = try await withThrowingTimeout(timeout, onTimeout: {
+        reported.beginTurn()
+        activity.touch()
+        let reason = try await withThrowingTimeout(timeout, since: { [activity] in activity.last }, onTimeout: {
             client.cancel()
             client.stop()
         }) {
@@ -189,8 +195,18 @@ final class TokenUsageBox: @unchecked Sendable {
     private let lock = NSLock()
     private var tracker = TokenUsageTracker()
 
+    func beginTurn() { lock.lock(); tracker.beginTurn(); lock.unlock() }
     func apply(cumulative: TokenUsage) { lock.lock(); tracker.apply(cumulative: cumulative); lock.unlock() }
+    func apply(turn: TokenUsage) { lock.lock(); tracker.apply(turn: turn); lock.unlock() }
     var total: TokenUsage { lock.lock(); defer { lock.unlock() }; return tracker.total }
+}
+
+/// When an agent last showed a sign of work.
+final class ActivityClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = Date()
+    func touch() { lock.lock(); time = Date(); lock.unlock() }
+    var last: Date { lock.lock(); defer { lock.unlock() }; return time }
 }
 
 /// The distinct read and search calls an agent made with its own tools (an update repeats a call's id).
@@ -223,13 +239,18 @@ final class TextBuffer: @unchecked Sendable {
 
 /// Runs `op`, giving up after `seconds`: then `onTimeout` runs (it should make `op` return, e.g. by stopping the client)
 /// and `timedOut` is thrown. `onTimeout` runs only when the timer wins, never after `op` has finished. Cancelling the
-/// caller cancels `op`, so a cancellation handler inside it is reached.
-func withThrowingTimeout<T: Sendable>(_ seconds: TimeInterval, onTimeout: @escaping @Sendable () -> Void = {},
+/// caller cancels `op`, so a cancellation handler inside it is reached. With `since`, the time counts from the moment it
+/// gives, which moves on while `op` makes progress.
+func withThrowingTimeout<T: Sendable>(_ seconds: TimeInterval, since: (@Sendable () -> Date)? = nil, onTimeout: @escaping @Sendable () -> Void = {},
                                       _ op: @escaping @Sendable () async throws -> T) async throws -> T {
     try await withThrowingTaskGroup(of: T.self) { group in
         group.addTask { try await op() }
         group.addTask {
-            try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            var left = max(0, seconds)
+            while left > 0 {
+                try await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
+                left = since.map { seconds - Date().timeIntervalSince($0()) } ?? 0
+            }
             onTimeout()
             throw ReviewAgentError.timedOut(seconds)
         }

@@ -119,6 +119,12 @@ public struct AgentSessionRecord: Codable, Identifiable, Hashable, Sendable {
     public var reportedTokens: TokenUsage?
     /// Context-window occupancy the agent last reported; a separate metric that never adds to `tokenUsage`.
     public var contextUsage: ContextUsage?
+    /// How the session's last turn ended; nil while one runs, after one that failed, and on older records.
+    var lastStop: StopReason?
+    /// The account's usage limit broke off the last turn: when it resets, if the agent said it.
+    public var limitResetsAt: Date?
+    /// Moka goes on with that turn by itself at this time. The session reads `starting` until then.
+    public var waitsUntil: Date?
     /// Set once the worktree was removed after finishing (the record stays as history). Optional so older stores decode.
     var worktreeGone: Bool?
     public var worktreeRemoved: Bool { worktreeGone ?? false }

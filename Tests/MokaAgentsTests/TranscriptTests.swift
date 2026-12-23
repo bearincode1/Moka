@@ -183,6 +183,7 @@ final class TranscriptTests: XCTestCase {
             case .permission(let id, let r, let a): return "perm:\(id):\(r.options.count):\(a ?? "nil")"
             case .question(_, let f, let o): return "question:\(f.questions.count):\(String(describing: o))"
             case .error(_, let x): return "error:\(x)"
+            case .note(_, let x): return "note:\(x)"
             case .instructions(_, let x, let f): return "instructions:\(x):\(f)"
             }
         }
@@ -202,6 +203,7 @@ final class TranscriptTests: XCTestCase {
                 "options": [["optionId": "o1", "name": "Allow", "kind": "allow_once"]]]),
             .answer(id: permID, option: "o1"),
             .error(text: "boom"),
+            .note(text: "Trying again."),
         ]
         var a = Transcript()
         for e in events { a.apply(e) }
@@ -211,7 +213,7 @@ final class TranscriptTests: XCTestCase {
             XCTAssertFalse(line.contains(0x0A))
             b.apply(try XCTUnwrap(TranscriptEvent(line: line)))
         }
-        XCTAssertEqual(a.items.count, 6)
+        XCTAssertEqual(a.items.count, 7)
         XCTAssertEqual(kinds(a), kinds(b))
         XCTAssertTrue(kinds(a)[4].hasSuffix(":o1"))
         XCTAssertEqual(a.items[4].id, permID.uuidString)

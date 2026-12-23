@@ -181,7 +181,8 @@ final class TranscriptRoastTests: XCTestCase {
 
     // MARK: Detail view
 
-    private func detail(_ items: [TranscriptEvent] = [], status: SessionStatus = .working) -> (SessionDetailView, AgentSessionRecord) {
+    private func detail(_ items: [TranscriptEvent] = [], status: SessionStatus = .working,
+                        limitResetsAt: Date? = nil) -> (SessionDetailView, AgentSessionRecord) {
         let dir = NSTemporaryDirectory() + "roast-detail-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: dir + "/store", withIntermediateDirectories: true)
         tempDirs.append(dir)
@@ -189,6 +190,7 @@ final class TranscriptRoastTests: XCTestCase {
                                      baseBranch: "main", status: status)
         rec.createdAt = Date().addingTimeInterval(-12 * 60)
         rec.diffStat = DiffStat(added: 14, removed: 3, files: 2)
+        rec.limitResetsAt = limitResetsAt
         let store = SessionStore(directory: URL(fileURLWithPath: dir + "/store"))
         store.save([rec])
         for e in items { store.appendTranscript(e.data(), session: rec.id) }
@@ -406,6 +408,34 @@ final class TranscriptRoastTests: XCTestCase {
             XCTAssertTrue(win.performKeyEquivalent(with: ev))
             XCTAssertEqual(d.composerText, "", "⌘↵ sent")
             XCTAssertEqual(sent, ["hello"], "exactly one send")
+        }
+    }
+
+    // MARK: Turns that broke off
+
+    /// A turn a usage limit broke off offers to go on when it resets, for as long as the session stands failed.
+    func testALimitOffersToGoOnWhenItResets() throws {
+        let events: [TranscriptEvent] = [
+            .user(text: "Make the login form validate the email.", attachments: []),
+            .note(text: "Overloaded. Trying again (1 of 3)."),
+            .update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "I'll look at the form first."]]),
+            .error(text: "You've hit your 5-hour limit · resets 9:30am"),
+        ]
+        for dark in [true, false] {
+            RoastTestTheme.with(dark: dark, roast: true) {
+                let (d, rec) = detail(events, status: .failed, limitResetsAt: Date().addingTimeInterval(3600))
+                settle(d)
+                func button(in v: NSView) -> LimitResetView? {
+                    v as? LimitResetView ?? v.subviews.lazy.compactMap { button(in: $0) }.first
+                }
+                XCTAssertTrue(button(in: d.transcript)?.title.hasPrefix("Go On at ") == true)
+                ViewSnapshot.write(d, size: NSSize(width: 760, height: 500), dark: dark, name: "detail-limit-\(dark ? "dark" : "light")")
+                button(in: d.transcript)?.tap()
+                d.refresh(); settle(d)
+                XCTAssertEqual(managers.last?.sessions.first { $0.id == rec.id }?.status, .starting)
+                XCTAssertNil(button(in: d.transcript))
+                ViewSnapshot.write(d, size: NSSize(width: 760, height: 500), dark: dark, name: "detail-waits-\(dark ? "dark" : "light")")
+            }
         }
     }
 

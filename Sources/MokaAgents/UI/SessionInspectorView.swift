@@ -118,8 +118,10 @@ import MokaGitUI
         let model = manager.currentModel(id)
         let modeID = manager.currentMode(id)
         let mode = manager.modes(id).first { $0.id == modeID }?.name ?? modeID
+        let canCompact = manager.canCompact(id)
         let sig = [r.title, r.status.rawValue, r.branch, r.worktreePath, "\(r.worktreeRemoved)", "\(r.diffStat.map { "\($0.added)/\($0.removed)" } ?? "")",
-                   "\(r.costUSD ?? -1)", style.renderKey, r.startedFrom?.rawValue ?? "", SessionFormat.relative(r.lastActivity), model ?? "", mode ?? "",
+                   "\(r.costUSD ?? -1)", "\(r.contextUsage?.used ?? -1)", "\(r.tokenUsage?.total ?? -1)", "\(canCompact)",
+                   "\(r.waitsUntil?.description ?? "")", style.renderKey, r.startedFrom?.rawValue ?? "", SessionFormat.relative(r.lastActivity), model ?? "", mode ?? "",
                    files.map { "\($0.path)\($0.change.kind)" }.joined(separator: ","), plan.map { $0.content + $0.status }.joined(separator: ","),
                    r.pr.map { "\($0)" } ?? "", r.pr?.lastPolled.map { SessionFormat.relative($0) } ?? "",
                    "\(hasHistory)", r.historyFiles.map { $0.map { $0.status + $0.path }.joined(separator: ",") } ?? "-"]
@@ -131,7 +133,7 @@ import MokaGitUI
 
         // Status
         add(SectionHeading("Status", style: style))
-        add(StatusMarkLine(status: r.status, style: style))
+        add(StatusMarkLine(status: r.status, text: SessionFormat.waitText(r), style: style))
         var times = "Started \(SessionFormat.relative(r.createdAt, now: Date()))" + (SessionFormat.relative(r.createdAt) == "now" ? "" : " ago")
         if r.lastActivity > r.createdAt.addingTimeInterval(60) {
             let rel = SessionFormat.relative(r.lastActivity)
@@ -170,6 +172,7 @@ import MokaGitUI
         add(fact("sparkles", profile?.name ?? r.profileID, style: style))
         if let model { add(fact("cpu", model, style: style, mono: true)) }
         if let mode { add(fact("shield.lefthalf.filled", mode, style: style)) }
+        addUsage(r, canCompact: canCompact, style)
 
         // Workspace
         add(SectionHeading("Workspace", style: style))
@@ -202,6 +205,34 @@ import MokaGitUI
             let b = FolioButton(.secondary, title: title, compact: true, chevron: true, target: self, action: #selector(reviewAll))
             add(b, spacingBefore: UI.Space.s)
         }
+    }
+
+    /// How full the model's context window is, and the tokens used so far.
+    private func addUsage(_ r: AgentSessionRecord, canCompact: Bool, _ style: TranscriptStyle) {
+        if let context = r.contextUsage, let size = context.size, size > 0 {
+            let fraction = Double(context.used) / Double(size)
+            add(SectionHeading("Context", trailing: Self.contextText(context), style: style))
+            add(ProgressBar(fraction: fraction, warns: fraction >= Self.fullContext, style: style))
+            if fraction >= Self.fullContext, !r.worktreeRemoved {
+                add(caption("Nearly full: every message costs more and the agent forgets details. Start a new session for new work.", style))
+                if canCompact { add(link("Compact Conversation", #selector(compact), style)) }
+            }
+        }
+        if let tokens = r.tokenUsage, !tokens.isEmpty { add(caption(Self.tokensText(tokens), style)) }
+    }
+
+    static let fullContext = 0.8
+
+    /// "124k of 200k · 62%"
+    static func contextText(_ c: ContextUsage) -> String {
+        guard let size = c.size, size > 0 else { return SessionFormat.compact(c.used) }
+        return "\(SessionFormat.compact(c.used)) of \(SessionFormat.compact(size)) · \(Int((Double(c.used) / Double(size) * 100).rounded()))%"
+    }
+
+    /// "1.2M tokens in (87% from cache) · 34k out"
+    static func tokensText(_ t: TokenUsage) -> String {
+        let cached = t.input > 0 && t.cachedInput > 0 ? " (\(Int((Double(t.cachedInput) / Double(t.input) * 100).rounded()))% from cache)" : ""
+        return "\(SessionFormat.compact(t.input)) tokens in\(cached) · \(SessionFormat.compact(t.output)) out"
     }
 
     private func clear() {
@@ -349,6 +380,10 @@ import MokaGitUI
     // MARK: Actions
 
     private var record: AgentSessionRecord? { sessionID.flatMap { id in manager.sessions.first { $0.id == id } } }
+    @objc private func compact() {
+        guard let id = sessionID, manager.canCompact(id) else { return }
+        Task { await manager.send(id, prompt: "/compact", attachments: []) }
+    }
     @objc private func hideTapped() { onHide?() }
     @objc private func reviewAll() { if let id = sessionID { onReview?(id) } }
     @objc private func openWorktree() { if let r = record { onOpenWorktree?(r.worktreePath) } }
@@ -395,7 +430,10 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
 @MainActor final class ProgressBar: NSView {
     let fraction: CGFloat
     let barHeight: CGFloat = 3
-    init(fraction: CGFloat, style: TranscriptStyle) {
+    /// Filled in the warning colour.
+    let warns: Bool
+    init(fraction: CGFloat, warns: Bool = false, style: TranscriptStyle) {
+        self.warns = warns
         self.fraction = max(0, min(1, fraction))
         super.init(frame: .zero)
         heightAnchor.constraint(equalToConstant: barHeight).isActive = true
@@ -406,7 +444,7 @@ private final class FlippedView: NSView { override var isFlipped: Bool { true } 
         let r = barHeight / 2
         t.fill.setFill(); NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
         guard fraction > 0 else { return }
-        t.accent.setFill()
+        (warns ? t.tangerine : t.accent).setFill()
         NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height), xRadius: r, yRadius: r).fill()
     }
 }

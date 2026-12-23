@@ -263,6 +263,29 @@ def prompt_usage(rid):
     respond(rid, {"stopReason": "end_turn"})
 
 
+def prompt_script(rid, msg):
+    """Answers each prompt with the next step of the JSON list in argv[2] (kept across processes in <argv[2]>.n), and
+    logs what it was sent to <argv[2]>.log, one JSON line a prompt. A step: {"say": text, "error": {...}} or
+    {"say": text, "usage": {...}, "stop": reason}."""
+    path = sys.argv[2]
+    n = int(open(path + ".n").read()) if os.path.exists(path + ".n") else 0
+    with open(path + ".n", "w") as f:
+        f.write(str(n + 1))
+    with open(path + ".log", "a") as f:
+        f.write(json.dumps("\n".join(b.get("text", "") for b in msg["params"]["prompt"])) + "\n")
+    steps = json.load(open(path))
+    step = steps[min(n, len(steps) - 1)]
+    if "say" in step:
+        chunk(step["say"])
+    if "error" in step:
+        send({"jsonrpc": "2.0", "id": rid, "error": step["error"]})
+        return
+    result = {"stopReason": step.get("stop", "end_turn")}
+    if "usage" in step:
+        result["usage"] = step["usage"]
+    respond(rid, result)
+
+
 def prompt_flood(rid):
     for i in range(5000):
         chunk("chunk %d" % i)
@@ -282,7 +305,7 @@ def main():
         if method == "initialize":
             client_capabilities = (msg.get("params") or {}).get("clientCapabilities") or {}
             respond(rid, {"protocolVersion": 1,
-                          "agentCapabilities": {"loadSession": scenario in ("load", "usage")},
+                          "agentCapabilities": {"loadSession": scenario in ("load", "usage", "script")},
                           "authMethods": []})
             if scenario == "crash-once" and not os.path.exists(sys.argv[2]):
                 open(sys.argv[2], "w").close()
@@ -297,7 +320,7 @@ def main():
             cwd = (msg.get("params") or {}).get("cwd", cwd)
             established = True
             result = {"sessionId": "s1"}
-            if scenario == "config":
+            if scenario in ("config", "script"):
                 result["configOptions"] = [
                     {"id": "model", "category": "model", "name": "Model", "currentValue": "model-b",
                      "options": [{"value": "model-a", "name": "Model A"}, {"value": "model-b", "name": "Model B"}]},
@@ -305,8 +328,15 @@ def main():
                      "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]},
                 ]
             respond(rid, result)
-        elif method == "session/set_config_option" and scenario == "config":
+        elif method == "session/set_config_option" and scenario in ("config", "script"):
+            if scenario == "script":
+                with open(sys.argv[2] + ".log", "a") as f:
+                    f.write(json.dumps("set %s %s" % (msg["params"]["configId"], msg["params"]["value"])) + "\n")
             respond(rid, {})
+        elif method == "session/load" and scenario == "script":
+            respond(rid, {"configOptions": [
+                {"id": "model", "category": "model", "name": "Model", "currentValue": "model-b",
+                 "options": [{"value": "model-a", "name": "Model A"}, {"value": "model-b", "name": "Model B"}]}]})
         elif method == "session/load":
             cwd = (msg.get("params") or {}).get("cwd", cwd)
             established = True
@@ -329,7 +359,7 @@ def main():
             chunk(first)
             respond(rid, {"stopReason": "end_turn"})
         elif method == "session/prompt":
-            {"permission": prompt_permission, "question": prompt_question, "question-withdrawn": prompt_question_withdrawn, "question-late": lambda r: prompt_question_late(r, msg), "escape": prompt_escape, "fixer": lambda r: prompt_fixer(r, msg), "flood": prompt_flood, "usage": prompt_usage,
+            {"permission": prompt_permission, "question": prompt_question, "question-withdrawn": prompt_question_withdrawn, "question-late": lambda r: prompt_question_late(r, msg), "escape": prompt_escape, "fixer": lambda r: prompt_fixer(r, msg), "flood": prompt_flood, "script": lambda r: prompt_script(r, msg), "usage": prompt_usage,
              "readonly-write": prompt_readonly_write, "readonly-permission": prompt_readonly_permission,
              "readonly-mcp": prompt_readonly_mcp}.get(
                 scenario, prompt_basic)(rid)

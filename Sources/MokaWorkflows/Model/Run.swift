@@ -177,6 +177,11 @@ public struct NodeExecution: Codable, Equatable, Sendable {
     /// When the gate's round in the draft PR was answered with changes (in Moka or from the PR): reviews and comments
     /// after it were not acted on, so the next round counts them.
     public var specAnsweredAt: Date?
+    /// A failed step being retried in the session it failed in, which knows the work so far: `pending` until it is sent
+    /// on, then `sent`, so a second Retry starts afresh instead of failing in the same session for good.
+    public var sessionRetry: SessionRetry?
+    /// Repeats waiting at their cap before their last pass: the pass changed nothing, so another would come out the same.
+    public var changedNothing: Bool?
     /// Approval gates of a run reviewed in a draft PR: why the latest revision could not be published there, while it
     /// is not (Retry publishes it again); nil once it is.
     public var specPublishError: String?
@@ -232,8 +237,20 @@ public struct NodeExecution: Codable, Equatable, Sendable {
         specRoundStart = try c.decodeIfPresent(Date.self, forKey: .specRoundStart)
         specAnsweredAt = try c.decodeIfPresent(Date.self, forKey: .specAnsweredAt)
         specPublishError = try c.decodeIfPresent(String.self, forKey: .specPublishError)
+        sessionRetry = try c.decodeIfPresent(SessionRetry.self, forKey: .sessionRetry)
+        changedNothing = try c.decodeIfPresent(Bool.self, forKey: .changedNothing)
     }
 }
+
+extension WorkflowRun {
+    /// "verify did not pass": the checks a completed run ended on; nil when they all passed.
+    public var unresolvedText: String? {
+        guard let open = unresolved, !open.isEmpty else { return nil }
+        return open.map { recipe.node($0)?.displayTitle ?? $0 }.joined(separator: ", ") + " did not pass"
+    }
+}
+
+public enum SessionRetry: String, Codable, Sendable { case pending, sent }
 
 /// A comment on a passage of an artifact at an approval gate: the artifact's name as the gate lists it, the exact
 /// text the user selected, and what they said about it.
@@ -319,6 +336,8 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
     /// The project values captured at launch (`{{project.testCommand}}`), so a resumed run uses what it started with.
     /// Nil for runs saved before it existed (read as empty).
     public var project: [String: String]?
+    /// The checks a completed run ended on without passing, as node ids: it can be finished, but the user is told.
+    public var unresolved: [String]?
 
     public init(id: UUID = UUID(), title: String, slug: String, recipe: WorkflowRecipe, recipeText: String,
                 recipeScope: WorkflowScope, inputs: [String: String], agents: [String: ResolvedAgent],
