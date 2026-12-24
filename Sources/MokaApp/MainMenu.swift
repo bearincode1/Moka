@@ -91,6 +91,7 @@ import MokaCore
     func moveToOtherSplit(_ sender: Any?)
     func rotateSplit(_ sender: Any?)
     func showLocalHistory(_ sender: Any?)
+    func showFileHistory(_ sender: Any?)
     func toggleDebugListening(_ sender: Any?)
     func toggleBreakpointAtCursor(_ sender: Any?)
     func viewBreakpoints(_ sender: Any?)
@@ -247,6 +248,7 @@ enum MainMenu {
         git.addItem(item("Code Review", #selector(ProjectActions.showReviewTool(_:)), "p", [.command, .control]))
         git.addItem(item("Create Pull / Merge Request…", #selector(ProjectActions.createPullRequest(_:)), ""))
         git.addItem(.separator())
+        git.addItem(item("Show File History", #selector(ProjectActions.showFileHistory(_:)), "h", [.control, .option]))
         git.addItem(item("Local History…", #selector(ProjectActions.showLocalHistory(_:)), "h", [.command, .option]))
         add(main, "Git", git)
 

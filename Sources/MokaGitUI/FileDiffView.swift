@@ -71,6 +71,14 @@ import MokaGit
     /// True once the selection was last placed in the head-side pane (not the base side, not by a re-fill).
     private var headSelectionActive = false
 
+    /// What the index has of this file, for a host that can put single changes in it: a box beside each change says
+    /// whether it is there. Nil shows none.
+    public var staged: String? { didSet { if staged != oldValue { readStaged() } } }
+    /// The reader put changes in or took them out.
+    var onInclude: ((PartialChanges) -> Void)?
+    /// The changes with those in the index marked; nil without `staged`, or while the diff on show leaves changes out.
+    private(set) var inclusion: PartialChanges?
+
     let leftView = DiffTextView(), rightView = DiffTextView()
     let leftScroll = NSScrollView(), rightScroll = NSScrollView()
     private(set) lazy var leftGutter = DiffGutterView(scroll: leftScroll)
@@ -113,10 +121,11 @@ import MokaGit
     private var token = 0
 
     /// `trailingItems`: the host's own actions, last in the header.
+    /// `mode`: for a host that needs one of them whatever the reader last chose.
     public init(title: String, leftTitle: String, left: String, rightTitle: String, right: String,
-                language: Language, settings: AppSettings, showsToolbar: Bool = true, trailingItems: [NSView] = []) {
+                language: Language, settings: AppSettings, showsToolbar: Bool = true, trailingItems: [NSView] = [], mode: Mode? = nil) {
         self.settings = settings
-        self.mode = Self.preferredMode
+        self.mode = mode ?? Self.preferredMode
         super.init(frame: NSRect(x: 0, y: 0, width: 1100, height: 700))
         Self.viewers.add(self)
         if showsToolbar { header = DiffHeader(viewer: self, actions: trailingItems) }
@@ -135,6 +144,7 @@ import MokaGit
             return showMessage(reason.message, title: title, stats: stats, canOpen: !right.isEmpty)
         }
         let place = keepingPosition ? readingPlace() : nil
+        if !keepingPosition { staged = nil; inclusion = nil }
         source = Source(leftTitle: leftTitle, left: left, rightTitle: rightTitle, right: right, language: language)
         if !keepingPosition { opened = [] }
         body.isHidden = false; message.isHidden = true
@@ -148,6 +158,7 @@ import MokaGit
         messageOpens = canOpen
         token += 1
         loading?.task.cancel(); loading = nil
+        staged = nil; inclusion = nil
         source = Source(); content = nil; model = DiffLayout(); opened = []
         fill()
         message.stringValue = text
@@ -197,6 +208,7 @@ import MokaGit
 
     private func show(_ new: DiffContent, _ arrival: Arrival) {
         content = new
+        readStaged()
         applyMode()
         fill()
         switch arrival {
@@ -247,6 +259,7 @@ import MokaGit
         bar.bottomBorder = true
         header.lineBreakMode = .byTruncatingMiddle
         gutter.onOpenFold = { [weak self] in self?.openFold(at: $0) }
+        gutter.onToggleBox = { [weak self] in self?.toggleBox(atRow: $0, lineOnly: $1) }
         for c in [bar, gutter, scroll] as [NSView] { c.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(c) }
         header.translatesAutoresizingMaskIntoConstraints = false
         bar.addSubview(header)
@@ -333,7 +346,8 @@ import MokaGit
         rightPane.isHidden = unified; separator.isHidden = unified
         // A file converted from one line ending to the other says so: no line of the diff does.
         let endings = content?.comparison.endings
-        let left = source.leftTitle + (endings.map { " · \($0.old.name)" } ?? ""), right = source.rightTitle + (endings.map { " · \($0.new.name)" } ?? "")
+        let left = source.leftTitle + (endings.map { " · \($0.old.name)" } ?? "")
+        let right = source.rightTitle + (endings.map { " · \($0.new.name)" } ?? "") + (inclusion.map { " · " + Self.summary($0) } ?? "")
         leftHeader.stringValue = unified ? "\(left)  →  \(right)" : left
         rightHeader.stringValue = right
         leftGutter.columns = unified ? [.old, .new] : [.old]
@@ -468,6 +482,7 @@ import MokaGit
             gutter.content = rows
             gutter.markedRow = nil
         }
+        updateBoxes()
         current = -1
         betweenRow = nil
         pendingGoTo = nil
@@ -481,6 +496,105 @@ import MokaGit
         guard model.left.indices.contains(row), let hidden = model.left[row].hidden else { return }
         opened.insert(hidden.old.lowerBound)
         redrawInPlace()
+    }
+
+    // MARK: What goes in the commit
+
+    private func readStaged() {
+        // The comparison on show is not yet the one of these versions.
+        guard loading == nil else { return }
+        inclusion = staged.flatMap { text in
+            guard let content, !ignoresWhitespace, !content.comparison.hunks.isEmpty else { return nil }
+            return PartialChanges(content.comparison, old: source.left, new: source.right, staged: text)
+        }
+        applyMode()
+        updateBoxes()
+    }
+
+    static func summary(_ changes: PartialChanges) -> String {
+        switch changes.state {
+        case .none: return "not in the commit"
+        case .all: return "all in the commit"
+        case .some:
+            let whole = (0..<changes.count).filter { changes.state(ofChange: $0) == .all }.count
+            return whole == 0 || changes.count == 1 ? "partly in the commit" : "\(whole) of \(changes.count) changes in the commit"
+        }
+    }
+
+    private func updateBoxes() {
+        let shown = inclusion != nil
+        leftGutter.box = shown && drawnMode == .unified ? { [weak self] in self?.box(atRow: $0) } : nil
+        rightGutter.box = shown && drawnMode == .sideBySide ? { [weak self] in self?.box(atRow: $0) } : nil
+        for tv in [leftView, rightView] { tv.lineItems = shown ? { [weak self, weak tv] in tv.flatMap { self?.lineItems(in: $0) } ?? [] } : nil }
+    }
+
+    /// The changed lines of a row: side by side, a removed one and an added one may be next to each other.
+    private func changedLines(atRow row: Int) -> [(old: Int?, new: Int?)] {
+        guard model.left.indices.contains(row), headRows.indices.contains(row) else { return [] }
+        var lines: [(old: Int?, new: Int?)] = []
+        if model.left[row].kind == .removed { lines.append((model.left[row].old, nil)) }
+        if headRows[row].kind == .added { lines.append((nil, headRows[row].new)) }
+        return lines
+    }
+
+    /// The first row of a change has the box of all of it; the others have one for their line, in sight when only a part
+    /// of the change is in.
+    func box(atRow row: Int) -> DiffGutterView.Box? {
+        guard let inclusion, let change = model.hunks.firstIndex(where: { $0.contains(row) }) else { return nil }
+        let all = inclusion.state(ofChange: change)
+        if row == model.hunks[change].lowerBound { return .init(state: all == .none ? .off : all == .all ? .on : .mixed, stays: true) }
+        let lines = changedLines(atRow: row).compactMap { inclusion.isIncluded(old: $0.old, new: $0.new) }
+        guard !lines.isEmpty else { return nil }
+        let state: NSControl.StateValue = inclusion.isOutdated(change: change) || Set(lines).count == 2 ? .mixed : lines[0] ? .on : .off
+        return .init(state: state, stays: all == .some)
+    }
+
+    func toggleBox(atRow row: Int, lineOnly: Bool = false) {
+        guard var changes = inclusion, let box = box(atRow: row), let change = model.hunks.firstIndex(where: { $0.contains(row) }) else { return }
+        if row == model.hunks[change].lowerBound, !lineOnly {
+            changes.set(change: change, to: box.state != .on)
+        } else {
+            let lines = changedLines(atRow: row)
+            let on = !lines.allSatisfy { changes.isIncluded(old: $0.old, new: $0.new) == true }
+            for line in lines { changes.set(old: line.old, new: line.new, to: on) }
+        }
+        include(changes)
+    }
+
+    private func include(_ changes: PartialChanges) {
+        inclusion = changes
+        staged = changes.text   // reads the same changes back from it
+        inclusion = changes
+        applyMode()
+        leftGutter.needsDisplay = true; rightGutter.needsDisplay = true
+        onInclude?(changes)
+    }
+
+    /// The changed rows a selection touches.
+    private func selectedChanges(in view: DiffTextView) -> [(old: Int?, new: Int?)] {
+        guard !view.content.lines.isEmpty else { return [] }
+        let selection = view.selectedRange()
+        let first = view.content.row(containing: selection.location), last = view.content.row(containing: max(selection.location, NSMaxRange(selection) - 1))
+        return (first...last).flatMap(changedLines(atRow:))
+    }
+
+    private func lineItems(in view: DiffTextView) -> [NSMenuItem] {
+        guard let inclusion else { return [] }
+        let states = selectedChanges(in: view).compactMap { inclusion.isIncluded(old: $0.old, new: $0.new) }
+        let lines = states.count == 1 ? "Line" : "Lines"
+        return [(false, "Include \(lines) in Commit", #selector(includeLines(_:))), (true, "Leave \(lines) Out of Commit", #selector(leaveOutLines(_:)))].compactMap { state, title, action in
+            guard states.contains(state) else { return nil }
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self; item.representedObject = view
+            return item
+        }
+    }
+    @objc private func includeLines(_ sender: NSMenuItem) { setSelected(sender, true) }
+    @objc private func leaveOutLines(_ sender: NSMenuItem) { setSelected(sender, false) }
+    private func setSelected(_ sender: NSMenuItem, _ on: Bool) {
+        guard let view = sender.representedObject as? DiffTextView, var changes = inclusion else { return }
+        for line in selectedChanges(in: view) { changes.set(old: line.old, new: line.new, to: on) }
+        include(changes)
     }
 
     // MARK: Commenting

@@ -30,7 +30,11 @@ extension ProjectWindowController {
     }
 
     func documentOpened(_ doc: Document, in ctx: WorktreeContext) {
-        doc.editor.contextMenuExtender = { [weak self] menu in self?.extendEditorMenu(menu) }
+        doc.editor.contextMenuExtender = { [weak self, weak doc] menu in
+            self?.extendEditorMenu(menu)
+            guard let self, let doc, self.repository != nil else { return }
+            menu.addItem(ClosureMenuItem("Show File History") { [weak self, weak doc] in if let doc { self?.showHistory(ofFile: doc.path) } })
+        }
         attachBreakpoints(doc)
         attachBlame(doc)
         Task { await self.lspOpen(doc, in: ctx) }
@@ -207,10 +211,12 @@ extension ProjectWindowController: @MainActor CodeEditorDelegate {
         documentTextChanged(doc)
         doc.markdownView?.refresh()
         scheduleIdleSave(doc)
+        conflictTextChanged(doc)
     }
 
     func editorSelectionDidChange(_ editor: CodeEditorView) {
         editorGainedFocus(editor)
+        if let (doc, _) = document(for: editor) { conflictTextChanged(doc) }   // the bar names the conflict at the caret
         if editor === current.activeDocument?.editor {
             let pos = editor.cursorPosition
             statusBar.position.stringValue = "\(pos.line + 1):\(pos.character + 1)"

@@ -50,7 +50,8 @@ import MokaGit
             let branches = BranchesPanel(ctx: GitContext(root: base, settings: AppSettings()))
             XCTAssertTrue(all(branches).contains { $0 is FolioIconButton })
             let commit = CommitPanel(ctx: GitContext(root: base, settings: AppSettings()))
-            XCTAssertEqual(all(commit).filter { $0 is RoastButton }.count, 2, "no twin controls left")
+            // The notice of a merge has its own two.
+            XCTAssertEqual(all(commit).filter { $0 is RoastButton && !($0.superview?.superview is OperationNotice) }.count, 2, "no twin controls left")
         }
     }
 

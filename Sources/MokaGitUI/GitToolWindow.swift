@@ -10,6 +10,9 @@ import MokaGit
     /// in a separate window.
     public var onShowDiff: ((GitDiffRequest) -> Void)? { didSet { ctx.onShowDiff = onShowDiff } }
 
+    /// Opens a file with conflicts (absolute path) in the host's editor, which can resolve them.
+    public var onResolveConflicts: ((String) -> Void)? { didSet { ctx.onResolveConflicts = onResolveConflicts } }
+
     private let ctx: GitContext
     private let tabBar = FolioTabStrip(titles: ["Commit", "Log", "Branches"])
     private let commitPanel: CommitPanel
@@ -93,6 +96,13 @@ import MokaGit
             let first = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? text
             self.setStatus("\(title) failed: \(first)", error: true, spinning: false)
         }
+        ctx.onConflicts = { [weak self] title, count, text in
+            guard let self else { return }
+            self.errorTitle = title; self.errorText = text
+            self.showTab(0, reload: false)
+            self.setStatus("\(title) stopped: \(count) file\(count == 1 ? " has" : "s have") conflicts", error: true, spinning: false)
+        }
+        ctx.onShowHistory = { [weak self] in self?.showHistory(of: $0) }
         ctx.onChanged = { [weak self] in self?.reloadVisible(includeCommit: true) }
         commitPanel.reload()
     }
@@ -131,6 +141,7 @@ import MokaGit
     public func setWorktree(_ path: String) {
         guard path != ctx.root else { return }
         ctx.root = path
+        logPanel.leaveHistory()
         reloadVisible(includeCommit: true)
     }
 
@@ -142,6 +153,12 @@ import MokaGit
     public func showCommitTab() { showTab(0) }
     public func showLogTab() { showTab(1) }
     public func showBranchesTab() { showTab(2) }
+
+    /// Lists the commits that changed a file (absolute path) in the Log, each with its diff of that file.
+    public func showHistory(of path: String) {
+        showTab(1, reload: false)
+        logPanel.showHistory(of: path)
+    }
 
     private static let commitNotFound = "Commit not found in current history"
 

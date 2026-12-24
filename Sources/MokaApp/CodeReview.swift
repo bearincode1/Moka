@@ -202,7 +202,7 @@ extension ProjectWindowController {
     }
 
     /// The active document's path relative to its worktree.
-    private func relativePath(of doc: Document) -> String {
+    func relativePath(of doc: Document) -> String {
         let worktree = canonicalPath(current.path)
         return doc.path.hasPrefix(worktree + "/") ? String(doc.path.dropFirst(worktree.count + 1)) : doc.path
     }

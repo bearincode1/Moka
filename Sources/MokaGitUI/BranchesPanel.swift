@@ -189,7 +189,7 @@ final class BranchCell: NSTableCellView {
         guard let b = selected, !b.isCurrent else { return }
         guard ctx.confirm("Merge \(b.name) into the current branch?", ok: "Merge", destructive: false) else { return }
         let ops = ctx.ops
-        Task { await ctx.run("Merge") { try await ops.merge(branch: b.name) } }
+        Task { await ctx.run("Merge", mayConflict: true) { try await ops.merge(branch: b.name) } }
     }
 
     @objc private func deleteClicked() {

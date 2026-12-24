@@ -65,7 +65,7 @@ final class FileRowCell: NSTableCellView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-@MainActor final class LogPanel: ThemedView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+@MainActor final class LogPanel: ThemedView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
     private let ctx: GitContext
     private let table = NSTableView()
     private let filesTable = NSTableView()
@@ -78,7 +78,8 @@ final class FileRowCell: NSTableCellView {
     private var copyButton: RoastButton!
     private let filesHeader = ThemedLabel("", size: 13, role: .secondary)
     private let detailPane = ThemedView()
-    private let emptyDetail = ThemedLabel("Select a commit to see its details", size: 13, role: .secondary)
+    private static let noSelection = "Select a commit to see its details"
+    private let emptyDetail = ThemedLabel(LogPanel.noSelection, size: 13, role: .secondary)
     private var all: [CommitInfo] = []
     private var shown: [CommitInfo] = []
     private var files: [ChangedFile] = []
@@ -96,6 +97,14 @@ final class FileRowCell: NSTableCellView {
     private var revealing = false
     /// File to select once the revealed commit's files load.
     private var pendingFilePath: String?
+    /// The file whose history the list shows (absolute path), instead of a branch's commits.
+    private(set) var historyPath: String?
+    /// That file as each of its commits names it.
+    private var revisions: [String: ChangedFile] = [:]
+    /// The commit whose diff the history last opened: reading the list again does not open it again.
+    private var shownRevision: String?
+    private let historyLabel = ThemedLabel("", size: 12, weight: .medium, role: .primary)
+    private var historyClose: FolioIconButton!
     private var selectedRef: String? { branchPopup.selectedItem?.representedObject as? String }
     private lazy var dateFormatter: DateFormatter = {
         let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short; return f
@@ -118,7 +127,13 @@ final class FileRowCell: NSTableCellView {
         branchPopup.target = self
         branchPopup.action = #selector(branchChanged)
         let refresh = FolioIconButton(symbol: "arrow.clockwise", tip: "Refresh", target: self, action: #selector(refreshClicked))
-        let bar = ToolbarRow(left: [filter, branchPopup], right: [refresh])
+        historyClose = FolioIconButton(symbol: "xmark", tip: "Back to All Commits", target: self, action: #selector(closeHistory))
+        historyLabel.lineBreakMode = .byTruncatingMiddle
+        historyLabel.isHidden = true; historyClose.isHidden = true
+        let bar = ToolbarRow(left: [filter, branchPopup, historyLabel, historyClose], right: [refresh])
+        let commitMenu = NSMenu()
+        commitMenu.delegate = self
+        table.menu = commitMenu
 
         for (id, title, w) in [("graph", "", 26.0), ("subject", "Subject", 380.0), ("author", "Author", 130.0), ("date", "Date", 100.0), ("sha", "Hash", 64.0)] {
             let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
@@ -160,6 +175,10 @@ final class FileRowCell: NSTableCellView {
         let filesScroll = GitKit.scroll(filesTable)
         filesHeader.translatesAutoresizingMaskIntoConstraints = false
         emptyDetail.translatesAutoresizingMaskIntoConstraints = false
+        emptyDetail.maximumNumberOfLines = 0
+        emptyDetail.lineBreakMode = .byWordWrapping
+        emptyDetail.alignment = .center
+        emptyDetail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for v in [head, filesHeader, filesScroll, emptyDetail] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; detailPane.addSubview(v) }
         NSLayoutConstraint.activate([
             head.topAnchor.constraint(equalTo: detailPane.topAnchor, constant: 10),
@@ -174,6 +193,7 @@ final class FileRowCell: NSTableCellView {
             filesScroll.bottomAnchor.constraint(equalTo: detailPane.bottomAnchor),
             emptyDetail.centerXAnchor.constraint(equalTo: detailPane.centerXAnchor),
             emptyDetail.centerYAnchor.constraint(equalTo: detailPane.centerYAnchor),
+            emptyDetail.widthAnchor.constraint(lessThanOrEqualTo: detailPane.widthAnchor, constant: -16),
         ])
 
         let listPane = ThemedView()
@@ -251,6 +271,18 @@ final class FileRowCell: NSTableCellView {
         guard hasMore, !loading else { return false }
         loading = true
         let gen = generation, skip = all.count, ops = ctx.ops, ref = selectedRef, size = size ?? pageSize
+        if let historyPath {
+            // Always from the first commit: Git cannot follow renames from the middle.
+            let found = (try? await ops.fileHistory(historyPath, limit: skip + size)) ?? []
+            guard gen == generation else { return false }
+            loading = false
+            hasMore = found.count == skip + size
+            all = found.map(\.commit)
+            revisions = Dictionary(found.map { ($0.commit.sha, $0.file) }, uniquingKeysWith: { a, _ in a })
+            applyFilter()
+            emptyDetail.stringValue = all.isEmpty ? "No commit has changed this file yet" : Self.noSelection
+            return true
+        }
         let page = (try? await ops.log(limit: size, skip: skip, ref: ref)) ?? []
         guard gen == generation else { return false }
         loading = false
@@ -267,6 +299,7 @@ final class FileRowCell: NSTableCellView {
         defer { revealing = false }
         revealPagesLoaded = 0
         guard await ctx.ops.isAncestor(sha) else { return false }
+        leaveHistory()
         if branchPopup.numberOfItems == 0 { await loadBranches() }
         if let i = branchPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == "HEAD" }) {
             branchPopup.selectItem(at: i)
@@ -286,6 +319,71 @@ final class FileRowCell: NSTableCellView {
         table.scrollRowToVisible(row)
         return true
     }
+
+    // MARK: history of a file
+
+    /// Lists the commits that changed a file, through its renames. Choosing one shows what it did to the file.
+    func showHistory(of path: String) {
+        historyPath = path
+        shownRevision = nil
+        historyLabel.stringValue = "History of \((path as NSString).lastPathComponent)"
+        historyLabel.toolTip = path
+        filter.stringValue = ""
+        showsHistory(true)
+        resetAndLoad()
+    }
+
+    func leaveHistory() {
+        guard historyPath != nil else { return }
+        historyPath = nil
+        revisions = [:]
+        emptyDetail.stringValue = Self.noSelection
+        showsHistory(false)
+    }
+
+    @objc private func closeHistory() { leaveHistory(); reload() }
+
+    private func showsHistory(_ on: Bool) {
+        // The side panel has no room for the search as well, and one file's commits are few.
+        branchPopup.isHidden = on; filter.isHidden = on
+        historyLabel.isHidden = !on; historyClose.isHidden = !on
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard shown.indices.contains(table.clickedRow) else { return }
+        for (title, action) in (historyPath == nil ? [] : [("Compare with Working Copy", #selector(compareWithDisk))]) + [("Copy Hash", #selector(copyClickedHash))] {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: ""); i.target = self
+            menu.addItem(i)
+        }
+    }
+    @objc private func copyClickedHash() {
+        guard shown.indices.contains(table.clickedRow) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(shown[table.clickedRow].sha, forType: .string)
+    }
+    @objc private func compareWithDisk() { if shown.indices.contains(table.clickedRow) { compareWithWorkingCopy(shown[table.clickedRow]) } }
+
+    func compareWithWorkingCopy(_ c: CommitInfo) {
+        guard let path = historyPath, let file = revisions[c.sha] else { return }
+        let ops = ctx.ops, ctx = ctx
+        let versions: GitDiffRequest.Reload = { (await ops.versionAt(ref: c.sha, path: file.path), GitContext.readFile(path)) }
+        Task {
+            let (left, right) = await versions()
+            ctx.showDiff(path: path, leftTitle: c.shortSha, left: left, rightTitle: "Working Copy", right: right, reload: versions)
+        }
+    }
+
+    /// Selects the commit before or after the one on show; false at the end of the history.
+    private func stepRevision(from sha: String, forward: Bool) -> Bool {
+        guard let here = shown.firstIndex(where: { $0.sha == sha }), shown.indices.contains(here + (forward ? 1 : -1)) else { return false }
+        let row = here + (forward ? 1 : -1)
+        opensAtLastChange = !forward
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+        return true
+    }
+    private var opensAtLastChange = false
 
     var selectedCommitSha: String? {
         table.selectedRow >= 0 && table.selectedRow < shown.count ? shown[table.selectedRow].sha : nil
@@ -377,6 +475,11 @@ final class FileRowCell: NSTableCellView {
                 filesTable.scrollRowToVisible(i)
             }
             pendingFilePath = nil
+            guard historyPath != nil, ctx.onShowDiff != nil, shownRevision != c.sha,
+                  let i = f.firstIndex(where: { $0.path == revisions[c.sha]?.path }) else { return }
+            shownRevision = c.sha
+            showFile(i, atLastChange: opensAtLastChange)
+            opensAtLastChange = false
         }
     }
 
@@ -412,6 +515,7 @@ final class FileRowCell: NSTableCellView {
         let f = files[row], c = shown[table.selectedRow], ops = ctx.ops, root = ctx.root
         let all = files.map(\.path)
         let ctx = self.ctx
+        let inHistory = historyPath != nil && revisions[c.sha]?.path == f.path
         Task { [weak self] in
             let parent = await ops.parent(of: c.sha)
             var left: String? = ""
@@ -420,7 +524,9 @@ final class FileRowCell: NSTableCellView {
             ctx.showDiff(path: root + "/" + f.path, leftTitle: parent.map { String($0.prefix(7)) } ?? "(none)",
                          left: left, rightTitle: c.shortSha, right: right, atLastChange: atLastChange, step: { [weak self] forward in
                 // Not once another commit was chosen: its files are other files.
-                guard let self, self.files.map(\.path) == all else { return false }
+                guard let self else { return false }
+                if inHistory { return self.historyPath != nil && self.stepRevision(from: c.sha, forward: forward) }
+                guard self.files.map(\.path) == all else { return false }
                 return self.showFile(row + (forward ? 1 : -1), atLastChange: !forward)
             })
         }

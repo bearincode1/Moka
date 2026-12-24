@@ -3,6 +3,7 @@ import MokaCore
 import MokaLSP
 import MokaIndex
 import MokaGit
+import MokaGitUI
 import MokaEditor
 
 /// Everything that belongs to one worktree (or to a plain, non-git project folder):
@@ -48,6 +49,8 @@ final class WorktreeContext {
     var indexProgress: (done: Int, total: Int)?
     var indexReady = false
     var gitStatus: GitStatus?
+    /// What Git is in the middle of, while there are conflicts.
+    var gitOperation: GitOperation.Kind?
 
     // Navigation history (back/forward)
     var backStack: [(String, Int)] = []

@@ -3,8 +3,8 @@ import MokaCore
 import MokaGit
 
 @MainActor final class CommitNode: NSObject {
-    enum Group: Int { case changes, unversioned
-        var title: String { ["Changes", "Unversioned Files"][rawValue] }
+    enum Group: Int { case conflicts, changes, unversioned
+        var title: String { ["Conflicts", "Changes", "Unversioned Files"][rawValue] }
     }
     enum NodeKind { case group, dir, file }
     let group: Group
@@ -20,12 +20,11 @@ import MokaGit
     var key: String { "\(group.rawValue):\(nodeKind):\(title)" }
     /// All file nodes at or below this node.
     var files: [CommitNode] { isFile ? [self] : children.flatMap(\.files) }
-    /// Checked == staged in the index.
+    /// Checked == staged in the index; mixed when the file has more changes than the index.
     var state: NSControl.StateValue {
-        if let e = entry { return e.isStaged ? .on : .off }
-        let fs = files
-        let on = fs.filter { $0.entry?.isStaged == true }.count
-        return on == 0 ? .off : (on == fs.count ? .on : .mixed)
+        if let e = entry { return !e.isStaged ? .off : e.hasWorktreeChanges ? .mixed : .on }
+        let states = Set(files.map(\.state))
+        return states.count == 1 ? states.first! : states.isEmpty ? .off : .mixed
     }
     /// One-letter status for `UIStyle.statusColor`.
     var code: String {
@@ -102,6 +101,10 @@ final class ChangeCell: NSTableCellView {
     private var commitPushButton: RoastButton!
     private var groupButton: FolioIconButton!
     private var monoButton: FolioIconButton!
+    private let notice = OperationNotice()
+    private var noticeHeight: NSLayoutConstraint!
+    private var operation: GitOperation?
+    var noticeForTesting: OperationNotice? { notice.isHidden ? nil : notice }
     private let split = PaneSplitView(sideBySide: false, position: .second(230))
     private var entries: [StatusEntry] = []
     private var groups: [CommitNode] = []
@@ -245,11 +248,17 @@ final class ChangeCell: NSTableCellView {
         split.remember(as: "git.commit")
         split.setPanes(tree, commitArea)
 
-        for v in [toolbar, split] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        notice.isHidden = true
+        notice.onAbort = { [weak self] in self?.abortOperation() }
+        notice.onContinue = { [weak self] in self?.continueOperation() }
+        noticeHeight = notice.heightAnchor.constraint(equalToConstant: 0)
+        for v in [toolbar, notice, split] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
             toolbar.topAnchor.constraint(equalTo: topAnchor),
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor), toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
-            split.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            notice.topAnchor.constraint(equalTo: toolbar.bottomAnchor), noticeHeight,
+            notice.leadingAnchor.constraint(equalTo: leadingAnchor), notice.trailingAnchor.constraint(equalTo: trailingAnchor),
+            split.topAnchor.constraint(equalTo: notice.bottomAnchor),
             split.leadingAnchor.constraint(equalTo: leadingAnchor), split.trailingAnchor.constraint(equalTo: trailingAnchor),
             split.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
@@ -302,16 +311,17 @@ final class ChangeCell: NSTableCellView {
             let branch = await ops.currentBranch()
             let upstream = await ops.currentBranchUpstream()
             let ab = await ops.aheadBehind()
+            let operation = await ops.operation()
             guard token == reloadToken else { return }
+            self.operation = operation
             apply(entries: entries, branch: branch, upstream: upstream, ab: ab)
         }
     }
 
     private func buildGroups() -> [CommitNode] {
-        let changes = CommitNode(group: .changes, kind: .group, title: "Changes")
-        let untracked = CommitNode(group: .unversioned, kind: .group, title: "Unversioned Files")
-        for g in [changes, untracked] {
-            let src = entries.filter { g === untracked ? $0.isUntracked : !$0.isUntracked }.sorted { $0.path < $1.path }
+        let groups = [CommitNode.Group.conflicts, .changes, .unversioned].map { CommitNode(group: $0, kind: .group, title: $0.title) }
+        for g in groups {
+            let src = entries.filter { ($0.isConflicted ? .conflicts : $0.isUntracked ? .unversioned : .changes) == g.group }.sorted { $0.path < $1.path }
             let fileNodes = src.map { CommitNode(group: g.group, kind: .file, title: ($0.path as NSString).lastPathComponent, entry: $0) }
             if groupByDirectory {
                 var dirs: [String: CommitNode] = [:], rootFiles: [CommitNode] = []
@@ -327,11 +337,14 @@ final class ChangeCell: NSTableCellView {
                 g.children = fileNodes
             }
         }
-        return [changes, untracked].filter { !$0.children.isEmpty }
+        return groups.filter { !$0.children.isEmpty }
     }
 
     private func apply(entries: [StatusEntry], branch: String?, upstream: String?, ab: (ahead: Int, behind: Int)?) {
         self.entries = entries
+        let shows = notice.show(operation, conflicts: conflictCount)
+        notice.isHidden = !shows
+        noticeHeight.constant = shows ? notice.height : 0
         rebuildTree()
         var text = "⎇ " + (branch ?? "(detached HEAD)")
         if upstream != nil, let ab { text += "  ↑\(ab.ahead) ↓\(ab.behind)" }
@@ -373,12 +386,15 @@ final class ChangeCell: NSTableCellView {
     }
 
     private var hasChecked: Bool { entries.contains { $0.isStaged } }
+    private var conflictCount: Int { entries.filter(\.isConflicted).count }
 
     private func updateCommitEnabled() {
         let msgOK = !message.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let ok = amend.state == .on || (hasChecked && msgOK)
-        commitButton?.isEnabled = ok
-        commitPushButton?.isEnabled = ok
+        let ok = conflictCount == 0 && (amend.state == .on || (hasChecked && msgOK))
+        for b in [commitButton, commitPushButton] {
+            b?.isEnabled = ok
+            b?.toolTip = conflictCount > 0 ? "Resolve every conflict first" : nil
+        }
     }
 
     func textDidChange(_ notification: Notification) { updateCommitEnabled(); message.needsDisplay = true }
@@ -415,6 +431,10 @@ final class ChangeCell: NSTableCellView {
         cell.check.target = self
         cell.check.action = #selector(checkToggled(_:))
         cell.check.state = n.state
+        // A conflict goes in by being resolved: a click here would commit the file with its marks. The box keeps its room.
+        cell.check.alphaValue = n.group == .conflicts ? 0 : 1
+        cell.check.isEnabled = n.group != .conflicts
+        cell.check.setAccessibilityElement(n.group != .conflicts)
         let c = content(for: n, in: o)
         cell.icon.isHidden = c.icon == nil
         cell.icon.image = c.icon
@@ -431,7 +451,7 @@ final class ChangeCell: NSTableCellView {
             let e = n.entry!
             return (FileIcon.image(for: e.path, in: o),
                     GitStyle.fileString(path: e.path, code: n.code, in: o, showDir: false),
-                    groupByDirectory ? "" : (e.path as NSString).deletingLastPathComponent)
+                    [groupByDirectory ? "" : (e.path as NSString).deletingLastPathComponent, deletedText(e)].filter { !$0.isEmpty }.joined(separator: " · "))
         case .dir:
             let folder = FolioIcons.image("folder", size: 15).map { img in
                 NSImage(size: img.size, flipped: false) { r in img.draw(in: r); t.secondaryText.setFill(); r.fill(using: .sourceIn); return true }
@@ -452,10 +472,10 @@ final class ChangeCell: NSTableCellView {
 
     @objc private func checkToggled(_ sender: NSButton) {
         let row = outline.row(for: sender)
-        guard row >= 0, let n = outline.item(atRow: row) as? CommitNode else { return }
+        guard row >= 0, let n = outline.item(atRow: row) as? CommitNode, n.group != .conflicts else { return }
         let files = n.files.compactMap(\.entry)
         let stage = n.state != .on
-        let paths = stage ? files.filter { !$0.isStaged }.map(\.path)
+        let paths = stage ? files.filter { !$0.isStaged || $0.hasWorktreeChanges }.map(\.path)
                           : files.filter(\.isStaged).flatMap { [$0.path] + [$0.oldPath].compactMap { $0 } }
         let ops = ctx.ops
         Task { await ctx.run(stage ? "Stage" : "Unstage", notify: false) {
@@ -481,7 +501,7 @@ final class ChangeCell: NSTableCellView {
 
     @objc private func doubleClicked() {
         guard outline.clickedRow >= 0, let n = outline.item(atRow: outline.clickedRow) as? CommitNode, n.isFile else { return }
-        showDiff(n)
+        if let e = n.entry, e.isConflicted, !hasMarks(e) { askForSide(e) } else { showDiff(n) }
     }
 
     /// Selects and shows the file after (or before) the one at `path`; false at the end of the list.
@@ -501,13 +521,14 @@ final class ChangeCell: NSTableCellView {
 
     private func showDiff(_ n: CommitNode, atLastChange: Bool = false) {
         guard let e = n.entry else { return }
+        if e.isConflicted { return showConflict(e, atLastChange: atLastChange) }
         let ops = ctx.ops
         let abs = ctx.root + "/" + e.path
         let c = ctx
         diffToken += 1
         let token = diffToken
         let old = e.oldPath ?? e.path, path = e.path
-        let staged = !e.isUntracked && e.isStaged && !e.hasWorktreeChanges
+        let staged = e.index == "D" && !e.hasWorktreeChanges   // whatever is on disk by that name is not in Git
         let untracked = e.isUntracked
         let versions: GitDiffRequest.Reload = {
             if untracked { return ("", GitContext.readFile(abs)) }
@@ -517,25 +538,156 @@ final class ChangeCell: NSTableCellView {
         }
         Task { [weak self] in
             let (left, right) = await versions()
+            let partial = await self?.partial(e, head: left)
+            let index = await partial?.staged()
             guard token == self?.diffToken else { return }
             c.showDiff(path: abs, leftTitle: e.isUntracked ? "(none)" : "HEAD", left: left,
                        rightTitle: staged ? "Staged" : "Working Copy", right: right, reload: versions,
-                       atLastChange: atLastChange, step: { [weak self] in self?.stepFile(from: path, forward: $0) ?? false })
+                       atLastChange: atLastChange, partial: partial, staged: index,
+                       step: { [weak self] in self?.stepFile(from: path, forward: $0) ?? false })
         }
+    }
+
+    /// How single changes of the file get in and out of the index; nil when they cannot.
+    private func partial(_ e: StatusEntry, head: String?) async -> GitDiffRequest.Partial? {
+        let ops = ctx.ops, path = e.path
+        guard let head, e.index != "D", await ops.canStagePartially(path) else { return nil }
+        return GitDiffRequest.Partial(staged: { await ops.fileAt(ref: "", path: path) }, apply: { [weak self] changes in
+            guard let self else { return }
+            await ctx.run("Stage", notify: false) {
+                switch changes.state {
+                case .all: try await ops.stage([path])
+                case .some: try await ops.stagePartially(path, text: changes.text)
+                // A renamed file stays renamed: its box in the list takes that out as well.
+                case .none where e.oldPath != nil: try await ops.stagePartially(path, text: head)
+                case .none: try await ops.unstage([path])
+                }
+            }
+            reload()
+            ctx.onRepositoryChanged?()
+        })
+    }
+
+    // MARK: conflicts
+
+    private var sides: (ours: String, theirs: String) { GitOperation.sides(during: operation?.kind) }
+
+    private func deletedText(_ e: StatusEntry) -> String {
+        switch e.deletedBy {
+        case .ours: return "deleted in \(sides.ours.lowercased())"
+        case .theirs: return "deleted in \(sides.theirs.lowercased())"
+        case .both: return "deleted in both"
+        case nil: return ""
+        }
+    }
+
+    private func hasMarks(_ e: StatusEntry) -> Bool {
+        e.deletedBy == nil && !ConflictText.conflicts(in: GitContext.readFile(ctx.root + "/" + e.path) ?? "").isEmpty
+    }
+
+    /// A file with marks opens where they are resolved. Of any other the two versions are compared: one is taken whole.
+    private func showConflict(_ e: StatusEntry, atLastChange: Bool) {
+        let path = e.path, abs = ctx.root + "/" + path
+        if let open = ctx.onResolveConflicts, hasMarks(e) { return open(abs) }
+        let ops = ctx.ops, c = ctx, sides = sides
+        diffToken += 1
+        let token = diffToken
+        Task { [weak self] in
+            let ours = await ops.fileAt(ref: ":2", path: path) ?? "", theirs = await ops.fileAt(ref: ":3", path: path) ?? ""
+            guard token == self?.diffToken else { return }
+            c.showDiff(path: abs, leftTitle: sides.ours, left: ours, rightTitle: sides.theirs, right: theirs, atLastChange: atLastChange,
+                       step: { [weak self] in self?.stepFile(from: path, forward: $0) ?? false })
+        }
+    }
+
+    /// The two ways to settle a whole file, as its menu names them.
+    private func choices(_ e: StatusEntry) -> [(title: String, side: ConflictText.Side)] {
+        switch e.deletedBy {
+        case .ours: return [("Keep the File", .theirs), ("Delete the File", .ours)]
+        case .theirs: return [("Keep the File", .ours), ("Delete the File", .theirs)]
+        case .both: return [("Delete the File", .ours)]
+        case nil: return [("Take \(sides.ours)", .ours), ("Take \(sides.theirs)", .theirs)]
+        }
+    }
+
+    private func askForSide(_ e: StatusEntry) {
+        let choices = choices(e), a = NSAlert()
+        a.messageText = e.deletedBy == nil ? "Which version of \(e.path) do you want?" : "\((e.path as NSString).lastPathComponent) was \(deletedText(e)) and changed in the other"
+        a.informativeText = e.deletedBy == nil ? "Git cannot put the two together: one of them stays." : "Keep it with its changes, or delete it?"
+        if e.deletedBy == .both { a.messageText = "\(e.path) was deleted in both"; a.informativeText = "" }
+        for c in choices { a.addButton(withTitle: c.title) }
+        a.addButton(withTitle: "Cancel")
+        let answer = a.runInStyle().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        if choices.indices.contains(answer) { resolve([e.path], choices[answer].side) }
+    }
+
+    private func resolve(_ paths: [String], _ side: ConflictText.Side) {
+        let ops = ctx.ops
+        Task { await ctx.run("Resolve") { for p in paths { try await ops.resolve(p, taking: side) } } }
+    }
+
+    @objc private func menuTakeSide(_ sender: NSMenuItem) {
+        let conflicts = targetNodes().compactMap(\.entry).filter(\.isConflicted)
+        guard let e = conflicts.first, choices(e).indices.contains(sender.tag) else { return }
+        resolve(conflicts.count == 1 ? [e.path] : conflicts.map(\.path), choices(e)[sender.tag].side)
+    }
+
+    @objc private func menuMarkResolved() {
+        let conflicts = targetNodes().compactMap(\.entry).filter(\.isConflicted)
+        let marked = conflicts.filter(hasMarks)
+        guard !conflicts.isEmpty else { return }
+        if !marked.isEmpty {
+            guard ctx.confirm("\(marked.count == 1 ? marked[0].path : "\(marked.count) files") still \(marked.count == 1 ? "has" : "have") conflict marks",
+                              info: "The lines Git wrote around both versions would go into the commit.", ok: "Mark as Resolved") else { return }
+        }
+        let ops = ctx.ops
+        Task { await ctx.run("Mark as Resolved") { try await ops.stage(conflicts.map(\.path)) } }
+    }
+
+    private func continueOperation() {
+        guard let kind = operation?.kind else { return }
+        let ops = ctx.ops
+        Task { await ctx.run(kind.title, mayConflict: true) { try await ops.continueOperation(kind) } }
+    }
+
+    private func abortOperation() {
+        guard let operation else { return }
+        guard ctx.confirm("Abort the \(operation.kind.title.lowercased())?", info: "The files go back to how they were before it. The conflicts you resolved are lost.",
+                          ok: "Abort \(operation.kind.title)") else { return }
+        let ops = ctx.ops
+        Task { await ctx.run("Abort") { try await ops.abortOperation(operation.kind) } }
     }
 
     // MARK: context menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        guard !targetNodes().isEmpty else { return }
-        for (t, s) in [("Show Diff", #selector(menuDiff)), ("Open File", #selector(menuOpen)),
-                       ("Rollback…", #selector(menuRollback)), ("Add to .gitignore", #selector(menuIgnore)),
-                       ("Copy Path", #selector(menuCopyPath))] {
-            let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self
+        let targets = targetNodes()
+        guard !targets.isEmpty else { return }
+        func add(_ title: String, _ action: Selector, tag: Int = 0) {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: ""); i.target = self; i.tag = tag
             menu.addItem(i)
         }
+        let conflicts = targets.compactMap(\.entry).filter(\.isConflicted)
+        if conflicts.count == targets.count, let first = conflicts.first {
+            if conflicts.count == 1, hasMarks(first) { add("Resolve Conflicts", #selector(menuDiff)) }
+            // One choice for several files only when it means the same in all of them.
+            if Set(conflicts.map { choices($0).map(\.side) }).count == 1, Set(conflicts.map { $0.deletedBy == nil }).count == 1 {
+                for (i, choice) in choices(first).enumerated() { add(choice.title, #selector(menuTakeSide(_:)), tag: i) }
+            }
+            add("Mark as Resolved", #selector(menuMarkResolved))
+            menu.addItem(.separator())
+            add("Open File", #selector(menuOpen))
+        } else {
+            add("Show Diff", #selector(menuDiff))
+            add("Open File", #selector(menuOpen))
+        }
+        if targets.count == 1, targets[0].entry?.isUntracked == false { add("Show History", #selector(menuHistory)) }
+        add("Rollback…", #selector(menuRollback))
+        if conflicts.isEmpty { add("Add to .gitignore", #selector(menuIgnore)) }
+        add("Copy Path", #selector(menuCopyPath))
     }
+    @objc private func menuHistory() { if let p = targetNodes().first?.entry?.path { ctx.onShowHistory?(ctx.root + "/" + p) } }
     @objc private func menuDiff() { if let n = targetNodes().first { showDiff(n) } else { NSSound.beep() } }
     @objc private func menuOpen() {
         for n in targetNodes() { if let e = n.entry { ctx.onOpenFile?(ctx.root + "/" + e.path, 0) } }
@@ -569,14 +721,14 @@ final class ChangeCell: NSTableCellView {
     @objc private func refreshClicked() { reload() }
     @objc private func pushClicked() { let o = ctx.ops; Task { await ctx.run("Push") { try await o.push() } } }
     @objc private func fetchClicked() { let o = ctx.ops; Task { await ctx.run("Fetch") { try await o.fetch() } } }
-    @objc private func pullMerge() { let o = ctx.ops; Task { await ctx.run("Pull") { try await o.pull(rebase: false) } } }
-    @objc private func pullRebase() { let o = ctx.ops; Task { await ctx.run("Pull (rebase)") { try await o.pull(rebase: true) } } }
+    @objc private func pullMerge() { let o = ctx.ops; Task { await ctx.run("Pull", mayConflict: true) { try await o.pull(rebase: false) } } }
+    @objc private func pullRebase() { let o = ctx.ops; Task { await ctx.run("Pull (rebase)", mayConflict: true) { try await o.pull(rebase: true) } } }
     @objc private func stashClicked() {
         guard let m = ctx.prompt("Stash Changes", message: "Message (optional):", ok: "Stash", allowEmpty: true) else { return }
         let o = ctx.ops
         Task { await ctx.run("Stash") { try await o.stash(message: m) } }
     }
-    @objc private func unstashClicked() { let o = ctx.ops; Task { await ctx.run("Unstash") { try await o.stashPop() } } }
+    @objc private func unstashClicked() { let o = ctx.ops; Task { await ctx.run("Unstash", mayConflict: true) { try await o.stashPop() } } }
 
     // MARK: commit
 

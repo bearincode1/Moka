@@ -13,15 +13,22 @@ import MokaGit
     var onBusy: ((Bool, String) -> Void)?
     /// Set when the host shows diffs in place (the project window's editor area). Without it a diff opens a window.
     var onShowDiff: ((GitDiffRequest) -> Void)?
+    /// Opens a file with conflict marks where they can be resolved (absolute path).
+    var onResolveConflicts: ((String) -> Void)?
+    /// Shows the commits that changed a file (absolute path).
+    var onShowHistory: ((String) -> Void)?
+    /// An operation stopped because that many files have conflicts: its name, and what Git said.
+    var onConflicts: ((String, Int, String) -> Void)?
     private var busyCount = 0
 
     init(root: String, settings: AppSettings) { self.root = root; self.settings = settings }
 
     var ops: GitOperations { GitOperations(root: root) }
 
-    /// Runs `work` with a spinner + status text; shows git's stderr in an alert on failure.
+    /// Runs `work` with a spinner + status text; shows git's stderr in an alert on failure. `mayConflict`: it brings in
+    /// changes of others, and stopping at conflicts is no failure.
     @discardableResult
-    func run(_ status: String, notify: Bool = true, _ work: @escaping () async throws -> Void) async -> Bool {
+    func run(_ status: String, notify: Bool = true, mayConflict: Bool = false, _ work: @escaping () async throws -> Void) async -> Bool {
         busyCount += 1
         onBusy?(true, status)
         defer {
@@ -33,7 +40,11 @@ import MokaGit
             if notify { onChanged?(); onRepositoryChanged?() }
             return true
         } catch {
-            showError(error, title: status)
+            let conflicts = mayConflict ? ((try? await ops.status()) ?? []).filter(\.isConflicted).count : 0
+            if conflicts > 0, let onConflicts {
+                onConflicts(status, conflicts, error.localizedDescription)
+                onRepositoryChanged?()
+            } else { showError(error, title: status) }
             onChanged?()
             return false
         }
@@ -74,13 +85,15 @@ import MokaGit
     }
 
     func showDiff(path: String, leftTitle: String, left: String?, rightTitle: String, right: String?, reload: GitDiffRequest.Reload? = nil,
-                  atLastChange: Bool = false, step: (@MainActor @Sendable (Bool) -> Bool)? = nil) {
+                  atLastChange: Bool = false, partial: GitDiffRequest.Partial? = nil, staged: String? = nil,
+                  step: (@MainActor @Sendable (Bool) -> Bool)? = nil) {
         if let onShowDiff {
             let title = path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : path
             var request = GitDiffRequest(path: path, title: title, leftTitle: leftTitle, left: left, rightTitle: rightTitle, right: right,
                                          reload: reload)
             request.atLastChange = atLastChange
             request.step = step
+            request.partial = partial; request.staged = staged
             onShowDiff(request)
             return
         }

@@ -111,6 +111,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var agentReview: ReviewChangesView?
     /// A Git diff shown over the editor (see GitDiffInEditor.swift); nil when the editor shows.
     var gitDiffPreview: GitDiffPreview?
+    /// Looks at the conflicts of a file again after typing in it.
+    var conflictTask: Task<Void, Never>?
     /// Called with the new session's id when the open draft is sent (a task links itself to the session).
     var draftOnCreated: ((UUID) -> Void)?
     var agentsPanel: AgentsPanel?
@@ -865,6 +867,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if settings.isEnabled(.gitIntegration), let repo = await GitRepository.discover(path: root) {
             repository = repo
             worktrees = await loadWorktrees(repo) ?? []
+            fileTree.onShowHistory = { [weak self] in self?.showHistory(ofFile: $0) }
         }
         guard !didShutdown else { return }
         var target = state.activeWorktreePath ?? root
@@ -1228,6 +1231,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 g.onOpenFile = { [weak self] p, l in self?.openFile(p, line: l) }
                 g.onRepositoryChanged = { [weak self] in self?.repositoryChanged() }
                 g.onShowDiff = { [weak self] r in self?.showGitDiff(r) }
+                g.onResolveConflicts = { [weak self] path in self?.openConflicts(path) }
                 gitPanel = g
             }
             return gitPanel ?? NSView()
@@ -1750,9 +1754,12 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             if debounce > 0 { try? await Task.sleep(nanoseconds: UInt64(debounce * 1e9)) }
             guard !Task.isCancelled else { return }
             let status = try? await repo.status(in: path)
+            let conflicts = status?.files.values.contains(.conflicted) == true
+            let operation = conflicts ? await GitOperations(root: path).operation()?.kind : nil
             guard let self, !Task.isCancelled else { return }
             let previous = self.contexts[path]?.gitStatus
             self.contexts[path]?.gitStatus = status
+            self.contexts[path]?.gitOperation = operation
             if path == self.current.path {
                 // A checkout made outside Moka (a terminal) moves HEAD: the toolbar's branch comes from the worktree
                 // list, loaded once, so reload it when the branch the status reports moved or no longer matches.
@@ -1785,6 +1792,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         updateToolbarCrumb()
         guard let current else { return }
         updateServerBars()
+        updateConflictBars()
         editorAreas.values.forEach { $0.pathRoot = current.path }
         if repository != nil {
             let st = current.gitStatus
@@ -1978,9 +1986,10 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             #selector(goToLine(_:)), #selector(editorFind(_:)), #selector(editorReplace(_:)), #selector(toggleLineComment(_:)),
             #selector(duplicateLineAction(_:)), #selector(deleteLineAction(_:)), #selector(moveLineUp(_:)), #selector(moveLineDown(_:)),
             #selector(showCompletion(_:)), #selector(goToDefinition(_:)), #selector(findUsages(_:)), #selector(goToImplementation(_:)),
-            #selector(fileStructure(_:)), #selector(saveDocument(_:)), #selector(closeTab(_:)), #selector(compareWithWorktree(_:)),
+            #selector(fileStructure(_:)), #selector(saveDocument(_:)), #selector(showLocalHistory(_:)), #selector(closeTab(_:)), #selector(compareWithWorktree(_:)),
         ]
         if let a = item.action, editorActions.contains(a) { return current?.activeDocument != nil }
+        if item.action == #selector(showFileHistory(_:)) { return repository != nil && current?.activeDocument != nil }
         if let enabled = agentMenuEnabled(item.action) { return enabled }
         if let enabled = reviewMenuEnabled(item.action) { return enabled }
         if let enabled = workflowsMenuEnabled(item.action) { return enabled }

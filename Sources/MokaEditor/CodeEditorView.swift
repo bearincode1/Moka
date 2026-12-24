@@ -556,6 +556,15 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         return MokaCore.TextRange(start: position(range.location), end: position(NSMaxRange(range)))
     }
 
+    /// A colour behind whole lines (zero-based), except some of them.
+    public struct LineTint: Equatable {
+        public var lines: Range<Int>, color: NSColor, except: [Range<Int>]
+        public init(lines: Range<Int>, color: NSColor, except: [Range<Int>] = []) { self.lines = lines; self.color = color; self.except = except }
+    }
+    public var lineTints: [LineTint] = [] {
+        didSet { if lineTints.map(\.lines) != oldValue.map(\.lines) { editorTextView.needsDisplay = true } }
+    }
+
     public var executionLine: Int? {
         didSet {
             editorTextView.needsDisplay = true

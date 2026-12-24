@@ -181,6 +181,7 @@ final class EditorTextView: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        drawLineTints(in: rect)
         if let o = owner, let r = currentLineRect() {
             o.theme.currentLine.setFill()
             r.intersection(rect).fill()
@@ -189,6 +190,19 @@ final class EditorTextView: NSTextView {
         if let o = owner, let line = o.executionLine, let r = lineRect(line) {
             UI.Status.info.withAlphaComponent(o.theme.isDark ? 0.35 : 0.22).setFill()
             r.intersection(rect).fill()
+        }
+    }
+
+    private func drawLineTints(in rect: NSRect) {
+        guard let o = owner, !o.lineTints.isEmpty, let lm = layoutManager, let tc = textContainer else { return }
+        let glyphs = lm.glyphRange(forBoundingRect: rect.offsetBy(dx: 0, dy: -textContainerOrigin.y), in: tc)
+        let shown = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let lines = o.lineTable.line(of: shown.location)..<o.lineTable.line(of: NSMaxRange(shown)) + 1
+        for tint in o.lineTints {
+            tint.color.setFill()
+            for line in tint.lines.clamped(to: lines) where !tint.except.contains(where: { $0.contains(line) }) {
+                if let r = lineRect(line) { r.intersection(rect).fill(using: .sourceOver) }
+            }
         }
     }
 

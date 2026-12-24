@@ -81,6 +81,8 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     var onToggleStructure: (() -> Void)?
     /// "Add to Agent Context" on files and folders; nil (Agents off) leaves the item out.
     var onAddToAgentContext: (([String]) -> Void)?
+    /// Shows the commits that changed a file; nil outside a repository.
+    var onShowHistory: ((String) -> Void)?
     var structureExpanded: Bool { !structurePanel.isHidden }
     private let header = NSTextField(labelWithString: "")
     private(set) var root: FileNode?
@@ -460,11 +462,14 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         add("Copy Relative Path", #selector(copyRelativePath(_:)))
         add("Reveal in Finder", #selector(revealInFinder(_:)))
         add("Open in Terminal", #selector(openInTerminal(_:)))
+        if onShowHistory != nil, !node.isDirectory { add("Show File History", #selector(showHistory(_:))) }
         if onAddToAgentContext != nil, node !== root {
             menu.addItem(.separator())
             add("Add to Agent Context", #selector(addToAgentContext(_:)))
         }
     }
+
+    @objc private func showHistory(_ sender: NSMenuItem) { if let node = sender.representedObject as? FileNode { onShowHistory?(node.path) } }
 
     /// The clicked node, or every selected one when the click is inside the selection.
     @objc private func addToAgentContext(_ sender: NSMenuItem) {

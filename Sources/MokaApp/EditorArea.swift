@@ -246,6 +246,8 @@ final class EditorArea: ThemedView {
         get { !serverBar.isHidden }
         set { serverBar.isHidden = !newValue; serverHeight.constant = newValue ? EditorNoticeBar.height : 0 }
     }
+    /// The file's conflicts, both versions of them, above the active editor.
+    let conflicts = MergeConflictSection()
     private var roastObserver: RoastAppearanceObserver?
     /// The folder paths are shown relative to (the worktree); nil shows them from the home folder.
     var pathRoot: String? { didSet { if pathRoot != oldValue { setPath(shownPath) } } }
@@ -322,6 +324,8 @@ final class EditorArea: ThemedView {
         serverBar.translatesAutoresizingMaskIntoConstraints = false
         serverBar.isHidden = true
         container.addSubview(serverBar)
+        conflicts.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(conflicts)
         serverHeight = serverBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             conflictBar.topAnchor.constraint(equalTo: container.topAnchor),
@@ -332,6 +336,10 @@ final class EditorArea: ThemedView {
             serverBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             serverBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             serverHeight,
+            conflicts.topAnchor.constraint(equalTo: serverBar.bottomAnchor),
+            conflicts.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            conflicts.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            conflicts.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor),
         ])
 
         stripHeight = tabScroll.heightAnchor.constraint(equalToConstant: UI.Control.regular)
@@ -436,7 +444,7 @@ final class EditorArea: ThemedView {
                 next.translatesAutoresizingMaskIntoConstraints = false
                 container.addSubview(next)
                 NSLayoutConstraint.activate([
-                    next.topAnchor.constraint(equalTo: serverBar.bottomAnchor),
+                    next.topAnchor.constraint(equalTo: conflicts.bottomAnchor),
                     next.leadingAnchor.constraint(equalTo: container.leadingAnchor),
                     next.trailingAnchor.constraint(equalTo: container.trailingAnchor),
                     next.bottomAnchor.constraint(equalTo: container.bottomAnchor),

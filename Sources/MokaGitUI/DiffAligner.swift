@@ -79,6 +79,23 @@ struct DiffComparison: Sendable {
         return "Only whitespace differs"
     }
 
+    /// What can go into a commit by itself, for each block, in the order the lines have side by side.
+    var units: [[DiffUnit]] {
+        zip(hunks, pairs).map { hunk, pairs in
+            var units: [DiffUnit] = [], i = hunk.old.lowerBound, j = hunk.new.lowerBound
+            func loose(_ a: Int, _ b: Int) {
+                units += (i..<a).map { DiffUnit(old: $0, new: nil) } + (j..<b).map { DiffUnit(old: nil, new: $0) }
+            }
+            for pair in pairs {
+                loose(pair.old, pair.new)
+                units.append(DiffUnit(old: pair.old, new: pair.new))
+                i = pair.old + 1; j = pair.new + 1
+            }
+            loose(hunk.old.upperBound, hunk.new.upperBound)
+            return units
+        }
+    }
+
     // MARK: Lines that belong together
 
     /// Pairs the lines of a block that look like versions of each other, keeping their order: as much shared text as

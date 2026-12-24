@@ -21,6 +21,16 @@ public struct GitDiffRequest: Equatable, Sendable {
     /// Goes to the next or the previous file of the list this one was chosen in; false when there is none.
     var step: (@MainActor @Sendable (_ forward: Bool) -> Bool)?
 
+    /// Set for a file whose changes can go into the commit one by one.
+    struct Partial: Sendable {
+        /// What the index has of the file.
+        var staged: @Sendable () async -> String?
+        var apply: @MainActor @Sendable (PartialChanges) async -> Void
+    }
+    var partial: Partial?
+    /// What the index had when the versions were read.
+    var staged: String?
+
     public init(path: String, title: String, leftTitle: String, left: String?, rightTitle: String, right: String?, reload: Reload? = nil) {
         self.path = path; self.title = title
         self.leftTitle = leftTitle; self.left = left
@@ -62,6 +72,24 @@ public struct GitDiffRequest: Equatable, Sendable {
 
     public func show(_ r: GitDiffRequest) { show(r, keepingPosition: false) }
 
+    /// Clicks on the boxes are written one after the other. `writes` counts them: what was read before one is old.
+    private var writing: Task<Void, Never>?
+    private var writes = 0, pendingWrites = 0
+
+    private func include(_ changes: PartialChanges, _ partial: GitDiffRequest.Partial) {
+        writes += 1; pendingWrites += 1
+        let before = writing
+        writing = Task { [weak self] in
+            await before?.value
+            await partial.apply(changes)
+            guard let self else { return }
+            self.pendingWrites -= 1
+            if self.pendingWrites == 0 { await self.refresh() }
+        }
+    }
+    /// Returns once every click is in the index.
+    func settleForTesting() async { await writing?.value }
+
     private func show(_ r: GitDiffRequest, keepingPosition: Bool) {
         request = r
         diff.onNavigatePastEnd = r.step.map { step in { forward in if !step(forward) { NSSound.beep() } } }
@@ -70,14 +98,24 @@ public struct GitDiffRequest: Equatable, Sendable {
         }
         diff.show(title: r.title, leftTitle: r.leftTitle, left: left, rightTitle: r.rightTitle, right: right,
                   language: Language.detect(path: r.path), atLastChange: r.atLastChange, keepingPosition: keepingPosition)
+        diff.staged = r.partial == nil ? nil : r.staged ?? left
+        diff.onInclude = r.partial.map { partial in { [weak self] in self?.include($0, partial) } }
     }
 
     /// Reads the compared versions again and shows them when they changed, at the same place.
     public func refresh() async {
         guard let shown = request, let reload = shown.reload else { return }
-        let now = await reload()
-        guard request == shown, now.left != shown.left || now.right != shown.right else { return }
-        show(shown.with(left: now.left, right: now.right), keepingPosition: true)
+        let writes = self.writes
+        let now = await reload(), staged = await shown.partial?.staged()
+        guard request == shown else { return }
+        if now.left != shown.left || now.right != shown.right {
+            var next = shown.with(left: now.left, right: now.right)
+            next.staged = staged
+            show(next, keepingPosition: true)
+        } else if shown.partial != nil, writes == self.writes, pendingWrites == 0, let old = staged ?? now.left {
+            request?.staged = staged
+            diff.staged = old
+        }
     }
 
     @objc private func closeClicked() { onClose?() }

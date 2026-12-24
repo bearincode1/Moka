@@ -7,7 +7,7 @@ import MokaCore
     let label = NSTextField(labelWithString: "")
     var message: String { label.stringValue }
 
-    init(symbol: String, tint: NSColor, buttons: [FlatButton]) {
+    init(symbol: String, tint: NSColor, buttons: [NSButton]) {
         super.init(frame: .zero)
         fill = { _ in tint.withAlphaComponent(0.14) }
         bottomBorder = true

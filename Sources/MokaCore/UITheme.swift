@@ -668,24 +668,35 @@ open class FlatToggleButton: NSButton {
                 NSPoint(x: box.minX + 6, y: box.midY + 2.5 * down),
                 NSPoint(x: box.maxX - 3.5, y: box.midY - 3 * down)]
     }
+    /// A checkbox of `UI.Icon.small`, for views that draw their own rows.
+    public static func drawCheckbox(_ state: NSControl.StateValue, in box: NSRect, flipped: Bool, hovering: Bool, theme t: ChromeTheme) {
+        let path = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: checkboxRadius, yRadius: checkboxRadius)
+        guard state != .off else {
+            (hovering ? t.hover : NSColor.clear).setFill(); path.fill(); t.secondaryText.setStroke(); path.lineWidth = 1; path.stroke()
+            return
+        }
+        t.accent.setFill(); path.fill()
+        let c = NSBezierPath()
+        if state == .mixed {   // some of what it stands for
+            c.move(to: NSPoint(x: box.minX + 4, y: box.midY)); c.line(to: NSPoint(x: box.maxX - 4, y: box.midY))
+        } else {
+            let p = tickPoints(in: box, flipped: flipped)
+            c.move(to: p[0]); c.line(to: p[1]); c.line(to: p[2])
+        }
+        NSColor.white.setStroke(); c.lineWidth = 1.6; c.lineCapStyle = .round; c.lineJoinStyle = .round; c.stroke()
+    }
     open override func draw(_ dirtyRect: NSRect) {
         let t = ChromeTheme.current(for: self)
         let on = state != .off
         let box = NSRect(x: UI.Space.xs, y: (bounds.height - UI.Icon.small) / 2, width: UI.Icon.small, height: UI.Icon.small)
-        let path = isRadio ? NSBezierPath(ovalIn: box.insetBy(dx: 0.5, dy: 0.5)) : NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: Self.checkboxRadius, yRadius: Self.checkboxRadius)
-        if on && isRadio {
-            t.accent.setFill(); path.fill()
-            NSColor.white.setFill(); NSBezierPath(ovalIn: box.insetBy(dx: 4.5, dy: 4.5)).fill()
-        } else if on { t.accent.setFill(); path.fill() } else { (hovering ? t.hover : NSColor.clear).setFill(); path.fill(); t.secondaryText.setStroke(); path.lineWidth = 1; path.stroke() }
-        if on && !isRadio {
-            let c = NSBezierPath()
-            if state == .mixed {   // some of what it stands for
-                c.move(to: NSPoint(x: box.minX + 4, y: box.midY)); c.line(to: NSPoint(x: box.maxX - 4, y: box.midY))
-            } else {
-                let p = Self.tickPoints(in: box, flipped: isFlipped)
-                c.move(to: p[0]); c.line(to: p[1]); c.line(to: p[2])
-            }
-            NSColor.white.setStroke(); c.lineWidth = 1.6; c.lineCapStyle = .round; c.lineJoinStyle = .round; c.stroke()
+        if isRadio {
+            let path = NSBezierPath(ovalIn: box.insetBy(dx: 0.5, dy: 0.5))
+            if on {
+                t.accent.setFill(); path.fill()
+                NSColor.white.setFill(); NSBezierPath(ovalIn: box.insetBy(dx: 4.5, dy: 4.5)).fill()
+            } else { (hovering ? t.hover : NSColor.clear).setFill(); path.fill(); t.secondaryText.setStroke(); path.lineWidth = 1; path.stroke() }
+        } else {
+            Self.drawCheckbox(state, in: box, flipped: isFlipped, hovering: hovering, theme: t)
         }
         let font = font ?? UI.Font.body(), h = font.boundingRectForFont.height
         let x = box.maxX + UI.Space.s - 2

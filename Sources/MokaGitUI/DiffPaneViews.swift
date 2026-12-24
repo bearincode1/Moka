@@ -43,6 +43,17 @@ final class DiffTextView: NSTextView {
     /// The user opened the fold at a row.
     var onOpenFold: ((Int) -> Void)?
     var lineStarts: [Int] { content.starts }
+    /// The host's items for the selected lines, on top of the text's own menu.
+    var lineItems: (() -> [NSMenuItem])?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        guard let items = lineItems?(), !items.isEmpty else { return menu }
+        // A copy: AppKit may hand out the same menu each time.
+        let all = menu?.copy() as? NSMenu ?? NSMenu()
+        for item in (items + [.separator()]).reversed() { all.insertItem(item, at: 0) }
+        return all
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         let visible = enclosingScrollView?.contentView.bounds.size ?? .zero
@@ -111,6 +122,15 @@ final class DiffGutterView: NSView {
     private var columnWidth: CGFloat = 0
     var onOpenFold: ((Int) -> Void)?
 
+    /// A box beside a row: whether its change is in the commit. `stays`: it shows without the pointer over its row.
+    struct Box: Equatable { var state: NSControl.StateValue, stays: Bool }
+    /// The boxes of the rows; nil shows no column for them.
+    var box: ((Int) -> Box?)? { didSet { if (box == nil) != (oldValue == nil) { update() } else { needsDisplay = true } } }
+    /// A click on the box of a row. `lineOnly`: with Option, only that line of its change.
+    var onToggleBox: ((_ row: Int, _ lineOnly: Bool) -> Void)?
+    private var hoveredRow: Int? { didSet { if hoveredRow != oldValue { needsDisplay = true } } }
+    private var boxColumn: CGFloat { box == nil ? 0 : UI.Icon.small + 8 }
+
     init(scroll: NSScrollView) {
         self.scroll = scroll
         super.init(frame: NSRect(x: 0, y: 0, width: 40, height: 100))
@@ -125,7 +145,7 @@ final class DiffGutterView: NSView {
     private func update() {
         let most = content.lines.reduce(0) { max($0, ($1.old ?? 0) + 1, ($1.new ?? 0) + 1, $1.hidden?.old.upperBound ?? 0, $1.hidden?.new.upperBound ?? 0) }
         columnWidth = ceil(CGFloat(max(2, String(most).count)) * ("0" as NSString).size(withAttributes: [.font: font]).width)
-        width.constant = CGFloat(columns.count) * (columnWidth + 10) + 8
+        width.constant = CGFloat(columns.count) * (columnWidth + 10) + 8 + boxColumn
         needsDisplay = true
     }
 
@@ -154,13 +174,29 @@ final class DiffGutterView: NSView {
                 let size = s.size(withAttributes: attrs)
                 s.draw(at: NSPoint(x: CGFloat(c + 1) * (columnWidth + 10) - size.width, y: y + (content.rowHeight - size.height) / 2), withAttributes: attrs)
             }
+            if let box = box?(row), box.stays || row == hoveredRow {
+                let place = NSRect(x: bounds.maxX - boxColumn + 1, y: y + ((content.rowHeight - UI.Icon.small) / 2).rounded(), width: UI.Icon.small, height: UI.Icon.small)
+                FlatToggleButton.drawCheckbox(box.state, in: place, flipped: true, hovering: row == hoveredRow, theme: theme)
+            }
             if row == markedRow { theme.accent.setFill(); NSRect(x: 0, y: y, width: 2, height: content.rowHeight).fill() }
         }
     }
 
+    private func row(at point: NSPoint) -> Int? { content.rows(in: NSRect(x: 0, y: point.y + offset, width: 1, height: 0)).first }
+
     override func mouseDown(with event: NSEvent) {
-        let y = convert(event.locationInWindow, from: nil).y + offset
-        guard let row = content.rows(in: NSRect(x: 0, y: y, width: 1, height: 0)).first, content.lines[row].kind == .fold else { return super.mouseDown(with: event) }
-        onOpenFold?(row)
+        let point = convert(event.locationInWindow, from: nil)
+        guard let row = row(at: point) else { return super.mouseDown(with: event) }
+        if content.lines[row].kind == .fold { onOpenFold?(row) }
+        else if point.x >= bounds.maxX - boxColumn, box?(row) != nil { onToggleBox?(row, event.modifierFlags.contains(.option)) }
+        else { super.mouseDown(with: event) }
     }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseMoved(with event: NSEvent) { hoveredRow = box == nil ? nil : row(at: convert(event.locationInWindow, from: nil)) }
+    override func mouseExited(with event: NSEvent) { hoveredRow = nil }
 }
