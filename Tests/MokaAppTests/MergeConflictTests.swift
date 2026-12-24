@@ -22,7 +22,7 @@ import MokaGit
         XCTFail("never: " + what)
     }
 
-    private func merging(body: (ProjectWindowController, String, GitOperations) async throws -> Void) async throws {
+    private func merging(before: String = "", body: (ProjectWindowController, String, GitOperations) async throws -> Void) async throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("moka-merge-\(UUID())")
         let root = temp.appendingPathComponent("shop")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -30,7 +30,7 @@ import MokaGit
         let path = canonicalPath(root.path), ops = GitOperations(root: path), file = path + "/Cart.php"
         for a in [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["config", "commit.gpgsign", "false"]] { try await ops.git(a) }
         func commit(_ text: String, _ message: String) async throws {
-            try text.write(toFile: file, atomically: true, encoding: .utf8)
+            try text.replacingOccurrences(of: "<?php\n", with: "<?php\n" + before).write(toFile: file, atomically: true, encoding: .utf8)
             try await ops.stage(["Cart.php"]); try await ops.commit(message: message)
         }
         try await commit(Self.base, "first")
@@ -88,6 +88,26 @@ import MokaGit
             let status = try await ops.status()
             XCTAssertFalse(status.contains(where: \.isConflicted))
             XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), result)
+        }
+    }
+
+    /// The two versions take their room from the editor: the first conflict is still in sight in what is left.
+    func testTheFirstConflictIsInSightUnderBothVersions() async throws {
+        try await merging(before: String(repeating: "// a line\n", count: 20)) { c, file, _ in
+            c.window?.setContentSize(NSSize(width: 1280, height: 640))
+            c.window?.contentView?.layoutSubtreeIfNeeded()
+            try await wait("the window looked at the repository") { c.current.gitStatus != nil }
+            c.openFile(file)   // open since before the merge, at its full height
+            c.current.gitStatus?.files["Cart.php"] = nil
+            c.updateConflictBars()
+            c.window?.contentView?.layoutSubtreeIfNeeded()
+            c.openConflicts(file)
+            c.window?.contentView?.layoutSubtreeIfNeeded()
+            let tv = try XCTUnwrap(c.current.activeDocument).editor.textView
+            let at = (tv.string as NSString).range(of: "<<<<<<<")
+            let glyphs = tv.layoutManager!.glyphRange(forCharacterRange: at, actualCharacterRange: nil)
+            let line = tv.layoutManager!.boundingRect(forGlyphRange: glyphs, in: tv.textContainer!).offsetBy(dx: 0, dy: tv.textContainerOrigin.y)
+            XCTAssertTrue(tv.visibleRect.minY <= line.minY && tv.visibleRect.maxY >= line.maxY, "\(line) in \(tv.visibleRect)")
         }
     }
 

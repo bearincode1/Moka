@@ -484,7 +484,8 @@ final class ProjectWindowTests: XCTestCase {
             c.close([try XCTUnwrap(c.current.document(for: files[0]))])
             try await wait("the one still open is opened") { Self.text(log).contains("didOpen") && Self.text(log).contains("b.php") }
             try await Task.sleep(nanoseconds: 200_000_000)
-            XCTAssertFalse(Self.text(log).contains("a.php"), Self.text(log))
+            // Not `changed`: the server may hear of the file made for this test, open or not.
+            XCTAssertFalse(Self.text(log).split(separator: "\n").contains { $0.hasPrefix("didOpen") && $0.hasSuffix("a.php") }, Self.text(log))
         }
     }
 

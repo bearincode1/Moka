@@ -46,6 +46,7 @@ final class GutterView: NSView {
         self.scrollView = scrollView
         super.init(frame: NSRect(x: 0, y: 0, width: 44, height: 100))
         translatesAutoresizingMaskIntoConstraints = false
+        clipsToBounds = true   // half a line's number would show over what is above the editor
         let w = widthAnchor.constraint(equalToConstant: 44)
         w.isActive = true
         widthConstraint = w

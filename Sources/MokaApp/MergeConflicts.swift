@@ -162,7 +162,8 @@ extension ProjectWindowController {
         }
         let text = doc.text, found = ConflictText.conflicts(in: text), sides = GitOperation.sides(during: current.gitOperation)
         doc.allEditors.forEach { $0.lineTints = Self.tints(found) }
-        if section.path != doc.path {
+        let arrives = section.path != doc.path
+        if arrives {
             section.path = doc.path
             section.compare(nil, settings: nil)
             if let first = found.first { reveal(first, in: editor) }
@@ -177,6 +178,10 @@ extension ProjectWindowController {
                              language: doc.language), settings: settings)
             section.compared?.reveal(newLine: Self.line(of: at, in: found))
             section.compares = (text, at)
+        }
+        if arrives, let first = found.first {   // again: both versions took their room from the editor
+            area.layoutSubtreeIfNeeded()
+            reveal(first, in: editor)
         }
         section.bar.onStep = { [weak self, weak doc, weak editor] forward in
             guard let self, let doc, let editor else { return }
