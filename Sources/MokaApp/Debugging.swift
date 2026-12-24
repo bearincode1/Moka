@@ -173,9 +173,9 @@ extension ProjectWindowController {
     /// Runs the current PHP file / test with Xdebug triggered (CLI), listening first if needed.
     @objc func debugCurrentFile(_ sender: Any?) {
         guard let doc = current.activeDocument, doc.language == .php else { NSSound.beep(); return }
+        guard saveIfSettled(doc) else { return }
         let s = ensureDebugSession()
         if !s.isListening { try? s.startListening() }
-        if doc.isDirty { save(doc) }
         runInTerminal("XDEBUG_MODE=debug XDEBUG_SESSION=1 php -dxdebug.mode=debug -dxdebug.start_with_request=yes -dxdebug.client_port=9003 \(shellQuote(relativePath(doc.path)))",
                       label: "Debug \(doc.name)")
     }

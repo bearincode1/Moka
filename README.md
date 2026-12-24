@@ -34,8 +34,9 @@ the result. Written in Swift and AppKit: no JVM, no Electron.
   GitHub and GitLab requests gives findings, checked a second time against the code, that you accept before anything
   is posted. After a push it reads only what changed.
 - **A full editor around it.** PHP (Laravel, Symfony), JavaScript, TypeScript, Python and HTML through language servers,
-  plus terminal, git, database (MySQL, MariaDB, ClickHouse), Xdebug, tests and Kubernetes & Docker shells.
-  Everything beyond plain editing is a plugin you can switch off.
+  which hear of the files your agents write: completion that adds the import, parameter info, and replace in the whole
+  project with every change shown first. Plus terminal, git, database (MySQL, MariaDB, ClickHouse), Xdebug, tests and
+  Kubernetes & Docker shells. Everything beyond plain editing is a plugin you can switch off.
 
 ## Install
 

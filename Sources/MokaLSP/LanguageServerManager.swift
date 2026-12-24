@@ -70,6 +70,14 @@ public final class LanguageServerManager {
         return settings.isEnabled(p) && !disabledPlugins.contains(p)
     }
 
+    /// The plugin a language's server needs, when it is one that starts off and the user has not turned on. Nil also when
+    /// the project turned it off, or the user did with one that starts on: they know.
+    public func pluginOffByDefault(for language: Language) -> PluginID? {
+        guard let g = group(for: language) else { return nil }
+        let p = plugin(of: g)
+        return PluginID.defaultEnabled.contains(p) || settings.isEnabled(p) || disabledPlugins.contains(p) ? nil : p
+    }
+
     public func status(for language: Language) -> LanguageServerStatus {
         guard let g = group(for: language) else { return .stopped }
         return statuses[g] ?? .stopped
@@ -178,6 +186,83 @@ public final class LanguageServerManager {
             return nil
         }
         return client
+    }
+
+    // MARK: Files written outside the editor
+
+    private var lastChanges: Task<Void, Never>?
+    private let told = Told()
+
+    /// The files the servers have been told of. The first time one is heard of it may be new, and some servers (Swift's,
+    /// Python's) only look at a new file when told that it is.
+    private actor Told {
+        private var files = Set<String>()
+        func changes(in changes: FileChanges, root: String, languages: Set<Language>, excluded: Set<String>) -> [FileChange] {
+            LanguageServerManager.changes(in: changes, root: root, languages: languages, excluded: excluded, told: &files)
+        }
+    }
+
+    /// Tells the servers in use about files an agent, git or another program wrote, moved or removed (absolute paths,
+    /// folders too). Starts none. The task ends once they are told; batches go out in the order they came.
+    @discardableResult
+    public func filesChanged(_ changes: FileChanges, excluded: Set<String> = []) -> Task<Void, Never>? {
+        let inUse = clients.map { (languages(of: $0.key), $0.value) }
+        guard !inUse.isEmpty, !changes.paths.isEmpty || !changes.gone.isEmpty else { return nil }
+        let earlier = lastChanges, told = told, root = rootPath
+        let task = Task.detached(priority: .utility) {
+            await earlier?.value
+            for (languages, client) in inUse {
+                await client.didChangeWatchedFiles(told.changes(in: changes, root: root, languages: languages, excluded: excluded))
+            }
+        }
+        lastChanges = task
+        return task
+    }
+
+    /// Files that are not source and still change what a server says.
+    private nonisolated static let projectFiles: [Language: Set<String>] = [
+        .typescript: ["tsconfig.json", "jsconfig.json", "package.json"],
+        .python: ["pyrightconfig.json", "pyproject.toml"],
+        .swift: ["Package.swift", "Package.resolved"],
+    ]
+
+    /// What `changes` mean to a server of `languages`: its files, and those inside a folder that came whole. A folder that
+    /// went is told by its own name, as what was in it is no longer there to list.
+    nonisolated static func changes(in changes: FileChanges, root: String, languages: Set<Language>, excluded: Set<String>,
+                                    told: inout Set<String>) -> [FileChange] {
+        let config = languages.reduce(into: Set<String>()) { $0.formUnion(projectFiles[$1] ?? []) }
+        func concerns(_ path: String) -> Bool {
+            languages.contains(Language.detect(path: path)) || config.contains((path as NSString).lastPathComponent)
+        }
+        var out: [FileChange] = []
+        func isThere(_ path: String) { out.append(FileChange(path: path, kind: told.insert(path).inserted ? .created : .changed)) }
+        var missing = Set<String>()
+        func isGone(_ path: String, isFolder: Bool) {
+            missing.insert(path)
+            if isFolder || concerns(path) || (path as NSString).pathExtension.isEmpty { out.append(FileChange(path: path, kind: .deleted)) }
+        }
+        for path in changes.gone {
+            var isFolder: ObjCBool = false
+            FileManager.default.fileExists(atPath: path, isDirectory: &isFolder)
+            isGone(path, isFolder: isFolder.boolValue)
+        }
+        for path in changes.paths {
+            var isFolder: ObjCBool = false
+            if !FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) {
+                isGone(path, isFolder: changes.whole.contains(path))
+            } else if !isFolder.boolValue {
+                if concerns(path) { isThere(path) }
+            } else if changes.whole.contains(path) {
+                for old in told where old.hasPrefix(path + "/") && !FileManager.default.fileExists(atPath: old) { isGone(old, isFolder: false) }
+                let base = path.hasPrefix(root + "/") ? path.dropFirst(root.count + 1) + "/" : ""
+                FileWalk.files(in: path, base: base, excluded: excluded) { rel in
+                    if concerns(rel) { isThere(path + "/" + rel) }
+                    return out.count < 20_000
+                }
+            }
+        }
+        if !missing.isEmpty { told = told.filter { !FileChanges.isInside($0, missing) } }
+        return out
     }
 
     /// SwiftPM root for sourcekit-lsp: the nearest `Package.swift` — `root` itself, then a package up to two

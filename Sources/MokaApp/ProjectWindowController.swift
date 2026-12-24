@@ -29,6 +29,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var worktrees: [Worktree] = []
     /// Set by `shutdown`; the async bootstrap checks it so a closed window never starts workflows or agents.
     private(set) var didShutdown = false
+    /// The question whether to save is on screen. It takes the focus, which would save before the answer.
+    private(set) var isAskingToSave = false
     var contexts: [String: WorktreeContext] = [:]
     var current: WorktreeContext!
     let environment: AppEnvironment
@@ -38,6 +40,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     let fileTree = FileTreeView()
     /// The tab strip and editor of each pane; `editorArea` is the one the user works in.
     var editorAreas: [Int: EditorArea] = [:]
+    /// Language servers being installed, by executable (MissingServer.swift).
+    var serverWaits: [String: Task<Void, Never>] = [:]
     var editorArea: EditorArea { editorArea(forPane: current?.panes.focused ?? 0) }
     let workspace = NSView()
     /// Shown above the editor while a review worktree is the active one.
@@ -160,6 +164,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     // Background machinery
     var watcher: FileWatcher?
+    private var rescanTask: Task<Void, Never>?
     var gitRefreshTask: Task<Void, Never>?
     private(set) var gitRefreshCount = 0
     private var projectSearchTask: Task<Void, Never>?
@@ -411,6 +416,8 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         statusBar.onServerClick = { [weak self] in self?.showServerStatus() }
 
         findPanel.onOpen = { [weak self] p, l, c, len in self?.openFile(p, line: l, column: c, length: len) }
+        findPanel.onReplace = { [weak self] in self?.replace($0) }
+        findPanel.onUndoReplace = { [weak self] in self?.undoReplace($0) }
         findPanel.onSearch = { [weak self] q, cs, re in self?.runProjectSearch(q, caseSensitive: cs, regex: re) }
         problemsPanel.onOpen = findPanel.onOpen
         fileTree.onToggleStructure = { [weak self] in self?.showStructureTool(nil) }
@@ -923,12 +930,15 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             cur.expandedFolders = fileTree.expandedPaths
             for d in cur.documents { cur.cursorOffsets[d.path] = d.editor.selectedRange.location }
             state.worktrees[cur.path] = cur.snapshotState(terminalCount: terminalPanel.sessionCount(for: cur.path))
+            cur.lastFileEvent = watcher?.lastEvent
             cur.becameInactive()
             closeGitDiff()
         }
         let ctx = context(for: path)
         ctx.title = title(forWorktree: path)
         current = ctx
+        projectSearchTask?.cancel()
+        findPanel.worktreeChanged(to: path)
         ctx.becameActive()
         state.activeWorktreePath = path
         agentsPanel?.currentWorktree = path
@@ -951,8 +961,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             for d in ctx.documents {
                 if let off = saved.cursorOffsets[d.path] { d.editor.revealOffset(min(off, (d.text as NSString).length)) }
             }
+        } else {
+            connectOpenFiles(in: ctx)   // its servers stop after some minutes in the background
         }
         refreshEditorArea()
+        ctx.documents.forEach(takeDiskVersion)   // before the watcher has gone through what happened meanwhile
         terminalPanel.show(worktreePath: path, createIfEmpty: activeTool == .terminal)
         gitPanel?.setWorktree(path)
         // The review panel stays on a real project worktree: a review worktree is a temporary checkout and is removed
@@ -960,7 +973,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if !isReviewWorktree(path) { reviewPanel?.setWorktree(path) }
 
         watcher?.stop()
-        watcher = FileWatcher(path: path) { [weak self] paths in self?.filesChanged(paths) }
+        watcher = FileWatcher(path: path, since: ctx.lastFileEvent) { [weak self] in self?.filesChanged($0) }
+        rescanTask?.cancel()
+        if ctx.needsRescan { rescanSoon() }
         updateWindowTitle()
         updateStatusBar()
         refreshGitStatus()
@@ -992,11 +1007,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             if activate { ctx.activeIndex = i }
             return ctx.documents[i]
         }
-        guard let text = Document.read(path) else {
+        guard let file = Document.load(path) else {
             NSWorkspace.shared.open(URL(fileURLWithPath: path))
             return nil
         }
-        let doc = Document(path: path, text: text, settings: settings)
+        let doc = Document(path: path, text: file.text, date: file.date, settings: settings)
         doc.editor.delegate = self
         doc.onDirtyChange = { [weak self] in
             guard let self else { return }
@@ -1006,6 +1021,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
                 area.updateDirty(documents: docs)
                 self.showDiskConflict(docs.first { $0.path == self.current.panes.selected(in: p) }, in: area)
             }
+            if let side = self.sideEditor { self.showDiskConflict(self.current.activeDocument, in: side.area) }
             self.window?.isDocumentEdited = self.contexts.values.contains { $0.documents.contains { $0.isDirty } }
         }
         ctx.panes.open(path, select: activate)
@@ -1100,14 +1116,21 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let a = NSAlert()
         a.messageText = dirty.count == 1 ? "Save changes to “\(dirty[0].name)”?" : "Save changes to \(dirty.count) files?"
         a.informativeText = "Your changes will be lost if you don't save them."
+        let changed = dirty.filter { !isSettled($0) }.map { "“\($0.name)”" }
+        if !changed.isEmpty { a.informativeText += " \(changed.joined(separator: ", ")) changed on disk too: saving replaces that version." }
         a.addButton(withTitle: "Save")
         a.addButton(withTitle: "Cancel")
         a.addButton(withTitle: "Don't Save").hasDestructiveAction = true
-        switch a.runInStyle() {
+        isAskingToSave = true
+        let answer = a.runInStyle()
+        isAskingToSave = false
+        switch answer {
         case .alertFirstButtonReturn:
             for d in dirty { save(d) }
             return true
-        case .alertThirdButtonReturn: return true
+        case .alertThirdButtonReturn:
+            for d in dirty { d.isGivenUp = true }
+            return true
         default: return false
         }
     }
@@ -1377,6 +1400,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         side.area.show(documents: docs, active: active) { [weak self] doc in
             doc.markdownContainer(onOpen: { path in self?.openFile(path) }) ?? doc.editor
         }
+        showDiskConflict(doc, in: side.area)
     }
 
     @objc private func closeSideEditor() {
@@ -1617,30 +1641,74 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         return excluded.contains { $0.contains("/") && (rel == $0 || rel.hasPrefix($0 + "/")) }
     }
 
-    func filesChanged(_ rawPaths: [String]) {
+    func filesChanged(_ changes: FileChanges) {
         let root = canonicalPath(current.path)
-        let excluded = Set(settings.excludedFolders + projectSettings.excludedFolders)
+        let excluded = excludedFolders, skipped = excluded.union(Self.alwaysIgnoredFolders)
+        func isIgnored(_ path: String) -> Bool { Self.isIgnoredChange(path, root: root, excluded: excluded) }
+        // A folder that is left out is an event itself, when it is made or moved into place.
+        func isLeftOut(_ path: String) -> Bool { skipped.contains((path as NSString).lastPathComponent) }
+        if changes.unlisted.map(canonicalPath).contains(where: { !isIgnored($0) && !isLeftOut($0) }) { rescanSoon() }
+        var paths: [String] = [], whole = Set<String>(), gone: [String] = []
+        var seen = Set<String>(), listed = Set<String>()
         // Resolving links touches the disk for each path: drop what a build or an install streams before that.
-        var seen = Set<String>()
-        let paths = rawPaths.filter { seen.insert($0).inserted && !Self.isIgnoredChange($0, root: root, excluded: excluded) }
-            .map(canonicalPath).filter { !Self.isIgnoredChange($0, root: root, excluded: excluded) }
+        for raw in changes.paths where seen.insert(raw).inserted && !isIgnored(raw) {
+            let path = canonicalPath(raw)
+            guard !isIgnored(path) else { continue }
+            if let old = Self.formerName(raw, now: path) { gone.append(old) }
+            if changes.whole.contains(raw) { whole.insert(path) }
+            if listed.insert(path).inserted { paths.append(path) }
+        }
         guard !paths.isEmpty else { return }
         let relevant = paths.filter { !$0.contains("/.git/") || $0.hasSuffix("/HEAD") || $0.hasSuffix("/index") }
         let gitInternal = paths.contains { $0.contains("/.git/") || $0.contains("/.git") }
         let visible = relevant.filter { !$0.contains("/.git/") }
         if !visible.isEmpty {
-            fileTree.refresh(changedPaths: visible)
-            current.updateFileList(changed: visible)
+            fileTree.refresh(changedPaths: visible, whole: whole)
+            current.updateFileList(FileChanges(visible, gone: gone))
         }
-        let php = visible.filter { $0.hasSuffix(".php") }
-        if !php.isEmpty, let index = current.index { Task { await index.refresh(paths: php) } }
-        for p in visible {
-            if let doc = current.document(for: p), doc.reloadFromDiskIfClean() {
-                documentReloaded(doc)
-            }
-        }
+        let sources = visible.filter { !isLeftOut($0) }
+        current.lsp.filesChanged(FileChanges(sources, whole: whole, gone: gone), excluded: skipped)
+        let php = sources.filter { ["php", ""].contains(($0 as NSString).pathExtension) || whole.contains($0) }   // "" may be a folder
+        if !php.isEmpty, let index = current.index { Task { await index.refresh(FileChanges(php, whole: whole, gone: gone)) } }
+        let changed = Set(visible)
+        current.documents.filter { changed.contains($0.path) || FileChanges.isInside($0.path, whole) }.forEach(takeDiskVersion)
         current.navigator?.refresh(changed: visible)
         if !visible.isEmpty || gitInternal { refreshGitStatus(debounce: 0.8); refreshGitDiff() }
+    }
+
+    private var excludedFolders: Set<String> { Set(settings.excludedFolders + projectSettings.excludedFolders) }
+
+    /// The name of a file or folder that now has another in which only the case of letters differs. The disk still finds it
+    /// by the old one, so nothing else says that it is gone.
+    private static func formerName(_ raw: String, now path: String) -> String? {
+        let old = (raw as NSString).lastPathComponent, new = (path as NSString).lastPathComponent
+        guard old != new, old.caseInsensitiveCompare(new) == .orderedSame else { return nil }
+        return (path as NSString).deletingLastPathComponent + "/" + old
+    }
+
+    /// An open file as another program left it, or the bar that asks when there are edits over it.
+    private func takeDiskVersion(_ doc: Document) {
+        if doc.reloadFromDiskIfClean() { documentReloaded(doc) } else { noteConflict(doc) }
+    }
+
+    /// Too much changed at once for the system to name each file: looks at all of it again, once it has been quiet for a second.
+    private func rescanSoon() {
+        current.needsRescan = true
+        rescanTask?.cancel()
+        rescanTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled, let self, let ctx = self.current, ctx.needsRescan else { return }
+            ctx.needsRescan = false
+            let root = canonicalPath(ctx.path)
+            self.fileTree.refreshAll()
+            ctx.invalidateFileList()
+            self.startIndexing(ctx)
+            ctx.lsp.filesChanged(FileChanges([root], whole: [root]), excluded: self.excludedFolders.union(Self.alwaysIgnoredFolders))
+            ctx.navigator?.refresh()
+            ctx.documents.forEach(self.takeDiskVersion)
+            self.refreshGitStatus()
+            self.refreshGitDiff()
+        }
     }
 
     func repositoryChanged() {
@@ -1716,6 +1784,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func updateStatusBar() {
         updateToolbarCrumb()
         guard let current else { return }
+        updateServerBars()
         editorAreas.values.forEach { $0.pathRoot = current.path }
         if repository != nil {
             let st = current.gitStatus
@@ -1745,11 +1814,12 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             let warnings = d.diagnostics.filter { $0.severity == .warning }.count
             statusBar.problems.stringValue = errors + warnings == 0 ? "" : "⛔ \(errors)  ⚠︎ \(warnings)"
             let st = current.lsp.status(for: d.language)
+            let server = (serverName(for: d.language) as NSString).lastPathComponent
             switch st {
-            case .running: statusBar.server.title = "● \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.Status.success
-            case .starting: statusBar.server.title = "◌ \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.secondaryText
-            case .notInstalled: statusBar.server.title = "⚠︎ \(serverName(for: d.language)) not installed"; statusBar.server.contentTintColor = UI.Status.warning
-            case .failed: statusBar.server.title = "✕ \(serverName(for: d.language))"; statusBar.server.contentTintColor = UI.Status.danger
+            case .running: statusBar.server.title = "● \(server)"; statusBar.server.contentTintColor = UI.Status.success
+            case .starting: statusBar.server.title = "◌ \(server)"; statusBar.server.contentTintColor = UI.secondaryText
+            case .notInstalled: statusBar.server.title = "⚠︎ \(server) not installed"; statusBar.server.contentTintColor = UI.Status.warning
+            case .failed: statusBar.server.title = "✕ \(server)"; statusBar.server.contentTintColor = UI.Status.danger
             case .stopped: statusBar.server.title = ""
             }
             statusBar.server.isHidden = statusBar.server.title.isEmpty
@@ -1776,13 +1846,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         a.messageText = "\(serverName(for: d.language)) — language server"
         switch current.lsp.status(for: d.language) {
         case .notInstalled(let hint):
-            a.informativeText = "Not installed. Install it with:\n\n\(hint)\n\nThen reopen the file. You can switch servers or turn intelligence off in Settings → Plugins."
-            a.addButton(withTitle: "Install in Terminal")
+            a.informativeText = "Not installed. Install it with:\n\n\(hint)\n\nOpen files connect to it once it is there. You can switch servers or turn intelligence off in Settings → Plugins."
+            let canInstall = LSPClient.installCommand(for: serverName(for: d.language)) != nil
+            if canInstall { a.addButton(withTitle: "Install in Terminal") }
             a.addButton(withTitle: "Close")
-            if a.runInStyle() == .alertFirstButtonReturn {
-                setBottomTool(.terminal)
-                terminalPanel.send(hint + "\n")
-            }
+            if a.runInStyle() == .alertFirstButtonReturn, canInstall { installServer(of: d.language) }
             return
         case .failed(let msg): a.informativeText = "The server failed:\n\(msg)"
         case .running: a.informativeText = "Running for \(current.path)"
@@ -1802,6 +1870,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             for d in ctx.documents { d.allEditors.forEach { $0.apply(settings: s) } }
             ctx.lsp.update(settings: s, disabledPlugins: projectSettings.disabledPlugins)
         }
+        if let current { connectOpenFiles(in: current) }   // to a server just turned on or changed
         terminalPanel.update(font: environment.terminalFont, shell: s.terminalShell)
         gitPanel?.apply(settings: s)
         databasePanel?.apply(settings: s)
@@ -1861,7 +1930,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func shutdown() {
         didShutdown = true
         structureTask?.cancel()
+        serverWaits.values.forEach { $0.cancel() }
         gitRefreshTask?.cancel()
+        rescanTask?.cancel()
         saveState()
         watcher?.stop()
         terminalPanel.terminateAll()
@@ -1944,8 +2015,8 @@ extension ProjectWindowController: @MainActor ProjectActions {
         openFile(path)
     }
 
-    @objc func saveDocument(_ sender: Any?) { if let d = current.activeDocument { save(d) } }
-    @objc func saveAllDocuments(_ sender: Any?) { for c in contexts.values { for d in c.documents where d.isDirty { save(d) } } }
+    @objc func saveDocument(_ sender: Any?) { if let d = current.activeDocument { saveAsked([d]) } }
+    @objc func saveAllDocuments(_ sender: Any?) { saveAsked(contexts.values.flatMap(\.documents).filter(\.isDirty)) }
     @objc func closeTab(_ sender: Any?) {
         if let side = sideEditor, side.pane.superview == nil { return }
         if !editorHasFocus, activeTool == .terminal, let fr = window?.firstResponder as? NSView, fr.isDescendant(of: terminalPanel) {
@@ -1957,12 +2028,13 @@ extension ProjectWindowController: @MainActor ProjectActions {
     @objc func goToLine(_ sender: Any?) { focusedEditor?.showGoToLine() }
     @objc func editorFind(_ sender: Any?) { focusedEditor?.performFind() }
     @objc func editorReplace(_ sender: Any?) { focusedEditor?.performFindReplace() }
-    @objc func toggleLineComment(_ sender: Any?) { focusedEditor?.toggleComment() }
-    @objc func duplicateLineAction(_ sender: Any?) { focusedEditor?.duplicateLine() }
-    @objc func deleteLineAction(_ sender: Any?) { focusedEditor?.deleteLine() }
-    @objc func moveLineUp(_ sender: Any?) { focusedEditor?.moveLine(up: true) }
-    @objc func moveLineDown(_ sender: Any?) { focusedEditor?.moveLine(up: false) }
+    @objc func toggleLineComment(_ sender: Any?) { edit { $0.toggleComment() } }
+    @objc func duplicateLineAction(_ sender: Any?) { edit { $0.duplicateLine() } }
+    @objc func deleteLineAction(_ sender: Any?) { edit(elsewhere: #selector(NSResponder.deleteToBeginningOfLine(_:))) { $0.deleteLine() } }
+    @objc func moveLineUp(_ sender: Any?) { edit(elsewhere: #selector(NSResponder.moveParagraphBackwardAndModifySelection(_:))) { $0.moveLine(up: true) } }
+    @objc func moveLineDown(_ sender: Any?) { edit(elsewhere: #selector(NSResponder.moveParagraphForwardAndModifySelection(_:))) { $0.moveLine(up: false) } }
     @objc func showCompletion(_ sender: Any?) { focusedEditor?.triggerCompletion() }
+    @objc func showParameterInfo(_ sender: Any?) { focusedEditor?.showParameterInfo() }
 
     @objc func toggleTerminal(_ sender: Any?) { toggleBottomTool(.terminal) }
     @objc func newTerminal(_ sender: Any?) {
@@ -1992,24 +2064,35 @@ extension ProjectWindowController: @MainActor ProjectActions {
         stepTab(-1)
     }
 
-    @objc func findInProject(_ sender: Any?) {
+    @objc func findInProject(_ sender: Any?) { openFind(replacing: false) }
+    @objc func replaceInProject(_ sender: Any?) { openFind(replacing: true) }
+
+    private func openFind(replacing: Bool) {
         let sel = current.activeDocument.map { d -> String in
             let r = d.editor.selectedRange
             return r.length > 0 && r.length < 200 ? (d.text as NSString).substring(with: r) : ""
         } ?? ""
         setBottomTool(.find)
-        findPanel.prepareFind(root: current.path, query: sel)
+        findPanel.prepareFind(root: current.path, query: sel, replacing: replacing)
     }
 
     func runProjectSearch(_ q: String, caseSensitive: Bool, regex: Bool) {
         let root = current.path
         let excluded = settings.excludedFolders + projectSettings.excludedFolders
+        let replacing = findPanel.isReplacing
+        autoSaveAll()   // the search reads the files on disk
         projectSearchTask?.cancel()   // a slow earlier search must not land over this one
         projectSearchTask = Task { [weak self] in
-            let results = await ProjectSearch.run(query: q, root: root, caseSensitive: caseSensitive, regex: regex, excluded: excluded)
+            let found = await ProjectSearch.run(query: q, root: root, caseSensitive: caseSensitive, regex: regex, excluded: excluded, all: replacing)
             guard !Task.isCancelled else { return }
-            self?.findPanel.set(results: results)
+            self?.findPanel.set(results: found.lines, isCut: found.isCut)
         }
+    }
+
+    /// Shows a list with a title of its own (usages, comments to do), where a search still going on must not land.
+    func showList(title: String, root: String, results: [ResultLine], empty: String) {
+        projectSearchTask?.cancel()
+        findPanel.show(title: title, root: root, results: results, empty: empty)
     }
 
     @objc func increaseFontSize(_ sender: Any?) { environment.update { $0.fontSize = min(32, $0.fontSize + 1) } }

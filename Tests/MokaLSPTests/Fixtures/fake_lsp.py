@@ -4,6 +4,8 @@ inp = sys.stdin.buffer
 out = sys.stdout.buffer
 replies = {}
 opened = {}
+languages = {}
+watched = []
 
 def send(obj):
     body = json.dumps(obj).encode()
@@ -35,14 +37,30 @@ while True:
     mid = m.get("id")
     if method and mid is not None:
         if method == "initialize":
-            send({"jsonrpc": "2.0", "id": mid, "result": {"capabilities": {"textDocumentSync": 1}}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"capabilities": {
+                "textDocumentSync": 1, "completionProvider": {"resolveProvider": True}}}})
         elif method == "shutdown":
             send({"jsonrpc": "2.0", "id": mid, "result": None})
         elif method == "textDocument/completion":
             send({"jsonrpc": "2.0", "id": mid, "result": {"isIncomplete": False, "items": [
                 {"label": "foo", "kind": 3, "detail": "function foo()", "sortText": "a",
-                 "textEdit": {"range": rng(0, 0, 0, 1), "newText": "foo(${1:x})$0"}, "insertTextFormat": 2},
-                {"label": "$bar", "kind": 6}]}})
+                 "textEdit": {"range": rng(0, 0, 0, 1), "newText": "foo(${1:x})$0"}, "insertTextFormat": 2,
+                 "additionalTextEdits": [{"range": rng(0, 5, 0, 5), "newText": "\n\nuse App\\foo;"}]},
+                {"label": "$bar", "kind": 6, "data": {"id": 9}}]}})
+        elif method == "completionItem/resolve":
+            item = m["params"]
+            item["additionalTextEdits"] = [{"range": rng(1, 0, 1, 0), "newText": "import %s from %d;\n" % (item["label"], item["data"]["id"])}]
+            send({"jsonrpc": "2.0", "id": mid, "result": item})
+        elif method == "textDocument/signatureHelp":
+            col = m["params"]["position"]["character"]
+            send({"jsonrpc": "2.0", "id": mid, "result": None if col == 0 else {
+                "activeSignature": 1, "activeParameter": col - 1, "signatures": [
+                    {"label": "one(int $a)", "parameters": [{"label": [4, 10]}]},
+                    {"label": "two(int $a, string $b)", "parameters": [{"label": "int $a"}, {"label": "string $b"}]}]}})
+        elif method == "test/languages":
+            send({"jsonrpc": "2.0", "id": mid, "result": languages})
+        elif method == "test/watched":
+            send({"jsonrpc": "2.0", "id": mid, "result": watched})
         elif method == "textDocument/definition":
             uri = m["params"]["textDocument"]["uri"]
             send({"jsonrpc": "2.0", "id": mid, "result": [{"uri": uri, "range": rng(3, 1, 3, 5)}]})
@@ -84,6 +102,7 @@ while True:
         elif method == "textDocument/didOpen":
             td = m["params"]["textDocument"]
             opened[td["uri"]] = td["version"]
+            languages[td["uri"]] = td["languageId"]
             send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {
                 "uri": td["uri"], "diagnostics": [
                     {"range": rng(0, 0, 0, 3), "severity": 2, "message": "text:" + td["text"], "source": "fake"}]}})
@@ -92,6 +111,8 @@ while True:
             send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {
                 "uri": td["uri"], "diagnostics": [
                     {"range": rng(0, 0, 0, 1), "message": "v%d:%s" % (td["version"], m["params"]["contentChanges"][0]["text"])}]}})
+        elif method == "workspace/didChangeWatchedFiles":
+            watched += m["params"]["changes"]
         elif method == "test/crash":
             sys.stderr.write("boom\n"); sys.stderr.flush()
             sys.exit(3)

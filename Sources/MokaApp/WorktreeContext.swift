@@ -55,10 +55,14 @@ final class WorktreeContext {
 
     private var fileListCache: Set<String>?
     /// Changes that arrived while the list was being walked, and which walk may store its result.
-    private var fileListChanges: [String] = []
+    private var fileListChanges: FileChanges = []
     private var fileListGeneration = 0
     private var fileListTask: Task<Set<String>, Never>?
     private var idleStopTask: Task<Void, Never>?
+    /// Where the file watcher was when the user left for another worktree: it goes on from there on the way back.
+    var lastFileEvent: FSEventStreamEventId?
+    /// Files changed that nothing named, and it has not been looked at again since.
+    var needsRescan = false
 
     init(path: String, title: String, settings: AppSettings, projectSettings: ProjectSettings, cacheDirectory: URL) {
         self.path = path
@@ -82,14 +86,15 @@ final class WorktreeContext {
         fileListGeneration += 1
     }
 
-    /// Brings the list up to date with changed files (absolute paths, already without the excluded ones). Files written
-    /// in place change nothing; only a folder that came or went needs a new walk.
-    func updateFileList(changed paths: [String]) {
-        if fileListTask != nil { fileListChanges += paths }
+    /// Brings the list up to date with changed files (already without the excluded ones). Files written in place change
+    /// nothing; only a folder that came or went needs a new walk.
+    func updateFileList(_ changes: FileChanges) {
+        if fileListTask != nil { fileListChanges.paths += changes.paths; fileListChanges.gone += changes.gone }
         guard var list = fileListCache else { return }
         fileListCache = nil   // changed in place, not copied
+        for p in changes.gone where p.hasPrefix(path + "/") { list.remove(String(p.dropFirst(path.count + 1))) }
         var gone = 0
-        for p in paths where p.hasPrefix(path + "/") {
+        for p in changes.paths where p.hasPrefix(path + "/") {
             let rel = String(p.dropFirst(path.count + 1))
             var isDir: ObjCBool = false
             if FileManager.default.fileExists(atPath: p, isDirectory: &isDir) {
@@ -122,7 +127,7 @@ final class WorktreeContext {
         fileListTask = nil
         let missed = fileListChanges
         fileListChanges = []
-        updateFileList(changed: missed)
+        updateFileList(missed)
         return fileListCache ?? list
     }
 

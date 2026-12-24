@@ -39,6 +39,15 @@ public enum Language: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// LSP languageId of a file: React files have one of their own, and as plain TypeScript their tags are syntax errors.
+    public func lspIdentifier(forPath path: String) -> String {
+        switch (self, (path as NSString).pathExtension.lowercased()) {
+        case (.typescript, "tsx"): return "typescriptreact"
+        case (.javascript, "jsx"): return "javascriptreact"
+        default: return lspIdentifier
+        }
+    }
+
     public var displayName: String {
         switch self {
         case .php: return "PHP"

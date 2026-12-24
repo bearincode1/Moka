@@ -10,6 +10,8 @@ final class Document {
     let editor: CodeEditorView
     private(set) var isDirty = false
     var diskModificationDate: Date?
+    /// What the file said when it was last read or written here, to tell another version from the same one with a new date.
+    private var diskHash = 0
     /// Content at git HEAD (nil = untracked / not loaded yet). `headLoaded` distinguishes the two.
     var headContent: String?
     var headLoaded = false
@@ -49,26 +51,48 @@ final class Document {
 
     var name: String { (path as NSString).lastPathComponent }
 
-    init(path: String, text: String, settings: AppSettings) {
+    /// The text of a file with the date it had before it was read: written meanwhile, it counts as changed since.
+    static func load(_ path: String) -> (text: String, date: Date?)? {
+        let date = modificationDate(path)
+        return read(path).map { ($0, date) }
+    }
+
+    init(path: String, text: String, date: Date?, settings: AppSettings) {
         self.path = path
         let lang = Language.detect(path: path)
         self.language = (text as NSString).length > 8_000_000 ? .plain : lang
         self.editor = CodeEditorView(language: self.language, settings: settings)
         self.editor.text = text
-        self.diskModificationDate = Document.modificationDate(path)
+        self.diskModificationDate = date
+        self.diskHash = text.hashValue
     }
 
     var text: String { editor.text }
 
+    /// While the text changes without the user being in it: the caret that moves with it does not bring the file to the front.
+    private(set) var isCatchingUp = false
+    func catchUp(_ change: () -> Void) {
+        isCatchingUp = true
+        change()
+        isCatchingUp = false
+    }
+
+    /// The user chose not to save these edits. They are here until the file closes, or for longer when the app is not quit
+    /// after all; the next edit counts again.
+    var isGivenUp = false
+
     func markDirty() {
+        isGivenUp = false
         guard !isDirty else { return }
         isDirty = true
         onDirtyChange?()
     }
 
     func save() throws {
-        try editor.text.write(toFile: path, atomically: true, encoding: .utf8)
+        let text = editor.text
+        try text.write(toFile: path, atomically: true, encoding: .utf8)
         diskModificationDate = Document.modificationDate(path)
+        diskHash = text.hashValue
         diskConflict = nil   // saving over an agent's write is keeping mine
         isDirty = false
         onDirtyChange?()
@@ -79,11 +103,14 @@ final class Document {
         guard !isDirty, let date = Document.modificationDate(path), date != diskModificationDate,
               let text = Document.read(path) else { return false }
         diskModificationDate = date
+        diskHash = text.hashValue
         if text != editor.text {
             let sel = editor.selectedRange
-            editor.text = text
             let len = (text as NSString).length
-            editor.selectedRange = NSRange(location: min(sel.location, len), length: 0)
+            catchUp {
+                editor.text = text
+                editor.selectedRange = NSRange(location: min(sel.location, len), length: 0)
+            }
             return true
         }
         return false
@@ -94,21 +121,60 @@ final class Document {
     func noteAgentWriteIfDirty(by writer: String) -> Bool {
         guard isDirty, let date = Document.modificationDate(path), date != diskModificationDate,
               let disk = Document.read(path) else { return false }
-        if disk == editor.text { diskModificationDate = date; return false }
+        if disk == editor.text || disk.hashValue == diskHash { diskModificationDate = date; return false }
         diskConflict = writer
         return true
     }
 
+    /// The version the edits were made on is back on disk (another branch was there for a while): nothing to choose any
+    /// more. Returns true if so.
+    func settleConflict() -> Bool {
+        guard isDirty, diskConflict != nil, let date = Document.modificationDate(path), let disk = Document.read(path),
+              disk == editor.text || disk.hashValue == diskHash else { return false }
+        diskModificationDate = date
+        diskConflict = nil
+        return true
+    }
+
+    /// Makes the buffer read `new` with one edit over the part that differs, so undo and the caret go on as after typing.
+    func change(to new: String) {
+        let old = Array(editor.text.utf16), new = Array(new.utf16)
+        var start = 0
+        while start < min(old.count, new.count), old[start] == new[start] { start += 1 }
+        if start > 0, UTF16.isLeadSurrogate(old[start - 1]) { start -= 1 }
+        var end = 0
+        while end < min(old.count, new.count) - start, old[old.count - 1 - end] == new[new.count - 1 - end] { end += 1 }
+        if end > 0, UTF16.isTrailSurrogate(old[old.count - end]) { end -= 1 }
+        let range = NSRange(location: start, length: old.count - end - start)
+        guard range.length > 0 || new.count > old.count else { return }
+        let piece = String(decoding: new[start..<(new.count - end)], as: UTF16.self)
+        let caret = editor.selectedRange.location
+        let moved = caret >= NSMaxRange(range) ? caret + new.count - old.count : min(caret, new.count - end)
+        catchUp {
+            editor.replaceText(in: range, with: piece)
+            editor.selectedRange = NSRange(location: moved, length: 0)
+        }
+    }
+
+    /// The file was just written with `text`: the buffer follows, with nothing left to save.
+    func follow(_ text: String) {
+        change(to: text)
+        diskModificationDate = Document.modificationDate(path)
+        diskHash = text.hashValue
+        if isDirty { isDirty = false; onDirtyChange?() }
+    }
+
     /// Keep mine: the disk version is acknowledged, so the next save writes the buffer and a later write is noticed.
     func keepMine() {
-        diskModificationDate = Document.modificationDate(path)
+        if let disk = Document.load(path) { (diskModificationDate, diskHash) = (disk.date, disk.text.hashValue) }
         diskConflict = nil
     }
 
     /// Reload: the buffer takes the disk text, dropping the unsaved edits.
     func reloadFromDisk() {
-        guard let text = Document.read(path) else { return }
-        diskModificationDate = Document.modificationDate(path)
+        guard let (text, date) = Document.load(path) else { return }
+        diskModificationDate = date
+        diskHash = text.hashValue
         diskConflict = nil
         let sel = editor.selectedRange
         editor.text = text
@@ -127,7 +193,10 @@ final class Document {
 
     /// Reads a text file; nil if it looks binary.
     static func read(_ path: String) -> String? {
-        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        FileManager.default.contents(atPath: path).flatMap(decode)
+    }
+
+    static func decode(_ data: Data) -> String? {
         if data.prefix(8000).contains(0) { return nil }
         if let s = String(data: data, encoding: .utf8) { return s }
         return String(data: data, encoding: .isoLatin1)

@@ -62,6 +62,25 @@ final class CloneEditorTests: XCTestCase {
         XCTAssertTrue(p.text.hasPrefix("q"))
     }
 
+    /// Replace All in the find bar leaves the focus there, and ⌘Z has to take it back from there.
+    func testTheFindBarUndoesInTheFile() throws {
+        let p = CodeEditorView(language: .swift, settings: AppSettings())
+        p.text = "let a = 1\n"
+        let clone = CodeEditorView(cloneOf: p)
+        for e in [p, clone] {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            defer { w.close() }
+            w.contentView = e
+            e.performFindReplace()
+            let bar = try XCTUnwrap(e.editorTextView.enclosingScrollView?.findBarView)
+            XCTAssertNotNil(bar.undoManager)
+            XCTAssertTrue(bar.undoManager === e.editorTextView.undoManager)
+            XCTAssertTrue(bar.undoManager === p.editorTextView.undoManager)
+            w.contentView = nil
+        }
+    }
+
     func testPrimaryTextReplaceResetsClone() {
         let (p, c, _) = make()
         p.text = "<?php\n$a = 1;\n"

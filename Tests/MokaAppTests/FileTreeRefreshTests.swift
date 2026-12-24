@@ -88,4 +88,17 @@ import AppKit
         XCTAssertEqual(try ink("a.php"), plain)
         XCTAssertNotEqual(try ink("b.php"), plain)
     }
+
+    /// Another folder in the place of one: nothing names what is in it.
+    func testAFolderThatWasSwapped() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(atPath: dir + "/new/deep", withIntermediateDirectories: true)
+        for f in ["new/a.php", "new/n.php", "new/deep/d.php"] { try write(f) }
+        try fm.moveItem(atPath: dir + "/src", toPath: dir + "/old")
+        try fm.moveItem(atPath: dir + "/new", toPath: dir + "/src")
+        try fm.removeItem(atPath: dir + "/old")
+        let folders = ["src", "old", "new"].map { dir + "/" + $0 }
+        tree.refresh(changedPaths: folders, whole: Set(folders))
+        XCTAssertEqual(names, ["src", "deep", "d.php", "a.php", "n.php", "z.md"])
+    }
 }

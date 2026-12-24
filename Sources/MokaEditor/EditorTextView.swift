@@ -27,7 +27,7 @@ final class EditorTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if let o = owner, o.completion.handleKey(event) { return }
+        if let o = owner, o.completion.handleKey(event) || o.signature.handleKey(event) { return }
         super.keyDown(with: event)
     }
 
@@ -136,6 +136,7 @@ final class EditorTextView: NSTextView {
 
     override func resignFirstResponder() -> Bool {
         owner?.completion.dismiss()
+        owner?.signature.dismiss()
         owner?.hover.hide()
         return super.resignFirstResponder()
     }

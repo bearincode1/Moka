@@ -19,7 +19,14 @@ extension ProjectWindowController {
             doc.mergeDiagnostics()
             if ctx === self.current { self.updateStatusBar(); if self.activeTool == .problems { self.refreshProblemsPanel() } }
         }
-        ctx.lsp.onStatusChange = { [weak self] _, _ in self?.updateStatusBar() }
+        ctx.lsp.onStatusChange = { [weak self, weak ctx] language, status in
+            // A server that went (crashed, changed in Settings) took its open files with it: the next one is told of them.
+            switch status {
+            case .stopped, .failed, .notInstalled: ctx?.documents.forEach { if $0.language == language { $0.lspOpened = false } }
+            case .starting, .running: break
+            }
+            self?.updateStatusBar()
+        }
     }
 
     func documentOpened(_ doc: Document, in ctx: WorktreeContext) {
@@ -60,7 +67,9 @@ extension ProjectWindowController {
     }
 
     func lspOpen(_ doc: Document, in ctx: WorktreeContext) async {
-        guard !doc.lspOpened, let client = await ctx.lsp.client(for: doc.language) else { updateStatusBar(); return }
+        // Asked again after the wait: two callers may have waited for the same server, and the file may have been closed.
+        guard !doc.lspOpened, let client = await ctx.lsp.client(for: doc.language), !doc.lspOpened,
+              ctx.documents.contains(where: { $0 === doc }) else { updateStatusBar(); return }
         doc.lspOpened = true
         await client.didOpen(path: doc.path, language: doc.language, text: doc.text)
         updateStatusBar()
@@ -249,6 +258,25 @@ extension ProjectWindowController: @MainActor CodeEditorDelegate {
         }
     }
 
+    func editor(_ editor: CodeEditorView, resolve item: CompletionItem, completion: @escaping (CompletionItem) -> Void) {
+        guard let (doc, ctx) = document(for: editor) else { return }
+        Task {
+            guard let client = await ctx.lsp.client(for: doc.language), let whole = try? await client.resolveCompletion(item) else { return }
+            doc.catchUp { completion(whole) }   // the user may be in another file by now
+        }
+    }
+
+    func editor(_ editor: CodeEditorView, signatureHelpAt offset: Int, completion: @escaping (SignatureHelp?) -> Void) {
+        guard let (doc, ctx) = document(for: editor) else { completion(nil); return }
+        let text = doc.text, path = doc.path
+        let pos = text.position(ofUTF16Offset: offset)
+        Task {
+            guard let client = await ctx.lsp.client(for: doc.language) else { completion(nil); return }
+            if doc.lspOpened { await client.didChange(path: path, text: text) } else { await self.lspOpen(doc, in: ctx) }
+            completion(try? await client.signatureHelp(path: path, position: pos))
+        }
+    }
+
     func editor(_ editor: CodeEditorView, goToDefinitionAt offset: Int) {
         guard let (doc, ctx) = document(for: editor) else { return }
         let text = doc.text
@@ -408,10 +436,10 @@ extension ProjectWindowController {
                 guard !bare.isEmpty else { return }
                 let escaped = NSRegularExpression.escapedPattern(for: bare)
                 results = await ProjectSearch.run(query: "\\b\(escaped)\\b", root: ctx.path, caseSensitive: true, regex: true,
-                                                  excluded: self.settings.excludedFolders + self.projectSettings.excludedFolders + ["vendor"])
+                                                  excluded: self.settings.excludedFolders + self.projectSettings.excludedFolders + ["vendor"]).lines
             }
             self.setBottomTool(.find)
-            self.findPanel.show(title: "Usages of \(word)  ·  \(results.count)\(locs.isEmpty ? " (text search)" : "")", root: ctx.path, results: results, empty: "No usages of “\(word)”")
+            self.showList(title: "Usages of \(word)  ·  \(results.count)\(locs.isEmpty ? " (text search)" : "")", root: ctx.path, results: results, empty: "No usages of “\(word)”")
         }
     }
 

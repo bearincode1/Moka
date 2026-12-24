@@ -516,11 +516,11 @@ extension ProjectWindowController {
     }
 
     /// The session most likely to have written `path`: one working in a checkout that contains it, busy ones first,
-    /// then the most recently active; "an agent" when none is known.
-    func likelyWriter(of path: String) -> String {
+    /// then the most recently active; `otherwise` when none is known.
+    func likelyWriter(of path: String, otherwise: String = "an agent") -> String {
         let candidates = (agentManager?.sessions ?? []).filter { !$0.worktreeRemoved && path.hasPrefix(canonicalPath($0.worktreePath) + "/") }
         let busy: (AgentSessionRecord) -> Bool = { [.needsYou, .working].contains(SessionGroup.group(of: $0.status)) }
-        return candidates.max { a, b in busy(a) != busy(b) ? !busy(a) : a.lastActivity < b.lastActivity }?.title ?? "an agent"
+        return candidates.max { a, b in busy(a) != busy(b) ? !busy(a) : a.lastActivity < b.lastActivity }?.title ?? otherwise
     }
 
     /// The bar above `area`'s editor for `doc`'s conflict, wired to that document.

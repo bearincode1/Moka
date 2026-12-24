@@ -11,7 +11,7 @@ extension ProjectWindowController {
 
     @objc func runCurrentFile(_ sender: Any?) {
         guard let doc = current.activeDocument else { return }
-        if doc.isDirty { save(doc) }
+        guard saveIfSettled(doc) else { return }
         let rel = shellQuote(relativePath(doc.path))
         let cmd: String?
         switch doc.language {
@@ -35,7 +35,7 @@ extension ProjectWindowController {
 
     @objc func runTestAtCursor(_ sender: Any?) {
         guard let doc = current.activeDocument else { return }
-        if doc.isDirty { save(doc) }
+        guard saveIfSettled(doc) else { return }
         switch doc.language {
         case .php: runTestsWithResults(file: doc.path, filter: enclosingFunctionName(doc), python: false)
         case .python: runTestsWithResults(file: doc.path, filter: enclosingFunctionName(doc), python: true)
@@ -45,7 +45,7 @@ extension ProjectWindowController {
 
     @objc func runTestFile(_ sender: Any?) {
         guard let doc = current.activeDocument else { return }
-        if doc.isDirty { save(doc) }
+        guard saveIfSettled(doc) else { return }
         runTestsWithResults(file: doc.path, filter: nil, python: doc.language == .python)
     }
 
@@ -169,6 +169,7 @@ extension ProjectWindowController {
         if SQLReformat.reformatConsole(containing: NSApp.keyWindow?.firstResponder) { return }
         guard let doc = current.activeDocument else { return }
         if doc.language == .sql {
+            _ = focusEditorToEdit()
             if !SQLReformat.format(doc.editor.textView) { NSSound.beep() }
             return
         }
@@ -199,7 +200,7 @@ extension ProjectWindowController {
             a.runInStyle()
             return
         }
-        save(doc)
+        guard saveIfSettled(doc) else { return }
         statusBar.progress.stringValue = "Formatting…"
         Task {
             let r = try? await Shell.run(exe, args + [doc.path], cwd: root)
@@ -231,33 +232,41 @@ extension ProjectWindowController {
             do {
                 let edits = try await client.rename(path: doc.path, position: doc.text.position(ofUTF16Offset: offset), newName: newName)
                 guard !edits.isEmpty else { NSSound.beep(); return }
-                self.applyWorkspaceEdit(edits, in: ctx)
+                let unsaved = self.applyWorkspaceEdit(edits, in: ctx)
                 self.statusBar.progress.stringValue = "Renamed in \(edits.count) file(s)"
+                    + (unsaved.isEmpty ? "" : ". " + Self.notSaved(unsaved))
             } catch {
                 NSAlert(error: error).runInStyle()
             }
         }
     }
 
-    func applyWorkspaceEdit(_ edits: [String: [(TextRange, String)]], in ctx: WorktreeContext) {
+    /// Edits the files and saves them. Those that another program changed too stay unsaved, with the bar that asks which
+    /// version stays, and are returned.
+    @discardableResult
+    func applyWorkspaceEdit(_ edits: [String: [(TextRange, String)]], in ctx: WorktreeContext) -> [Document] {
+        var unsaved: [Document] = []
         for (path, changes) in edits {
             // Apply bottom-up so earlier offsets stay valid.
             let sorted = changes.sorted { $0.0.start > $1.0.start }
             if let doc = ctx.document(for: path) ?? openDocument(path, in: ctx, activate: false) {
                 let tv = doc.editor.textView
                 let text = tv.string
-                for (range, newText) in sorted {
-                    let s = text.utf16Offset(of: range.start), e = text.utf16Offset(of: range.end)
-                    let r = NSRange(location: s, length: max(0, e - s))
-                    if tv.shouldChangeText(in: r, replacementString: newText) {
-                        tv.textStorage?.replaceCharacters(in: r, with: newText)
-                        tv.didChangeText()
+                doc.catchUp {   // the tab in front stays there
+                    for (range, newText) in sorted {
+                        let s = text.utf16Offset(of: range.start), e = text.utf16Offset(of: range.end)
+                        let r = NSRange(location: s, length: max(0, e - s))
+                        if tv.shouldChangeText(in: r, replacementString: newText) {
+                            tv.textStorage?.replaceCharacters(in: r, with: newText)
+                            tv.didChangeText()
+                        }
                     }
                 }
-                save(doc)
+                if !saveIfSettled(doc) { unsaved.append(doc) }
             }
         }
         refreshEditorArea()
+        return unsaved
     }
 }
 
@@ -273,9 +282,9 @@ extension ProjectWindowController {
         let ctx = current!
         let excluded = settings.excludedFolders + projectSettings.excludedFolders + ["vendor", "node_modules", "public/build"]
         Task {
-            let results = await ProjectSearch.run(query: #"\b(TODO|FIXME|XXX|HACK)\b"#, root: ctx.path, caseSensitive: true, regex: true, excluded: excluded)
+            let results = await ProjectSearch.run(query: #"\b(TODO|FIXME|XXX|HACK)\b"#, root: ctx.path, caseSensitive: true, regex: true, excluded: excluded).lines
             setBottomTool(.find)
-            findPanel.show(title: "To Do  ·  \(ResultsPanel.count(results.count, "comment"))", root: ctx.path, results: results, empty: "No TODO comments")
+            showList(title: "To Do  ·  \(ResultsPanel.count(results.count, "comment"))", root: ctx.path, results: results, empty: "No TODO comments")
         }
     }
 }

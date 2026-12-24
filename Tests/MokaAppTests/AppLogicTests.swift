@@ -249,13 +249,13 @@ final class GeneratorTests: XCTestCase {
         try "x".write(toFile: dir + "/unreported.txt", atomically: true, encoding: .utf8)
         try "y".write(toFile: dir + "/src/a.php", atomically: true, encoding: .utf8)
         try "x".write(toFile: dir + "/src/c.php", atomically: true, encoding: .utf8)
-        ctx.updateFileList(changed: [dir + "/src/a.php", dir + "/src/c.php", dir + "/src/.c.tmp"])
+        ctx.updateFileList(FileChanges([dir + "/src/a.php", dir + "/src/c.php", dir + "/src/.c.tmp"]))
         let second = await ctx.fileList(excluded: [".cache"])
         XCTAssertEqual(second, ["src/a.php", "src/old/b.php", "src/c.php"])
 
         // A folder that went takes its files with it.
         try fm.removeItem(atPath: dir + "/src/old")
-        ctx.updateFileList(changed: [dir + "/src/old"])
+        ctx.updateFileList(FileChanges([dir + "/src/old"]))
         let third = await ctx.fileList(excluded: [".cache"])
         XCTAssertEqual(third, ["src/a.php", "src/c.php", "unreported.txt"])
     }

@@ -1,4 +1,5 @@
 import AppKit
+import MokaContainers
 import MokaCore
 import MokaDatabase
 
@@ -65,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !opened { showWelcome(nil) }
         NSApp.activate(ignoringOtherApps: true)
+        let shell = AppEnvironment.shared.settings.terminalShell
+        Task { if await LoginEnvironment.learnPath(of: shell) { projectWindows.forEach { $0.toolsFound() } } }
     }
 
     /// Loads user themes and re-applies them live whenever the themes directory changes or the selection changes.
@@ -74,8 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         themeStore = store
         ThemeRegistry.shared.apply(settings: AppEnvironment.shared.settings)
         store.reload()
-        themeWatcher = FileWatcher(path: store.directory.path) { paths in
-            guard paths.contains(where: { $0.lowercased().hasSuffix(".json") }) else { return }
+        themeWatcher = FileWatcher(path: store.directory.path) { changes in
+            guard changes.paths.contains(where: { $0.lowercased().hasSuffix(".json") }) else { return }
             let before = ThemeRegistry.shared.generation
             store.reload()
             MainActor.assumeIsolated { if ThemeRegistry.shared.generation != before { ThemeApplier.reapplyAll() } }

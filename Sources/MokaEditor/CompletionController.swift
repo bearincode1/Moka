@@ -44,6 +44,8 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
     private var shown: [CompletionItem] = []
     private var anchor = 0
     private var debounce: DispatchWorkItem?
+    /// Where the word starts that a list has been asked for, until it comes.
+    private var asked: Int?
     private var inserting = false
     private var lastLen = 0
     private var ticket = 0
@@ -81,9 +83,12 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
             } else { dismiss() }
         }
         debounce?.cancel()
-        guard grew, editor.language != .plain, shouldAutoTrigger() else { return }
+        debounce = nil
+        // Without the focus the text was changed from elsewhere (Replace in Project).
+        guard grew, editor.isFocused, editor.language != .plain, shouldAutoTrigger() else { return }
         let rev = editor.revision
         let w = DispatchWorkItem { [weak self] in
+            self?.debounce = nil
             guard let self, self.editor.revision == rev else { return }
             self.request(explicit: false)
         }
@@ -123,8 +128,10 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         ticket += 1
         let my = ticket
         let startAnchor = prefixStart(caret)
+        asked = startAnchor
         d.editor(editor, completionsAt: caret, explicit: explicit) { [weak self] items in
             guard let self, my == self.ticket else { return }
+            self.asked = nil
             if items.isEmpty { if explicit { self.dismiss() }; return }
             self.all = items
             self.anchor = startAnchor
@@ -136,6 +143,11 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
             self.filter(typed)
             if self.shown.isEmpty { self.dismiss() } else { self.present() }
         }
+    }
+
+    /// A list is open, or is coming for the word at the caret.
+    private var isListWanted: Bool {
+        isVisible || debounce != nil || (asked != nil && asked == prefixStart(editor.editorTextView.selectedRange().location))
     }
 
     private func validTyped() -> String? {
@@ -240,19 +252,22 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         let caretRect = editor.editorTextView.firstRect(forCharacterRange: NSRange(location: min(anchor, editor.storage.length), length: 0), actualRange: nil)
         var origin = NSPoint(x: caretRect.minX - 24, y: caretRect.minY - h - 2)
         let screen = win.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-        if origin.y < screen.minY { origin.y = caretRect.maxY + 2 }
+        if origin.y < screen.minY { origin.y = caretRect.maxY + 2 + editor.signature.height }
         origin.x = min(max(screen.minX, origin.x), screen.maxX - 440)
         panel.setFrame(NSRect(x: origin.x, y: origin.y, width: 440, height: h), display: true)
     }
 
     func dismiss() {
         debounce?.cancel()
+        debounce = nil
+        asked = nil
         ticket += 1
         if let p = panel, p.isVisible {
             p.parent?.removeChildWindow(p)
             p.orderOut(nil)
         }
         shown = []
+        table.reloadData()   // a list closed before it was drawn still asks for its rows
     }
 
     // MARK: Keys / accept
@@ -290,15 +305,66 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
             start = min(editor.lineTable.offset(line: r.start.line, character: r.start.character), caret)
             end = max(caret, editor.lineTable.offset(line: r.end.line, character: r.end.character))
         }
+        dismiss()
+        accept(item, replacing: NSRange(location: start, length: max(0, end - start)))
+        return true
+    }
+
+    /// Writes the suggestion over `range` and, elsewhere in the file, what comes with it (the import of a class).
+    func accept(_ item: CompletionItem, replacing range: NSRange) {
         var s = item.insertText
         if item.kind == .snippet { s = Self.stripSnippet(s) }
-        dismiss()
+        let written = item.resolveID == nil ? nil : text.substring(to: range.location) + s
+        // Each edit is given for the text as it was, so they go in from the bottom up.
+        let extra = item.additionalEdits.map { (nsRange($0.range), $0.newText) }.filter { NSIntersectionRange($0.0, range).length == 0 }
+        // The word last: an import that goes right where it starts is written before it, not under it.
+        apply(extra + [(range, s)], caret: { edits in
+            NSRange(location: range.location + (s as NSString).length + Self.shift(edits.dropLast(), before: range.location), length: 0)
+        })
+        guard let written, let delegate = editor.delegate else { return }
+        delegate.editor(editor, resolve: item) { [weak self] whole in
+            // It was worked out for the text above the suggestion: only written if that is still the same, and the
+            // suggestion has not been taken back.
+            let length = (written as NSString).length
+            guard let self, self.text.length >= length, self.text.substring(to: length) == written else { return }
+            let late = whole.additionalEdits.map { (self.nsRange($0.range), $0.newText) }.filter { NSMaxRange($0.0) <= range.location }
+            guard !late.isEmpty else { return }
+            let selection = self.editor.editorTextView.selectedRange()
+            let others = self.editor.extraSelections, wanted = self.isListWanted
+            func moved(_ r: NSRange) -> NSRange { NSRange(location: r.location + Self.shift(late[...], before: r.location), length: r.length) }
+            self.editor.applyingMulti = true   // an edit takes the other carets away
+            self.apply(late, caret: { _ in moved(selection) })
+            self.editor.applyingMulti = false
+            if !others.isEmpty { self.editor.commitSelections(others.map(moved) + [moved(selection)], primary: others.count) }
+            if wanted {   // the list open or on its way is for places that have moved
+                self.dismiss()
+                self.request(explicit: false)
+            }
+        }
+    }
+
+    private func nsRange(_ r: MokaCore.TextRange) -> NSRange {
+        let from = editor.lineTable.offset(line: r.start.line, character: r.start.character)
+        return NSRange(location: from, length: max(0, editor.lineTable.offset(line: r.end.line, character: r.end.character) - from))
+    }
+
+    private func apply(_ edits: [(NSRange, String)], caret: ([(NSRange, String)]) -> NSRange) {
+        let undo = editor.editorTextView.undoManager
         inserting = true
-        editor.replace(NSRange(location: start, length: max(0, end - start)), with: s,
-                       selection: NSRange(location: start + (s as NSString).length, length: 0))
+        undo?.beginUndoGrouping()
+        // Two at one place keep the order they were given in.
+        for (range, s) in edits.enumerated().sorted(by: { ($0.element.0.location, $0.offset) > ($1.element.0.location, $1.offset) }).map(\.element) {
+            editor.replace(range, with: s)
+        }
+        undo?.endUndoGrouping()
+        editor.editorTextView.setSelectedRange(caret(edits))
         inserting = false
         lastLen = editor.storage.length
-        return true
+    }
+
+    /// How far the edits that end before `offset` move it.
+    private static func shift(_ edits: ArraySlice<(NSRange, String)>, before offset: Int) -> Int {
+        edits.filter { NSMaxRange($0.0) <= offset }.reduce(0) { $0 + ($1.1 as NSString).length - $1.0.length }
     }
 
     static func stripSnippet(_ s: String) -> String {

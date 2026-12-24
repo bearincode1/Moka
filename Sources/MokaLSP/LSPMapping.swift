@@ -143,8 +143,48 @@ public enum LSPMapping {
         if v["insertTextFormat"]?.intValue == 2 { insert = stripSnippet(insert) }
         var detail = v["detail"]?.stringValue
         if detail == nil, let d = v["labelDetails"]?["detail"]?.stringValue { detail = d }
-        return CompletionItem(label: label, detail: detail, insertText: insert, kind: kind,
-                              replaceRange: replace, sortText: v["sortText"]?.stringValue)
+        var item = CompletionItem(label: label, detail: detail, insertText: insert, kind: kind,
+                                  replaceRange: replace, sortText: v["sortText"]?.stringValue)
+        item.additionalEdits = textEdits(v["additionalTextEdits"])
+        return item
+    }
+
+    public static func textEdits(_ v: JSONValue?) -> [TextEdit] {
+        (v?.arrayValue ?? []).compactMap { e in
+            guard let r = range(e["range"]), let t = e["newText"]?.stringValue else { return nil }
+            return TextEdit(range: r, newText: t)
+        }
+    }
+
+    // MARK: Parameters of a call
+
+    public static func signatureHelp(_ v: JSONValue?) -> SignatureHelp? {
+        let shared = v?["activeParameter"]?.intValue
+        let signatures = (v?["signatures"]?.arrayValue ?? []).compactMap { s -> SignatureHelp.Signature? in
+            guard let label = s["label"]?.stringValue else { return nil }
+            let text = label as NSString
+            // A parameter is given by its place in the label or by its text, looked for after the one before it.
+            let open = text.range(of: "(")
+            var from = open.location == NSNotFound ? 0 : NSMaxRange(open)
+            let parameters = (s["parameters"]?.arrayValue ?? []).map { p -> NSRange in
+                var found = NSRange(location: NSNotFound, length: 0)
+                if let place = p["label"]?.arrayValue, let start = place.first?.intValue, let end = place.last?.intValue,
+                   start >= 0, start <= end, end <= text.length {
+                    found = NSRange(location: start, length: end - start)
+                } else if let name = p["label"]?.stringValue {
+                    found = text.range(of: name, range: NSRange(location: from, length: text.length - from))
+                }
+                if found.location == NSNotFound { return NSRange(location: from, length: 0) }
+                from = NSMaxRange(found)
+                return found
+            }
+            let active = s["activeParameter"]?.intValue ?? shared ?? 0
+            return SignatureHelp.Signature(label: label, parameters: parameters,
+                                           activeParameter: parameters.indices.contains(active) ? active : nil)
+        }
+        guard !signatures.isEmpty else { return nil }
+        let active = v?["activeSignature"]?.intValue ?? 0
+        return SignatureHelp(signatures: signatures, active: signatures.indices.contains(active) ? active : 0)
     }
 
     // MARK: Locations

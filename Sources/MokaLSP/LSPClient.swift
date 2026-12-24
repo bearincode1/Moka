@@ -22,6 +22,14 @@ public enum LSPError: Error, LocalizedError {
     }
 }
 
+/// A file written, or removed, outside the editor.
+public struct FileChange: Hashable, Sendable {
+    public enum Kind: Int, Sendable { case created = 1, changed = 2, deleted = 3 }
+    public var path: String
+    public var kind: Kind
+    public init(path: String, kind: Kind) { self.path = path; self.kind = kind }
+}
+
 /// Keeps the last N lines of stderr (thread-safe).
 final class StderrTail: @unchecked Sendable {
     private let lock = NSLock()
@@ -65,6 +73,13 @@ public actor LSPClient {
     private var versions: [String: Int] = [:]
     /// What the server last got for each open file.
     private var sentTexts: [String: String] = [:]
+    /// Files that changed while the server was starting.
+    private var waitingChanges: [FileChange] = []
+    /// The server completes a chosen suggestion on request (`completionItem/resolve`).
+    private var resolvesCompletions = false
+    /// The suggestions of the last list, as the server sent them, for the ones it has to complete.
+    private var offered: [Int: JSONValue] = [:]
+    private var nextOffer = 0
 
     private var diagnosticsHandler: (@Sendable (String, [Diagnostic]) -> Void)?
 
@@ -95,16 +110,22 @@ public actor LSPClient {
         statusHandler?(s)
     }
 
-    public static func installHint(for executable: String) -> String {
+    /// The command that installs a server, nil for one Moka does not know.
+    public static func installCommand(for executable: String) -> String? {
         switch (executable as NSString).lastPathComponent {
         case "intelephense": return "npm i -g intelephense"
         case "phpactor": return "composer global require phpactor/phpactor"
         case "pyright-langserver": return "npm i -g pyright"
         case "pylsp": return "pip install python-lsp-server"
-        case "typescript-language-server": return "npm i -g typescript-language-server typescript"
-        case "sourcekit-lsp": return "xcode-select --install   (sourcekit-lsp ships with Xcode / the Swift toolchain)"
-        default: return "Install '\(executable)' and make sure it is on your PATH"
+        // It drives `tsserver`, which TypeScript 7 no longer has.
+        case "typescript-language-server": return "npm i -g typescript-language-server typescript@6"
+        case "sourcekit-lsp": return "xcode-select --install"   // it comes with the Swift toolchain
+        default: return nil
         }
+    }
+
+    public static func installHint(for executable: String) -> String {
+        installCommand(for: executable) ?? "Install '\(executable)' and make sure it is on your PATH"
     }
 
     // MARK: Lifecycle
@@ -160,10 +181,14 @@ public actor LSPClient {
         }
 
         do {
-            _ = try await request("initialize", initializeParams(), timeout: timeoutOverride ?? 60)
+            let answer = try await request("initialize", initializeParams(), timeout: timeoutOverride ?? 60)
+            resolvesCompletions = answer["capabilities"]?["completionProvider"]?["resolveProvider"]?.boolValue ?? false
             notify("initialized", .object([:]))
             if let s = workspaceSettings { notify("workspace/didChangeConfiguration", ["settings": s]) }
             if status == .starting { setStatus(.running) }
+            let waiting = waitingChanges
+            waitingChanges = []
+            didChangeWatchedFiles(waiting)
         } catch {
             let msg = failureMessage(prefix: "Initialization failed: \(error.localizedDescription)")
             stopping = true
@@ -337,13 +362,21 @@ public actor LSPClient {
                     "configuration": true,
                     "symbol": ["dynamicRegistration": false],
                     "didChangeConfiguration": ["dynamicRegistration": false],
+                    // Some servers only listen once they may ask for it; every one is told, whatever it asks.
+                    "didChangeWatchedFiles": ["dynamicRegistration": true],
                     "workspaceEdit": ["documentChanges": true],
                 ],
                 "textDocument": [
                     "synchronization": ["dynamicRegistration": false, "didSave": true, "willSave": false, "willSaveWaitUntil": false],
                     "completion": [
                         "dynamicRegistration": false,
-                        "completionItem": ["snippetSupport": false, "documentationFormat": ["plaintext"]],
+                        "completionItem": ["snippetSupport": false, "documentationFormat": ["plaintext"],
+                                           "resolveSupport": ["properties": ["additionalTextEdits"]]],
+                    ],
+                    "signatureHelp": [
+                        "dynamicRegistration": false,
+                        "signatureInformation": ["documentationFormat": ["plaintext"], "activeParameterSupport": true,
+                                                 "parameterInformation": ["labelOffsetSupport": true]],
                     ],
                     "hover": ["dynamicRegistration": false, "contentFormat": markup],
                     "definition": ["dynamicRegistration": false, "linkSupport": true],
@@ -377,7 +410,7 @@ public actor LSPClient {
         versions[path] = 1
         sentTexts[path] = text
         notify("textDocument/didOpen", ["textDocument": [
-            "uri": .string(LSPMapping.uri(forPath: path)), "languageId": .string(language.lspIdentifier),
+            "uri": .string(LSPMapping.uri(forPath: path)), "languageId": .string(language.lspIdentifier(forPath: path)),
             "version": 1, "text": .string(text)]])
     }
 
@@ -401,6 +434,16 @@ public actor LSPClient {
         notify("textDocument/didClose", ["textDocument": textDocument(path)])
     }
 
+    /// Files written, moved or removed by an agent, git or another program: without this the server answers from what it
+    /// read when it started.
+    public func didChangeWatchedFiles(_ changes: [FileChange]) {
+        guard !changes.isEmpty else { return }
+        if status == .starting { waitingChanges += changes; return }
+        notify("workspace/didChangeWatchedFiles", ["changes": .array(changes.map {
+            ["uri": .string(LSPMapping.uri(forPath: $0.path)), "type": .number(Double($0.kind.rawValue))]
+        })])
+    }
+
     // MARK: Requests
 
     private func positionParams(_ path: String, _ pos: TextPosition) -> JSONValue {
@@ -408,7 +451,31 @@ public actor LSPClient {
     }
 
     public func completion(path: String, position: TextPosition) async throws -> [CompletionItem] {
-        LSPMapping.completionItems(try await request("textDocument/completion", positionParams(path, position), timeout: 5))
+        let answer = try await request("textDocument/completion", positionParams(path, position), timeout: 5)
+        offered = [:]
+        return (answer.arrayValue ?? answer["items"]?.arrayValue ?? []).compactMap { raw in
+            guard var item = LSPMapping.completionItem(raw) else { return nil }
+            if resolvesCompletions, item.additionalEdits.isEmpty, raw["data"] != nil {
+                nextOffer += 1
+                offered[nextOffer] = raw
+                item.resolveID = nextOffer
+            }
+            return item
+        }
+    }
+
+    /// The suggestion with what the server left out of the list (the import of a class). Returns it as it is when there
+    /// is nothing to ask, or when a newer list has replaced its own.
+    public func resolveCompletion(_ item: CompletionItem) async throws -> CompletionItem {
+        guard let id = item.resolveID, let raw = offered[id] else { return item }
+        var whole = item
+        whole.additionalEdits = LSPMapping.textEdits(try await request("completionItem/resolve", raw, timeout: 5)["additionalTextEdits"])
+        return whole
+    }
+
+    /// The parameters of the call at `position`, or nil outside one.
+    public func signatureHelp(path: String, position: TextPosition) async throws -> SignatureHelp? {
+        LSPMapping.signatureHelp(try await request("textDocument/signatureHelp", positionParams(path, position), timeout: 5))
     }
 
     public func definition(path: String, position: TextPosition) async throws -> [SourceLocation] {

@@ -1,6 +1,7 @@
 import AppKit
 import MokaCore
 import MokaEditor
+import WebKit
 
 /// The editor's panes: any number of them, side by side and stacked, each with its own tabs (`WorktreeContext.panes`).
 extension ProjectWindowController {
@@ -107,7 +108,7 @@ extension ProjectWindowController {
     /// Called when focus lands in an editor: its file and pane become the active ones.
     func editorGainedFocus(_ editor: CodeEditorView) {
         guard let i = current.documents.firstIndex(where: { $0.pane(of: editor) != nil }),
-              let pane = current.documents[i].pane(of: editor) else { return }
+              let pane = current.documents[i].pane(of: editor), !current.documents[i].isCatchingUp else { return }
         guard i != current.activeIndex || current.panes.focused != pane else { return }
         current.activeIndex = i
         current.panes.select(current.documents[i].path, in: pane)
@@ -119,6 +120,43 @@ extension ProjectWindowController {
 
     /// The editor view the user is working in.
     var focusedEditor: CodeEditorView? { current?.activeDocument?.view(inPane: current.panes.focused) }
+
+    /// The one an editing command of the menu works on, when it can be seen.
+    private var editorInSight: CodeEditorView? {
+        let views = [focusedEditor].compactMap { $0 } + (current?.activeDocument?.allEditors ?? [])
+        return views.first { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor }
+    }
+
+    /// The user is writing in something that is not the editor: a prompt, a search field, the terminal.
+    private var isTypingElsewhere: Bool {
+        guard let place = window?.firstResponder, place is NSTextInputClient, (place as? NSTextView)?.isEditable != false,
+              !(place is WKWebView) else { return false }   // the Markdown preview, only to be read
+        return current?.activeDocument?.allEditors.contains { $0.textView === place } != true
+    }
+
+    /// Gives the focus to the editor in sight, so ⌘Z finds what a command does there. Not while the user types elsewhere.
+    func focusEditorToEdit() -> CodeEditorView? {
+        guard !isTypingElsewhere, let editor = editorInSight else { return nil }
+        editor.focus()
+        return editor
+    }
+
+    /// Runs an editing command of the menu. The menu takes its keys from whatever has the focus, so in another text they
+    /// do what they mean in any text: `elsewhere`.
+    func edit(elsewhere: Selector? = nil, _ command: (CodeEditorView) -> Void) {
+        edit(elsewhere: elsewhere, keys: NSApp.keyWindow, command)
+    }
+
+    /// `keys` is the window the keys go to, which can also be Search Everywhere or a sheet.
+    func edit(elsewhere: Selector? = nil, keys: NSWindow?, _ command: (CodeEditorView) -> Void) {
+        let front = keys.flatMap { $0 !== window && $0.isVisible ? $0 : nil }
+        if front == nil, let editor = focusEditorToEdit() { return command(editor) }
+        if front != nil || isTypingElsewhere, let elsewhere, let text = (front ?? window)?.firstResponder as? NSTextView, text.isEditable {
+            text.doCommand(by: elsewhere)
+        } else {
+            NSSound.beep()
+        }
+    }
 
     // MARK: Splitting
 

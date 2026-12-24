@@ -24,7 +24,12 @@ public enum ShellError: Error, LocalizedError {
 /// Runs command-line tools without a shell (no string interpolation into sh -c).
 public enum Shell {
     /// The user's login PATH, so Homebrew / npm global tools are found even when launched from Finder.
-    public static let userPath: String = {
+    public static var userPath: String {
+        pathLock.lock(); defer { pathLock.unlock() }
+        return path
+    }
+    private static let pathLock = NSLock()
+    nonisolated(unsafe) private static var path: String = {
         var parts = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
         let home = NSHomeDirectory()
         for extra in ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.composer/vendor/bin",
@@ -34,6 +39,18 @@ public enum Shell {
         }
         return parts.joined(separator: ":")
     }()
+
+    /// Adds the folders a login shell has on its PATH and an app opened from the Finder does not (Node's, when nvm, fnm or
+    /// mise brings it). They go last, so what was found until now is still found where it was. False when none was new.
+    @discardableResult
+    public static func add(loginPath: String) -> Bool {
+        pathLock.lock(); defer { pathLock.unlock() }
+        var parts = path.split(separator: ":")
+        let count = parts.count
+        for folder in loginPath.split(separator: ":") where folder.hasPrefix("/") && !parts.contains(folder) { parts.append(folder) }
+        path = parts.joined(separator: ":")
+        return parts.count > count
+    }
 
     public static var environment: [String: String] {
         var env = ProcessInfo.processInfo.environment

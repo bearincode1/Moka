@@ -292,6 +292,49 @@ final class LiveIntelephenseTests: XCTestCase {
         XCTAssertTrue(syms.contains { $0.name == "Greeter" })
         await c.shutdown()
     }
+
+    /// A class an agent writes while the project is open is offered, with its import, and its parameters are known.
+    func testLiveClassWrittenOutside() async throws {
+        guard let exe = ProcessInfo.processInfo.environment["MOKA_INTELEPHENSE"] ?? Shell.which("intelephense") else { throw XCTSkip("intelephense not available") }
+        let made = NSTemporaryDirectory() + "moka-live-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: made + "/src", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: made) }
+        let dir = canonicalPath(made), file = dir + "/src/a.php"
+        let src = "<?php\n\nnamespace App;\n\n$i = new Invoi;\n"
+        try src.write(toFile: file, atomically: true, encoding: .utf8)
+        let c = LSPClient(command: LanguageServerCommand(executable: exe, arguments: ["--stdio"]), rootPath: dir, languages: [.php],
+                          initializationOptions: ["storagePath": .string(dir + "/cache"), "clearCache": false],
+                          workspaceSettings: ["intelephense": ["files": ["maxSize": 5000000]]])
+        try await c.start()
+        await c.didOpen(path: file, language: .php, text: src)
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        func offered(_ word: String) async throws -> CompletionItem? {
+            await c.didChange(path: file, text: src.replacingOccurrences(of: "Invoi", with: word))
+            return try await c.completion(path: file, position: .init(line: 4, character: 9 + word.count)).first { $0.label == "Invoice" }
+        }
+        let early = try await offered("Invoi")
+        XCTAssertNil(early)
+
+        try FileManager.default.createDirectory(atPath: dir + "/src/Billing", withIntermediateDirectories: true)
+        try "<?php\nnamespace App\\Billing;\nclass Invoice { public function total(int $tax, string $currency): int { return 1; } }\n"
+            .write(toFile: dir + "/src/Billing/Invoice.php", atomically: true, encoding: .utf8)
+        await c.didChangeWatchedFiles([.init(path: dir + "/src/Billing/Invoice.php", kind: .created)])
+        var item: CompletionItem?
+        for _ in 0..<40 where item == nil {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            _ = try await offered("Date")   // the server answers from its last list while a word only grows
+            item = try await offered("Invoi")
+        }
+        XCTAssertEqual(item?.additionalEdits.map { $0.newText.trimmingCharacters(in: .whitespacesAndNewlines) }, ["use App\\Billing\\Invoice;"])
+
+        let call = "<?php\n\nnamespace App;\n\nuse App\\Billing\\Invoice;\n\n$i = new Invoice();\n$i->total(21, );\n"
+        await c.didChange(path: file, text: call)
+        let help = try await c.signatureHelp(path: file, position: .init(line: 7, character: 14))
+        let signature = try XCTUnwrap(help?.signatures.first)
+        XCTAssertEqual(signature.activeParameter, 1)
+        XCTAssertEqual((signature.label as NSString).substring(with: signature.parameters[1]), "string $currency")
+        await c.shutdown()
+    }
 }
 
 final class CodeActionTests: XCTestCase {

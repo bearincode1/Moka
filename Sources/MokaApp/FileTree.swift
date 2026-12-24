@@ -30,10 +30,11 @@ final class FileNode: NSObject {
         guard let children else { return false }
         let names = listedNames(excluded: excluded, root: root)
         guard names.count == children.count, Set(names) == Set(children.map(\.name)) else { return true }
-        return touched.contains { p in
-            guard let node = children.first(where: { $0.path == p }) else { return false }
+        let touched = Set(touched)
+        return children.contains { node in
+            guard touched.contains(node.path) else { return false }
             var isDir: ObjCBool = false
-            FileManager.default.fileExists(atPath: p, isDirectory: &isDir)
+            FileManager.default.fileExists(atPath: node.path, isDirectory: &isDir)
             return isDir.boolValue != node.isDirectory
         }
     }
@@ -275,8 +276,10 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     /// Refreshes directories touched by file-system events, keeping expansion.
     /// Only directories that are already loaded are refreshed: an event deep inside a folder the
     /// user never expanded must not load that folder's whole chain (build output streams thousands).
-    func refresh(changedPaths: [String]) {
+    /// Nothing names what is in a folder that came `whole`, so all that is loaded of it is looked at.
+    func refresh(changedPaths: [String], whole: Set<String> = []) {
         guard let root else { return }
+        let changedPaths = changedPaths + whole.compactMap(loadedNode(path:)).flatMap(loadedPaths)
         let changed = Dictionary(grouping: changedPaths) { ($0 as NSString).deletingLastPathComponent }
             .compactMap { dir, paths -> FileNode? in
                 guard let node = loadedNode(path: dir),
@@ -294,6 +297,22 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
         // A reload drops the selection of the rows it replaces.
         let rows = IndexSet(selected.map { outline.row(forItem: $0) }.filter { $0 >= 0 })
         if rows != outline.selectedRowIndexes { outline.selectRowIndexes(rows, byExtendingSelection: false) }
+    }
+
+    /// Looks again at every folder that has been read.
+    func refreshAll() {
+        if let root { refresh(changedPaths: loadedPaths(in: root)) }
+    }
+
+    private func loadedPaths(in folder: FileNode) -> [String] {
+        var all: [String] = [], folders = [folder]
+        while let folder = folders.popLast() {
+            guard let children = folder.children else { continue }
+            all.append(folder.path + "/.")   // also one that had nothing in it
+            all += children.map(\.path)
+            folders += children.filter(\.isDirectory)
+        }
+        return all
     }
 
     /// Draws again the rows on screen that `match`; the rest take their look when they scroll in.

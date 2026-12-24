@@ -84,4 +84,31 @@ final class BackgroundWorkTests: XCTestCase {
         FileWalk.files(in: dir, excluded: []) { _ in visited += 1; return visited < 2 }
         XCTAssertEqual(visited, 2)
     }
+
+    /// "var/cache" is left out by its place in the project, wherever the walk starts.
+    func testTheWalkOfAFolderInsideTheProject() throws {
+        let dir = NSTemporaryDirectory() + "walk-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        for d in ["var/cache", "var/var/cache"] { try FileManager.default.createDirectory(atPath: dir + "/" + d, withIntermediateDirectories: true) }
+        for f in ["var/cache/c", "var/l", "var/var/cache/d"] { try "x".write(toFile: dir + "/" + f, atomically: true, encoding: .utf8) }
+        var found: Set<String> = []
+        FileWalk.files(in: dir + "/var", base: "var/", excluded: ["var/cache"]) { found.insert($0); return true }
+        XCTAssertEqual(found, ["l", "var/cache/d"])
+    }
+
+    /// Started from the Finder, an app does not have the folders a login shell adds: Node's, from nvm, fnm or mise.
+    func testFoldersOfTheLoginShell() throws {
+        let dir = NSTemporaryDirectory() + "login-\(UUID().uuidString)", tool = "moka-tool-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try "#!/bin/sh\n".write(toFile: dir + "/" + tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir + "/" + tool)
+        let before = Shell.userPath
+        XCTAssertNil(Shell.which(tool))
+        XCTAssertTrue(Shell.add(loginPath: dir + ":/usr/bin::relative"))
+        XCTAssertEqual(Shell.which(tool), dir + "/" + tool)
+        XCTAssertEqual(Shell.userPath, before + ":" + dir, "after the others, so nothing found until now changes")
+        XCTAssertEqual(Shell.environment["PATH"], Shell.userPath)
+        XCTAssertFalse(Shell.add(loginPath: dir + ":/usr/bin"))
+    }
 }

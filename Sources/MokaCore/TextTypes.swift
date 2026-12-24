@@ -43,6 +43,13 @@ public enum CompletionKind: String, Sendable {
     case method, function, constructor, field, variable, `class`, interface, module, property, keyword, snippet, constant, file, text, other
 }
 
+/// Text that goes in place of a range.
+public struct TextEdit: Hashable, Sendable {
+    public var range: TextRange
+    public var newText: String
+    public init(range: TextRange, newText: String) { self.range = range; self.newText = newText }
+}
+
 public struct CompletionItem: Hashable, Sendable {
     public var label: String
     public var detail: String?
@@ -51,11 +58,33 @@ public struct CompletionItem: Hashable, Sendable {
     /// Text range to replace, if the provider specified one.
     public var replaceRange: TextRange?
     public var sortText: String?
+    /// Edits elsewhere in the file that come with it: the import of a class.
+    public var additionalEdits: [TextEdit] = []
+    /// Set when the provider has to be asked for the rest of it (its import) once it is chosen.
+    public var resolveID: Int?
     public init(label: String, detail: String? = nil, insertText: String? = nil, kind: CompletionKind = .other,
                 replaceRange: TextRange? = nil, sortText: String? = nil) {
         self.label = label; self.detail = detail; self.insertText = insertText ?? label
         self.kind = kind; self.replaceRange = replaceRange; self.sortText = sortText
     }
+}
+
+/// The parameters of the call the caret is in.
+public struct SignatureHelp: Hashable, Sendable {
+    public struct Signature: Hashable, Sendable {
+        public var label: String
+        /// Where each parameter is in `label`.
+        public var parameters: [NSRange]
+        /// The one being written; nil past the last.
+        public var activeParameter: Int?
+        public init(label: String, parameters: [NSRange] = [], activeParameter: Int? = nil) {
+            self.label = label; self.parameters = parameters; self.activeParameter = activeParameter
+        }
+    }
+    /// One per overload; never empty.
+    public var signatures: [Signature]
+    public var active: Int
+    public init(signatures: [Signature], active: Int = 0) { self.signatures = signatures; self.active = active }
 }
 
 /// A named symbol in source (class, method, function...).

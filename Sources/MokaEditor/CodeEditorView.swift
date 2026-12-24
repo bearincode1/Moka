@@ -7,6 +7,10 @@ public protocol CodeEditorDelegate: AnyObject {
     func editorSelectionDidChange(_ editor: CodeEditorView)
     /// Ask for completions at utf16 offset. Call completion on main thread. Explicit = user pressed ctrl-space.
     func editor(_ editor: CodeEditorView, completionsAt offset: Int, explicit: Bool, completion: @escaping ([CompletionItem]) -> Void)
+    /// The rest of a suggestion just chosen (the import of a class), when it came without it (`resolveID`).
+    func editor(_ editor: CodeEditorView, resolve item: CompletionItem, completion: @escaping (CompletionItem) -> Void)
+    /// The parameters of the call at offset, or nil outside one. Call completion on main thread.
+    func editor(_ editor: CodeEditorView, signatureHelpAt offset: Int, completion: @escaping (SignatureHelp?) -> Void)
     /// cmd-click or cmd-B at offset.
     func editor(_ editor: CodeEditorView, goToDefinitionAt offset: Int)
     /// Hover (mouse rests ~600ms over text). Return markdown/plain text or nil.
@@ -16,6 +20,8 @@ public protocol CodeEditorDelegate: AnyObject {
 public extension CodeEditorDelegate {
     func editorSelectionDidChange(_ editor: CodeEditorView) {}
     func editor(_ editor: CodeEditorView, completionsAt offset: Int, explicit: Bool, completion: @escaping ([CompletionItem]) -> Void) { completion([]) }
+    func editor(_ editor: CodeEditorView, resolve item: CompletionItem, completion: @escaping (CompletionItem) -> Void) { completion(item) }
+    func editor(_ editor: CodeEditorView, signatureHelpAt offset: Int, completion: @escaping (SignatureHelp?) -> Void) { completion(nil) }
     func editor(_ editor: CodeEditorView, goToDefinitionAt offset: Int) {}
     func editor(_ editor: CodeEditorView, hoverAt offset: Int, completion: @escaping (String?) -> Void) { completion(nil) }
 }
@@ -52,8 +58,9 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     var suppressDelegate = false
     var revision = 0
     var diagItems: [DiagItem] = []
+    /// The text that has its colours, except for what was edited since and is coloured next turn.
     var freshRange = NSRange(location: 0, length: 0)
-    var cachedVisible = NSRange(location: 0, length: 0)
+    private var staleRange = NSRange(location: 0, length: 0)
     var lastDigits = 3
     var folds: [Fold] = []
     var regionCache: [FoldRegion]?
@@ -66,6 +73,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     var optionMouse = false
     lazy var completion = CompletionController(editor: self)
     lazy var hover = HoverController(editor: self)
+    lazy var signature = SignatureController(editor: self)
     private var _language: Language
     /// Strong reference so a clone keeps the shared storage alive (layout managers hold it unowned).
     private var sharedStorage: NSTextStorage?
@@ -280,6 +288,17 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         applyTheme(EditorTheme.current(for: effectiveAppearance))
     }
 
+    /// Another tab takes its place or its file closes: a text view that leaves its window is not told that it lost the focus.
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        guard window != nil, newWindow !== window else { return }
+        completion.dismiss(); signature.dismiss(); hover.hide()
+    }
+
+    private let ownUndo = UndoManager()
+
+    var isFocused: Bool { window?.firstResponder === editorTextView }
+
     // MARK: Public API
 
     public var text: String {
@@ -301,7 +320,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
             diagItems.removeAll(); gutter.setDiagnostics([]); gutter.changes = []
             editorTextView.undoManager?.removeAllActions()
             editorTextView.setSelectedRange(NSRange(location: 0, length: 0))
-            completion.dismiss()
+            completion.dismiss(); signature.dismiss()
             revision += 1
             freshRange = NSRange(location: 0, length: 0)
             updateGutterWidth(force: true)
@@ -321,7 +340,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         folds = []; regionCache = nil; extraSelections = []
         diagItems.removeAll(); gutter.setDiagnostics([]); gutter.changes = []
         editorTextView.setSelectedRange(NSRange(location: 0, length: 0))
-        completion.dismiss()
+        completion.dismiss(); signature.dismiss()
         revision += 1
         freshRange = NSRange(location: 0, length: 0)
         updateGutterWidth(force: true)
@@ -571,6 +590,9 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     public func performFindReplace() { finder(.showReplaceInterface) }
 
     public func triggerCompletion() { completion.request(explicit: true) }
+    /// An edit made by a command: it can be undone like typing.
+    public func replaceText(in range: NSRange, with text: String) { replace(range, with: text) }
+    public func showParameterInfo() { signature.request(explicit: true) }
 
     // MARK: Theme
 
@@ -667,17 +689,31 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
 
     func refreshVisibleHighlight() {
         let v = visibleExpandedRange()
-        cachedVisible = v
         if v.length == 0 { return }
-        if freshRange.length > 0 && NSIntersectionRange(freshRange, v) == v { return }
-        applyHighlight(v)
-        freshRange = v
+        if freshRange.length > 0 && NSIntersectionRange(freshRange, v) == v {
+            guard staleRange.length > 0 else { return }
+            applyHighlight(NSIntersectionRange(staleRange, v))
+            if NSUnionRange(staleRange, v) != v { freshRange = v }   // the rest of it, when it scrolls in
+        } else {
+            applyHighlight(v)
+            freshRange = v
+        }
+        staleRange = NSRange(location: 0, length: 0)
+    }
+
+    /// Where `r` is after an edit of the text in `edited`, taking in what is new when they touch.
+    private static func moved(_ r: NSRange, by edited: NSRange, _ delta: Int) -> NSRange {
+        guard r.length > 0, edited.location < NSMaxRange(r) else { return r }
+        if NSMaxRange(edited) <= r.location { return NSRange(location: r.location + delta, length: r.length) }
+        let whole = NSUnionRange(r, edited)
+        return NSRange(location: whole.location, length: whole.length + delta)
     }
 
     @objc private func clipBoundsChanged(_ n: Notification) {
         gutter?.needsDisplay = true
         refreshVisibleHighlight()
         hover.mouseMovedAway()
+        signature.scrolled()
     }
 
     private var highlightPending = false
@@ -716,18 +752,12 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         let changed = highlighter.edit(text: s, editedRange: editedRange, changeInLength: delta)
         adjustDiagnostics(editedRange, delta)
         foldsDidEdit(editedRange, delta: delta)
-        if isCloneView {
-            // A clone's layout manager may still have glyph holes, and touching temporary attributes there
-            // forces glyph generation, which is illegal while the storage is processing an edit. Recolour next turn.
-            freshRange = NSRange(location: 0, length: 0)
-            scheduleVisibleHighlight()
-        } else if changed.length <= 20000 {
-            applyHighlight(changed)
-        } else {
-            applyHighlight(NSIntersectionRange(changed, cachedVisible))
-            freshRange = NSRange(location: 0, length: 0)
-            DispatchQueue.main.async { [weak self] in self?.refreshVisibleHighlight() }
-        }
+        // Coloured next turn: the layout manager hears of the edit after this, and moves the colours of what follows then.
+        // Now it would move the new ones too, and raise where the text has no glyphs yet.
+        let edited = NSRange(location: editedRange.location, length: editedRange.length - delta)
+        freshRange = Self.moved(freshRange, by: edited, delta)
+        staleRange = staleRange.length == 0 ? changed : NSUnionRange(Self.moved(staleRange, by: edited, delta), changed)
+        scheduleVisibleHighlight()
         updateGutterWidth()
     }
 
@@ -748,11 +778,11 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
 
     // MARK: NSTextViewDelegate
 
-    /// Clones share the primary's undo manager so undo works from either view on the shared storage.
-    public func undoManager(for view: NSTextView) -> UndoManager? {
-        guard let p = primaryEditor, !detached else { return nil }
-        return p.editorTextView.undoManager
-    }
+    /// One for each file, whether it is in front or not: undo goes by where things were typed, so it has to know of every
+    /// edit. The views of a file share its text, and so this too.
+    public func undoManager(for view: NSTextView) -> UndoManager? { undoManager }
+    /// Also for what is inside the editor without being its text: the find bar, after Replace All.
+    public override var undoManager: UndoManager? { (detached ? self : primaryEditor ?? self).ownUndo }
 
     public func textViewDidChangeSelection(_ notification: Notification) {
         guard !loading else { return }
@@ -761,6 +791,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         gutter.needsDisplay = true
         editorTextView.selectionMoved()
         completion.selectionChanged()
+        signature.selectionChanged()
         if !suppressDelegate { delegate?.editorSelectionDidChange(self) }
     }
 
@@ -770,5 +801,6 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         if !applyingMulti && !extraSelections.isEmpty { clearExtraCarets() }
         if !suppressDelegate { delegate?.editorTextDidChange(self) }
         completion.textChanged()
+        signature.textChanged()
     }
 }

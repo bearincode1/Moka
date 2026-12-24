@@ -112,6 +112,25 @@ final class DiskConflictTests: XCTestCase {
         XCTAssertEqual(doc.diskConflict, "Fix rounding")
     }
 
+    /// Leaving the window or the tab saves by itself, but not over a version the user was just asked about.
+    func testSavingByItselfWaitsForTheChoice() throws {
+        let c = try controller()
+        try XCTSkipUnless(c.settings.autoSave, "auto-save is off in Settings")
+        let path = try file("waits.php", "<?php\n")
+        c.openFile(path)
+        let doc = try XCTUnwrap(c.current.document(for: path))
+        doc.editor.textView.insertText("// mine\n", replacementRange: NSRange(location: 6, length: 0))
+        try agentWrites(path, "<?php\n// theirs\n")
+        c.autoSaveAll()   // before anything told the window of the write
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "<?php\n// theirs\n")
+        XCTAssertNotNil(doc.diskConflict)
+        c.autoSave(doc)
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "<?php\n// theirs\n")
+        doc.keepMine()
+        c.autoSaveAll()
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "<?php\n// mine\n")
+    }
+
     func testReloadReplacesBuffer() throws {
         let c = try controller(sessions: [session("Fix rounding", .working)])
         let path = try file("Cart.php", "original")

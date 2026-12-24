@@ -174,7 +174,7 @@ final class IndexTests: XCTestCase {
                      "src/A.php": "<?php\nnamespace App;\nclass K4 {}\nfunction help() {}\n"]
         for (rel, text) in files { write(r, rel, text) }
         try? FileManager.default.removeItem(at: r.appendingPathComponent("src/K2.php"))
-        await idx.refresh(paths: ["src/K1.php", "src/A.php", "src/K2.php", "src/K3.php"].map { r.path + "/" + $0 })
+        await idx.refresh(FileChanges(["src/K1.php", "src/A.php", "src/K2.php", "src/K3.php"].map { r.path + "/" + $0 }))
 
         let fresh = SymbolIndex(root: r.path, cacheDirectory: c2, excludedFolders: [])
         await fresh.build(progress: nil)
@@ -192,6 +192,147 @@ final class IndexTests: XCTestCase {
         let member = await idx.lookupMember(classFQN: "App\\Renamed", member: "shared")
         XCTAssertEqual(member.count, 1)
     }
+
+    /// Moving a folder is one event for each end of the move, not one per file.
+    func testAMovedFolderTakesItsClassesAlong() async throws {
+        let r = makeTempDir("moved"), c = makeTempDir("movedcache")
+        defer { for d in [r, c] { try? FileManager.default.removeItem(at: d) } }
+        write(r, "src/Old/Deep/A.php", "<?php\nclass A {}\n")
+        write(r, "src/Older/B.php", "<?php\nclass B {}\n")
+        write(r, "Makefile", "class NotPHP {}\n")
+        let idx = makeIndexed(r, c)
+        await idx.build(progress: nil)
+        try FileManager.default.moveItem(at: r.appendingPathComponent("src/Old"), to: r.appendingPathComponent("src/New"))
+        await idx.refresh(FileChanges(["src/Old", "src/New", "Makefile"].map { r.path + "/" + $0 }, whole: [r.path + "/src/New"]))
+        let a = await idx.lookupClass("A"), b = await idx.lookupClass("B"), other = await idx.lookupClass("NotPHP")
+        XCTAssertEqual(a.map(\.location.path), [r.path + "/src/New/Deep/A.php"])
+        XCTAssertEqual(b.count, 1, "a folder whose name only starts the same stays")
+        XCTAssertEqual(other.count, 0)
+    }
+    /// Another folder in the place of one: what only the first had is gone, and what is left out stays out.
+    func testAFolderThatCameWhole() async throws {
+        let r = makeTempDir("whole"), c = makeTempDir("wholecache")
+        defer { for d in [r, c] { try? FileManager.default.removeItem(at: d) } }
+        for (f, cls) in ["var/Kept.php": "Kept", "var/Gone.php": "Gone", "variant/V.php": "V"] { write(r, f, "<?php\nclass \(cls) {}\n") }
+        let idx = SymbolIndex(root: r.path, cacheDirectory: c, excludedFolders: ["var/cache"])
+        await idx.build(progress: nil)
+        try FileManager.default.removeItem(at: r.appendingPathComponent("var/Gone.php"))
+        write(r, "var/New.php", "<?php\nclass Fresh {}\n")
+        write(r, "var/cache/dev/Proxy.php", "<?php\nclass Proxy {}\n")
+        func count(_ cls: String) async -> Int { await idx.lookupClass(cls).count }
+        await idx.refresh(FileChanges([r.path + "/var"]))
+        var got = [await count("Fresh"), await count("Gone")]
+        XCTAssertEqual(got, [0, 1], "a folder that was made or touched has an event for each file")
+        await idx.refresh(FileChanges([r.path + "/var"], whole: [r.path + "/var"]))
+        got = [await count("Fresh"), await count("Gone"), await count("Kept"), await count("V"), await count("Proxy")]
+        XCTAssertEqual(got, [1, 0, 1, 1, 0])
+    }
+
+    func testNamesThatAreGone() async throws {
+        let r = makeTempDir("case"), c = makeTempDir("casecache")
+        defer { for d in [r, c] { try? FileManager.default.removeItem(at: d) } }
+        write(r, "src/userservice.php", "<?php\nclass UserService {}\n")
+        write(r, "src/models/User.php", "<?php\nclass User {}\n")
+        let idx = makeIndexed(r, c)
+        await idx.build(progress: nil)
+        for (old, new) in [("src/userservice.php", "src/UserService.php"), ("src/models", "src/Models")] {
+            try FileManager.default.moveItem(at: r.appendingPathComponent(old), to: r.appendingPathComponent(new))
+        }
+        func path(_ s: String) -> String { r.path + "/" + s }
+        await idx.refresh(FileChanges([path("src/UserService.php"), path("src/Models")], whole: [path("src/Models")],
+                                      gone: [path("src/userservice.php"), path("src/models")]))
+        let service = await idx.lookupClass("UserService"), user = await idx.lookupClass("User")
+        XCTAssertEqual(service.map(\.location.path), [path("src/UserService.php")])
+        XCTAssertEqual(user.map(\.location.path), [path("src/Models/User.php")])
+    }
+
+    /// Folders moved while the project is being read for the first time: what was read of them has another place.
+    func testAFolderMovedDuringTheBuild() async throws {
+        let r = makeTempDir("moving"), c = makeTempDir("movingcache")
+        defer { for d in [r, c] { try? FileManager.default.removeItem(at: d) } }
+        for (f, cls) in ["src/Old/A.php": "A", "src/Old/B.php": "B", "lib/Gone.php": "Gone", "lib.new/Came.php": "Came"] { write(r, f, "<?php\nclass \(cls) {}\n") }
+        let idx = makeIndexed(r, c)
+        let read = expectation(description: "read"), goOn = DispatchSemaphore(value: 0)
+        read.assertForOverFulfill = false
+        async let built: Void = idx.build { done, total in
+            guard done == total else { return }
+            read.fulfill()
+            _ = goOn.wait(timeout: .now() + 5)
+            goOn.signal()
+        }
+        await fulfillment(of: [read], timeout: 5)
+        func path(_ s: String) -> String { r.path + "/" + s }
+        for (old, new) in [("src/Old", "src/New"), ("lib", "lib.old"), ("lib.new", "lib")] {
+            try FileManager.default.moveItem(atPath: path(old), toPath: path(new))
+        }
+        try FileManager.default.removeItem(atPath: path("lib.old"))
+        let folders = ["src/Old", "src/New", "lib", "lib.new", "lib.old"].map(path)
+        await idx.refresh(FileChanges(folders, whole: Set(folders)))
+        goOn.signal()
+        await built
+        var found: [String: [String]] = [:]
+        for cls in ["A", "B", "Gone", "Came"] { found[cls] = await idx.lookupClass(cls).map { String($0.location.path.dropFirst(r.path.count + 1)) } }
+        XCTAssertEqual(found, ["A": ["src/New/A.php"], "B": ["src/New/B.php"], "Gone": [], "Came": ["lib/Came.php"]])
+    }
+
+    /// Two builds at once: the one that started later knows better, whichever ends first.
+    func testABuildOverAnother() async throws {
+        let r = makeTempDir("twice"), c = makeTempDir("twicecache")
+        defer { for d in [r, c] { try? FileManager.default.removeItem(at: d) } }
+        write(r, "src/A.php", "<?php\nclass A {}\n")
+        write(r, "B.php", "<?php\nclass Before {}\n")
+        let idx = makeIndexed(r, c)
+        let read = expectation(description: "read"), goOn = DispatchSemaphore(value: 0)
+        read.assertForOverFulfill = false
+        async let built: Void = idx.build { done, total in
+            guard done == total else { return }
+            read.fulfill()
+            _ = goOn.wait(timeout: .now() + 5)
+            goOn.signal()
+        }
+        await fulfillment(of: [read], timeout: 5)
+        let src = r.path + "/src"
+        try FileManager.default.moveItem(atPath: src, toPath: r.path + "/away")
+        await idx.refresh(FileChanges([src], whole: [src]))
+        try FileManager.default.moveItem(atPath: r.path + "/away", toPath: src)
+        write(r, "B.php", "<?php\nclass After {}\n")
+        func count() async -> [Int] {
+            [await idx.lookupClass("A").count, await idx.lookupClass("Before").count, await idx.lookupClass("After").count]
+        }
+        await idx.build(progress: nil)
+        var got = await count()
+        XCTAssertEqual(got, [1, 0, 1])
+        goOn.signal()
+        await built
+        got = await count()
+        XCTAssertEqual(got, [1, 0, 1])
+    }
+
+    /// A file written while the project is being read for the first time.
+    func testAChangeDuringTheBuildIsKept() async throws {
+        let r = makeTempDir("during"), c = makeTempDir("duringcache")
+        defer { for d in [r, c] { try? FileManager.default.removeItem(at: d) } }
+        write(r, "A.php", "<?php\nclass Before {}\n")
+        write(r, "B.php", "<?php\nclass Removed {}\n")
+        let idx = makeIndexed(r, c)
+        let read = expectation(description: "read"), goOn = DispatchSemaphore(value: 0)
+        read.assertForOverFulfill = false
+        async let built: Void = idx.build { done, total in
+            guard done == total else { return }
+            read.fulfill()
+            _ = goOn.wait(timeout: .now() + 5)
+            goOn.signal()
+        }
+        await fulfillment(of: [read], timeout: 5)
+        write(r, "A.php", "<?php\nclass After {}\n")
+        try FileManager.default.removeItem(at: r.appendingPathComponent("B.php"))
+        await idx.refresh(FileChanges([r.path + "/A.php", r.path + "/B.php"]))
+        goOn.signal()
+        await built
+        let got = [await idx.lookupClass("Before").count, await idx.lookupClass("After").count, await idx.lookupClass("Removed").count]
+        XCTAssertEqual(got, [0, 1, 0])
+    }
+    private func makeIndexed(_ r: URL, _ c: URL) -> SymbolIndex { SymbolIndex(root: r.path, cacheDirectory: c, excludedFolders: []) }
 
     func testAnUnchangedProjectDoesNotRewriteTheCache() async throws {
         let r = makeTempDir("nosave"), c = makeTempDir("nosavecache")

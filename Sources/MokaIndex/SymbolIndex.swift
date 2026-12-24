@@ -38,6 +38,19 @@ public actor SymbolIndex {
     private var loadedModDate: Date?
     private var usedHashes: Set<String> = []
 
+    /// The files and folders told of while a build reads the project: what it read of them may be older.
+    private var touched: [String: Int] = [:]
+    private var touches = 0
+    private var builds = 0
+    /// Builds may overlap; `newest` is the last to start of those that have ended.
+    private var started = 0, newest = 0
+
+    private func touch(_ path: String) {
+        guard builds > 0 else { return }
+        touches += 1
+        touched[path] = touches
+    }
+
     public private(set) var lastBuildStats: (parsed: Int, reused: Int) = (0, 0)
 
     // derived (lazy)
@@ -127,7 +140,7 @@ public actor SymbolIndex {
                 if isExcluded(rel: rel, name: name) { en.skipDescendants() }
                 continue
             }
-            if name.hasSuffix(".php") && !name.hasSuffix(".blade.php") {
+            if Self.isSource(name) {
                 if isExcluded(rel: rel, name: name) { continue }
                 out.append(root + "/" + rel)
             }
@@ -141,9 +154,14 @@ public actor SymbolIndex {
         let total = paths.count
         let cacheSnap = cacheEntries
         let stampSnap = stamps
+        if builds == 0 { touched = [:] }
+        builds += 1
+        started += 1
+        let mine = started, start = touches
         let results = await Task.detached(priority: .utility) {
             SymbolIndex.scan(paths: paths, cache: cacheSnap, stamps: stampSnap, progress: progress)
         }.value
+        builds -= 1
         var newFiles: [String: FileEntry] = [:]
         newFiles.reserveCapacity(results.count)
         var parsed = 0, reused = 0
@@ -159,9 +177,15 @@ public actor SymbolIndex {
             if r.parsed { parsed += 1; cacheEntries[r.stamp.hash] = IndexCacheEntry(used: Date().timeIntervalSince1970, symbols: r.symbols) }
             else { reused += 1 }
         }
-        files = newFiles
-        dirty = true
-        lastBuildStats = (parsed, reused)
+        if mine > newest {
+            newest = mine
+            let later = Set(touched.filter { $0.value > start }.keys)
+            for path in newFiles.keys where FileChanges.isInside(path, later) { newFiles[path] = nil }
+            for path in later { if let file = files[path] { newFiles[path] = file } }
+            files = newFiles
+            dirty = true
+            lastBuildStats = (parsed, reused)
+        }
         progress?(total, total)
         if worthSaving { saveCache() }
     }
@@ -213,6 +237,7 @@ public actor SymbolIndex {
     // MARK: Incremental updates
 
     public func update(path: String, text: String) async {
+        touch(path)
         let data = Data(text.utf8)
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         if files[path]?.hash == hash { return }   // a save and its file event bring the same text twice
@@ -221,19 +246,49 @@ public actor SymbolIndex {
         changed.insert(path)
     }
 
-    /// Reads again files that changed on disk, and drops the ones that are gone.
-    public func refresh(paths: [String]) async {
-        for path in paths {
-            if let data = FileManager.default.contents(atPath: path) {
-                guard data.count < 5_000_000 else { continue }
-                await update(path: path, text: String(decoding: data, as: UTF8.self))
-            } else {
-                await remove(path: path)
+    private static func isSource(_ path: String) -> Bool { path.hasSuffix(".php") && !path.hasSuffix(".blade.php") }
+
+    /// Reads again files that changed on disk, and drops the ones that are gone, with what was in them when they were
+    /// folders. Lookups go on in between.
+    public func refresh(_ changes: FileChanges) async {
+        var missing = Set(changes.gone), found = Set<String>()
+        for path in changes.paths {
+            var isFolder: ObjCBool = false
+            if !FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) {
+                missing.insert(path)
+            } else if !isFolder.boolValue {
+                if Self.isSource(path) { found.insert(path) }
+            } else if changes.whole.contains(path) {
+                var inside = Set<String>()
+                let base = path.hasPrefix(root + "/") ? path.dropFirst(root.count + 1) + "/" : ""
+                FileWalk.files(in: path, base: base, excluded: Set(excluded).union([".git"])) { rel in
+                    if Self.isSource(rel) { inside.insert(path + "/" + rel) }
+                    return true
+                }
+                for file in files.keys where file.hasPrefix(path + "/") && !inside.contains(file) { drop(file) }
+                touch(path)
+                found.formUnion(inside)
             }
+        }
+        if !missing.isEmpty {
+            for file in files.keys where FileChanges.isInside(file, missing) { drop(file) }
+            missing.forEach(touch)   // may be read by the build and not be here yet
+        }
+        for path in found {
+            await read(path)
+            await Task.yield()
         }
     }
 
-    public func remove(path: String) async {
+    private func read(_ path: String) async {
+        guard let data = FileManager.default.contents(atPath: path), data.count < 5_000_000 else { return }
+        await update(path: path, text: String(decoding: data, as: UTF8.self))
+    }
+
+    public func remove(path: String) async { drop(path) }
+
+    private func drop(_ path: String) {
+        touch(path)
         if files.removeValue(forKey: path) != nil { changed.insert(path) }
     }
 

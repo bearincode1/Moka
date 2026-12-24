@@ -7,7 +7,7 @@ import MokaCore
 @MainActor
 final class EditorTabsRoastTests: XCTestCase {
     private func area(active: Int = 1, dirty: Int? = 2) -> (EditorArea, [Document]) {
-        let docs = ["Package.swift", "EditorArea.swift", "README.md"].map { Document(path: "/tmp/\($0)", text: "x", settings: AppSettings()) }
+        let docs = ["Package.swift", "EditorArea.swift", "README.md"].map { Document(path: "/tmp/\($0)", text: "x", date: nil, settings: AppSettings()) }
         let a = EditorArea(frame: NSRect(x: 0, y: 0, width: 720, height: 240))
         a.show(documents: docs, active: active)
         a.layoutSubtreeIfNeeded()

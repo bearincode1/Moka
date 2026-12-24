@@ -239,6 +239,13 @@ final class EditorArea: ThemedView {
     /// "Changed on disk by …" above the active editor.
     let conflictBar = DiskConflictBar()
     private var conflictHeight: NSLayoutConstraint!
+    /// "… need …, which is not installed" above the active editor.
+    let serverBar = MissingServerBar()
+    private var serverHeight: NSLayoutConstraint!
+    var showsServerBar: Bool {
+        get { !serverBar.isHidden }
+        set { serverBar.isHidden = !newValue; serverHeight.constant = newValue ? EditorNoticeBar.height : 0 }
+    }
     private var roastObserver: RoastAppearanceObserver?
     /// The folder paths are shown relative to (the worktree); nil shows them from the home folder.
     var pathRoot: String? { didSet { if pathRoot != oldValue { setPath(shownPath) } } }
@@ -312,11 +319,19 @@ final class EditorArea: ThemedView {
         conflictBar.isHidden = true
         container.addSubview(conflictBar)
         conflictHeight = conflictBar.heightAnchor.constraint(equalToConstant: 0)
+        serverBar.translatesAutoresizingMaskIntoConstraints = false
+        serverBar.isHidden = true
+        container.addSubview(serverBar)
+        serverHeight = serverBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             conflictBar.topAnchor.constraint(equalTo: container.topAnchor),
             conflictBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             conflictBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             conflictHeight,
+            serverBar.topAnchor.constraint(equalTo: conflictBar.bottomAnchor),
+            serverBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            serverBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            serverHeight,
         ])
 
         stripHeight = tabScroll.heightAnchor.constraint(equalToConstant: UI.Control.regular)
@@ -421,7 +436,7 @@ final class EditorArea: ThemedView {
                 next.translatesAutoresizingMaskIntoConstraints = false
                 container.addSubview(next)
                 NSLayoutConstraint.activate([
-                    next.topAnchor.constraint(equalTo: conflictBar.bottomAnchor),
+                    next.topAnchor.constraint(equalTo: serverBar.bottomAnchor),
                     next.leadingAnchor.constraint(equalTo: container.leadingAnchor),
                     next.trailingAnchor.constraint(equalTo: container.trailingAnchor),
                     next.bottomAnchor.constraint(equalTo: container.bottomAnchor),
@@ -514,6 +529,9 @@ final class ClosureMenuItem: NSMenuItem {
 }
 
 extension EditorArea {
+    /// Something is over the document, and over the notices above it.
+    var isCovered: Bool { overlay != nil && overlay?.superview === container }
+
     /// Shows `view` over the document area while keeping the tab strip usable; pass nil to remove it.
     func setOverlay(_ view: NSView?) {
         if let view, view === overlay, view.superview === container { return }

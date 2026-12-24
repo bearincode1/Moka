@@ -149,6 +149,16 @@ final class ClientTests: XCTestCase {
         XCTAssertNil(missing)
     }
 
+    /// The shell of Moka's terminal is the one whose tools the user installs.
+    func testReadsTheEnvironmentOfTheShellGiven() async throws {
+        let shell = FileManager.default.temporaryDirectory.appendingPathComponent("moka-shell-\(UUID())").path
+        defer { try? FileManager.default.removeItem(atPath: shell) }
+        try "#!/bin/sh\necho hello\nPATH=\"$PATH:/from/its/profile\" exec /bin/sh -c \"$2\"\n".write(toFile: shell, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell)
+        let env = await LoginEnvironment.capture(shell: shell)
+        XCTAssertTrue(env["PATH"]?.hasSuffix(":/from/its/profile") == true, env["PATH"] ?? "")
+    }
+
     func testLoginEnvironmentHasPath() async {
         let env = await LoginEnvironment.current()
         XCTAssertNotNil(env["PATH"])

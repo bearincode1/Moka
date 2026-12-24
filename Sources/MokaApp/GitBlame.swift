@@ -154,7 +154,7 @@ extension ProjectWindowController {
     private static let blameAge = RelativeDateTimeFormatter()   // the caret moves often
 
     func updateBlame() {
-        guard blameEnabled, settings.inlineBlame, let d = current.activeDocument, !blameStale.contains(d.path),
+        guard blameEnabled, settings.inlineBlame, let d = current?.activeDocument, !blameStale.contains(d.path),
               let b = blameCache[d.path]?[d.editor.cursorPosition.line] else {
             statusBar.blame.stringValue = ""
             statusBar.blame.toolTip = nil

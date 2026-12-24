@@ -49,10 +49,16 @@ public enum LoginEnvironment {
 
     private static let marker = "__MOKA_ENV__"
 
-    static func capture() async -> [String: String] {
+    /// Lets `Shell` find the tools that are only on the PATH of `shell`, the one Moka's terminal opens. True when there are
+    /// folders it did not have.
+    public static func learnPath(of shell: String) async -> Bool {
+        Shell.add(loginPath: await capture(shell: shell)["PATH"] ?? "")
+    }
+
+    static func capture(shell: String? = nil) async -> [String: String] {
         let fallback = Shell.environment
-        let shell = ProcessInfo.processInfo.environment["SHELL"].flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
-            ?? "/bin/zsh"
+        let shell = [shell, ProcessInfo.processInfo.environment["SHELL"]].compactMap { $0 }
+            .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/bin/zsh"
         // Interactive login shell, like the Terminal's; output before the marker (motd, prompts) is ignored.
         guard let r = try? await ProcessRunner.launch(shell, ["-ilc", "printf '\(marker)\\0'; /usr/bin/env -0"],
                                                       environment: fallback, timeout: 5),
