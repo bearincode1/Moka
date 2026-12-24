@@ -13,11 +13,17 @@ public protocol CodeEditorDelegate: AnyObject {
     func editor(_ editor: CodeEditorView, signatureHelpAt offset: Int, completion: @escaping (SignatureHelp?) -> Void)
     /// cmd-click or cmd-B at offset.
     func editor(_ editor: CodeEditorView, goToDefinitionAt offset: Int)
+    /// The caret is about to leave for another part of the file (a search, `gg`), from where one may want to come back.
+    func editorWillJump(_ editor: CodeEditorView)
+    /// `vimStatus` is another.
+    func editorVimStatusChanged(_ editor: CodeEditorView)
     /// Hover (mouse rests ~600ms over text). Return markdown/plain text or nil.
     func editor(_ editor: CodeEditorView, hoverAt offset: Int, completion: @escaping (String?) -> Void)
 }
 
 public extension CodeEditorDelegate {
+    func editorWillJump(_ editor: CodeEditorView) {}
+    func editorVimStatusChanged(_ editor: CodeEditorView) {}
     func editorSelectionDidChange(_ editor: CodeEditorView) {}
     func editor(_ editor: CodeEditorView, completionsAt offset: Int, explicit: Bool, completion: @escaping ([CompletionItem]) -> Void) { completion([]) }
     func editor(_ editor: CodeEditorView, resolve item: CompletionItem, completion: @escaping (CompletionItem) -> Void) { completion(item) }
@@ -71,6 +77,11 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
     var internalSelection = false
     var applyingMulti = false
     var optionMouse = false
+    /// Vim's keys, when the user wants them.
+    private(set) var vim: VimController?
+    var vimLine: VimLine?
+    /// Moka selects to show a place: nothing the user chose.
+    private var isRevealing = false
     lazy var completion = CompletionController(editor: self)
     lazy var hover = HoverController(editor: self)
     lazy var signature = SignatureController(editor: self)
@@ -365,6 +376,11 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
 
     public func apply(settings: AppSettings) {
         self.settings = settings
+        if settings.vimKeys != (vim != nil) {
+            vim = settings.vimKeys ? VimController(self) : nil
+            if vim == nil { vimLine?.isHidden = true; editorTextView.insertionPointColor = theme.foreground; editorTextView.needsDisplay = true }
+            delegate?.editorVimStatusChanged(self)
+        }
         var f: NSFont? = NSFont(name: settings.fontName, size: CGFloat(settings.fontSize))
         if f == nil { f = NSFont(name: "SFMono-Regular", size: CGFloat(settings.fontSize)) }
         let newFont = f ?? UI.Font.monoUI(CGFloat(settings.fontSize))
@@ -478,6 +494,8 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         let s = lineTable.offset(line: range.start.line, character: range.start.character)
         let e = lineTable.offset(line: range.end.line, character: range.end.character)
         let r = NSRange(location: s, length: max(0, e - s))
+        isRevealing = true
+        defer { isRevealing = false }
         if select { editorTextView.setSelectedRange(r) }
         centerOn(s)
         if select { editorTextView.scrollRangeToVisible(r) }
@@ -635,7 +653,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         theme = t
         let tv = editorTextView
         applyBackground()
-        tv.insertionPointColor = t.foreground
+        tv.insertionPointColor = vim.map { $0.mode != .insert } == true ? .clear : t.foreground
         tv.selectedTextAttributes = [.backgroundColor: t.selection]
         scrollView.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
         // The views of a file share its text. The first one may be behind another tab, where no change of theme reaches it.
@@ -758,6 +776,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         guard editedMask.contains(.editedCharacters), !loading else { return }
         let s = textStorage.mutableString
         lineTable.update(s, edited: editedRange, delta: delta)
+        vim?.edited(editedRange, delta)
         let changed = highlighter.edit(text: s, editedRange: editedRange, changeInLength: delta)
         adjustDiagnostics(editedRange, delta)
         foldsDidEdit(editedRange, delta: delta)
@@ -797,6 +816,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         guard !loading else { return }
         if !internalSelection && !optionMouse && !applyingMulti && !extraSelections.isEmpty { clearExtraCarets() }
         foldsSelectionChanged()
+        if let vim { vim.selectionChanged(chosen: isFocused && !isRevealing && undoManager?.isUndoing != true && undoManager?.isRedoing != true) }
         gutter.needsDisplay = true
         editorTextView.selectionMoved()
         completion.selectionChanged()
@@ -809,6 +829,7 @@ public final class CodeEditorView: NSView, NSTextStorageDelegate, NSTextViewDele
         revision += 1
         if !applyingMulti && !extraSelections.isEmpty { clearExtraCarets() }
         if !suppressDelegate { delegate?.editorTextDidChange(self) }
+        if let vim, vim.mode != .insert { return }   // a command, not typing
         completion.textChanged()
         signature.textChanged()
     }

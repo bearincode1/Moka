@@ -25,7 +25,7 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
     private let search = ChromeSearchField()
     private let caseBox = FolioIconButton(toggle: "Aa", tip: "Match Case", target: nil, action: nil)
     private let regexBox = FolioIconButton(toggle: ".*", tip: "Regular Expression", target: nil, action: nil)
-    private let replaceToggle = FolioIconButton(symbol: "arrow.2.squarepath", tip: "Replace (⇧⌘R)", target: nil, action: nil)
+    private let replaceToggle = FolioIconButton(symbol: "arrow.2.squarepath", tip: "Replace (\(MainMenu.shortcut(#selector(ProjectActions.replaceInProject(_:))) ?? "⇧⌘R"))", target: nil, action: nil)
     private let replacement = FieldTextBox(placeholder: "Replace with", height: ChromeSearchField.height, leadingSymbol: "arrow.turn.down.right")
     private lazy var replaceButton = FlatButton(title: "Replace", style: .primary, size: .small, target: self, action: #selector(replaceTicked))
     private lazy var undoButton = FlatButton(title: "Undo", style: .secondary, size: .small, target: self, action: #selector(undoReplace))

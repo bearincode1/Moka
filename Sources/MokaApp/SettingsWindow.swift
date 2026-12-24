@@ -267,7 +267,14 @@ struct SettingsView: View {
                 SettingsRow("Tab width", controlWidth: 140) {
                     FieldStepper(value: $model.settings.tabWidth, range: 1...8, label: "Tab width")
                 }
-                SettingsSwitch("Indent with spaces", isOn: $model.settings.insertSpaces)
+                SettingsSwitch("Indent with spaces", caption: "A project's .editorconfig goes over both.", isOn: $model.settings.insertSpaces)
+            }
+            SettingsSection("Keyboard") {
+                SettingsRow("Shortcuts", controlWidth: 200) {
+                    SettingsChoice(options: Keymap.allCases.map { ($0, $0.title) }, selection: $model.settings.keymap, label: "Shortcuts")
+                }
+                SettingsSwitch("Vim keys in the editor", caption: "Normal, insert and visual modes, with :w, :q and :s. ⌘ shortcuts stay as they are.",
+                               isOn: $model.settings.vimKeys)
             }
             SettingsSection("Editing") {
                 SettingsSwitch("Save files automatically", caption: "When switching tabs, windows or apps.", isOn: $model.settings.autoSave)

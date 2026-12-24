@@ -50,7 +50,17 @@ extension StatusBar.Tool {
         }
     }
 
-    var shortcutHint: String {
+    /// Its shortcut, by the keymap in use.
+    @MainActor var shortcutHint: String {
+        let command: Selector? = switch self {
+        case .project: #selector(ProjectActions.toggleSidebar(_:))
+        case .git: #selector(ProjectActions.showGitTool(_:))
+        case .terminal: #selector(ProjectActions.toggleTerminal(_:))
+        case .problems: #selector(ProjectActions.showProblemsTool(_:))
+        case .debug: #selector(ProjectActions.showDebugTool(_:))
+        default: nil
+        }
+        if let command, let keys = MainMenu.shortcut(command) { return keys }
         switch self {
         case .project: return "⌘1"
         case .git: return "⌘0"
@@ -62,7 +72,7 @@ extension StatusBar.Tool {
         case .debug: return "⌘5"
         case .database: return "⌘8"
         case .agents: return "⌘9"
-        case .taskManager: return "⌃⌥T"
+        case .taskManager: return "⌃⌥M"
         case .workflows: return "⌃⌥W"
         case .containers: return "⌃⌥K"
         }
@@ -99,9 +109,13 @@ final class StripeButton: NSButton {
         themeObserver = NotificationCenter.default.addObserver(forName: ThemeRegistry.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshImage() }
         }
+        settingsObserver = NotificationCenter.default.addObserver(forName: .mokaSettingsChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { self.toolTip = "\(self.tool.rawValue)  \(self.tool.shortcutHint)" } }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
-    deinit { if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) } }
+    deinit { for o in [themeObserver, settingsObserver] { if let o { NotificationCenter.default.removeObserver(o) } } }
+    private var settingsObserver: NSObjectProtocol?
 
     /// SF Symbol fallbacks carry alignment insets that would grow the frame past the 35 pt square.
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }

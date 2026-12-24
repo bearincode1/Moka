@@ -1,7 +1,7 @@
 import AppKit
 import MokaCore
 
-/// PHPStan / Psalm integration: runs the project's own analyser on save and maps findings to diagnostics.
+/// PHPStan / Psalm integration: runs the project's own analyser on save and maps findings to diagnostics. For JavaScript, see `ESLint`.
 enum StaticAnalysis {
     enum Tool: String { case phpstan = "PHPStan", psalm = "Psalm" }
 
@@ -76,18 +76,22 @@ enum StaticAnalysis {
 
 extension ProjectWindowController {
     func runStaticAnalysis(_ doc: Document) {
-        guard doc.language == .php, settings.isEnabled(.staticAnalysis), !projectSettings.disabledPlugins.contains(.staticAnalysis),
-              let (tool, exe) = StaticAnalysis.detect(root: current.path) else { return }
+        guard staticAnalysisEnabled else { return }
         let root = current.path
         let path = doc.path
+        let run: (exe: String, args: [String], cwd: String, parse: (String) -> [Diagnostic])
+        if doc.language == .php, let (tool, exe) = StaticAnalysis.detect(root: root) {
+            run = (exe, StaticAnalysis.arguments(tool, file: path, root: root), root, {
+                tool == .phpstan ? StaticAnalysis.parsePHPStan($0, file: path, text: doc.text) : StaticAnalysis.parsePsalm($0, text: doc.text)
+            })
+        } else if let eslint = ESLint.find(for: path, root: root) {
+            run = (eslint.executable, ["--format", "json", path], eslint.folder, ESLint.parse)
+        } else { return }
         analysisTasks[path]?.cancel()
         analysisTasks[path] = Task { [weak self] in
-            let r = try? await Shell.run(exe, StaticAnalysis.arguments(tool, file: path, root: root), cwd: root, stopsOnCancel: true)
+            let r = try? await Shell.run(run.exe, run.args, cwd: run.cwd, stopsOnCancel: true)
             guard !Task.isCancelled, let r, let self else { return }
-            let text = doc.text
-            doc.analysisDiagnostics = tool == .phpstan
-                ? StaticAnalysis.parsePHPStan(r.stdout, file: path, text: text)
-                : StaticAnalysis.parsePsalm(r.stdout, text: text)
+            doc.analysisDiagnostics = run.parse(r.stdout)
             doc.mergeDiagnostics()
             if doc === self.current.activeDocument { self.updateStatusBar() }
             if self.activeTool == .problems { self.refreshProblemsPanel() }

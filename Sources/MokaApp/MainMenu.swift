@@ -76,6 +76,7 @@ import MokaCore
     func splitDown(_ sender: Any?)
     func showContextActions(_ sender: Any?)
     func optimizeImports(_ sender: Any?)
+    func fixESLintProblems(_ sender: Any?)
     func openInOtherSplit(_ sender: Any?)
     func openInSplitDown(_ sender: Any?)
     func foldAtCaret(_ sender: Any?)
@@ -109,8 +110,8 @@ import MokaCore
     func decreaseFontSize(_ sender: Any?)
 }
 
-enum MainMenu {
-    static func build() -> NSMenu {
+@MainActor enum MainMenu {
+    static func build(keymap: Keymap? = nil) -> NSMenu {
         let main = NSMenu()
 
         // App
@@ -193,6 +194,7 @@ enum MainMenu {
         code.addItem(item("Reformat Code", #selector(ProjectActions.reformatCode(_:)), "l", [.command, .option]))
         code.addItem(item("Parameter Info", #selector(ProjectActions.showParameterInfo(_:)), "p"))
         code.addItem(item("Show Context Actions", #selector(ProjectActions.showContextActions(_:)), "\r", [.option]))
+        code.addItem(item("Fix ESLint Problems", #selector(ProjectActions.fixESLintProblems(_:)), ""))
         code.addItem(item("Optimize Imports", #selector(ProjectActions.optimizeImports(_:)), "o", [.control, .option]))
         code.addItem(.separator())
         code.addItem(item("Toggle Fold", #selector(ProjectActions.foldAtCaret(_:)), "-"))
@@ -249,7 +251,7 @@ enum MainMenu {
         git.addItem(item("Create Pull / Merge Request…", #selector(ProjectActions.createPullRequest(_:)), ""))
         git.addItem(.separator())
         git.addItem(item("Show File History", #selector(ProjectActions.showFileHistory(_:)), "h", [.control, .option]))
-        git.addItem(item("Local History…", #selector(ProjectActions.showLocalHistory(_:)), "h", [.command, .option]))
+        git.addItem(item("Local History…", #selector(ProjectActions.showLocalHistory(_:)), "h", [.command, .control]))
         add(main, "Git", git)
 
         // View
@@ -265,7 +267,7 @@ enum MainMenu {
         view.addItem(item("Containers", #selector(ProjectActions.showContainersTool(_:)), "k", [.control, .option]))
         view.addItem(item("Agents", #selector(ProjectActions.showAgentsTool(_:)), "9"))
         view.addItem(item("Agent Session Details", #selector(ProjectActions.toggleSessionDetails(_:)), "i", [.command, .option]))
-        view.addItem(item("Task Manager", #selector(ProjectActions.showTaskManagerTool(_:)), "t", [.control, .option]))
+        view.addItem(item("Task Manager", #selector(ProjectActions.showTaskManagerTool(_:)), "m", [.control, .option]))
         view.addItem(item("Recipes", #selector(ProjectActions.showWorkflowsTool(_:)), "w", [.control, .option]))
         view.addItem(item("Problems", #selector(ProjectActions.showProblemsTool(_:)), "6"))
         view.addItem(item("Debug", #selector(ProjectActions.showDebugTool(_:)), "5"))
@@ -295,8 +297,9 @@ enum MainMenu {
         window.addItem(.separator())
         window.addItem(item("Database Explorer", #selector(AppDelegate.openDatabaseExplorer(_:)), "d", [.command, .option]))
         add(main, "Window", window)
-        NSApp.windowsMenu = window
+        NSApp?.windowsMenu = window
 
+        apply(keymap ?? AppEnvironment.shared.settings.keymap, to: main)
         return main
     }
 

@@ -186,6 +186,7 @@ extension ProjectWindowController {
         case .javascript, .typescript, .css, .html, .json, .yaml, .markdown:
             if fm.fileExists(atPath: root + "/node_modules/.bin/prettier") { tool = (root + "/node_modules/.bin/prettier", ["--write"]) }
             else if Shell.which("prettier") != nil { tool = ("prettier", ["--write"]) }
+            else if ESLint.find(for: doc.path, root: root) != nil { fixESLintProblems(sender); return }
             else { tool = nil }
         case .python:
             if Shell.which("ruff") != nil { tool = ("ruff", ["format"]) }
@@ -196,7 +197,7 @@ extension ProjectWindowController {
         guard let (exe, args) = tool else {
             let a = NSAlert()
             a.messageText = "No formatter found for \(doc.language.displayName)"
-            a.informativeText = "Moka uses the project's own formatter: Laravel Pint or PHP-CS-Fixer for PHP, Prettier for JS/CSS/HTML, Ruff or Black for Python."
+            a.informativeText = "Moka uses the project's own formatter: Laravel Pint or PHP-CS-Fixer for PHP, Prettier or ESLint for JS, Prettier for CSS/HTML, Ruff or Black for Python."
             a.runInStyle()
             return
         }
@@ -300,8 +301,11 @@ extension ProjectWindowController {
         let range = TextRange(start: text.position(ofUTF16Offset: sel.location), end: text.position(ofUTF16Offset: NSMaxRange(sel)))
         let line = range.start.line
         let diags = doc.diagnostics.filter { $0.range.start.line <= line && $0.range.end.line >= line }
+        let fixes = !diags.contains { $0.source == "eslint" } ? [] : [
+            PaletteItem(title: "Fix ESLint Problems in This File", subtitle: "eslint --fix", icon: "wrench.and.screwdriver") { [weak self] in self?.fixESLintProblems(nil) }]
         Task { [self] in
             guard let client = await ctx.lsp.client(for: doc.language) else {
+                if !fixes.isEmpty { palette.showList(over: window, title: "Context Actions", items: fixes); return }
                 statusBar.progress.stringValue = "Context actions need a language server (Settings › Plugins)"
                 NSSound.beep(); return
             }
@@ -311,11 +315,11 @@ extension ProjectWindowController {
             }
             let actions = ((try? await client.codeActions(path: doc.path, range: range, diagnostics: diags)) ?? [])
                 .sorted { ($0.isPreferred ? 0 : 1, $0.kind ?? "~") < ($1.isPreferred ? 0 : 1, $1.kind ?? "~") }
-            guard !actions.isEmpty else {
+            guard !actions.isEmpty || !fixes.isEmpty else {
                 statusBar.progress.stringValue = "No context actions here"
                 return
             }
-            palette.showList(over: window, title: "Context Actions", items: actions.map { a in
+            palette.showList(over: window, title: "Context Actions", items: fixes + actions.map { a in
                 let icon = (a.kind ?? "").hasPrefix("quickfix") ? "wrench.and.screwdriver" : ((a.kind ?? "").hasPrefix("refactor") ? "arrow.triangle.2.circlepath" : "lightbulb")
                 return PaletteItem(title: a.title, subtitle: a.kind ?? "action", icon: icon) { [weak self] in
                     Task { await self?.perform(a, client: client, ctx: ctx) }

@@ -61,13 +61,21 @@ final class Document {
         self.path = path
         let lang = Language.detect(path: path)
         self.language = (text as NSString).length > 8_000_000 ? .plain : lang
-        self.editor = CodeEditorView(language: self.language, settings: settings)
+        self.settings = EditorConfig.rules(forFile: path).applied(to: settings)
+        self.editor = CodeEditorView(language: self.language, settings: self.settings)
         self.editor.text = text
         self.diskModificationDate = date
         self.diskHash = text.hashValue
     }
 
     var text: String { editor.text }
+
+    /// Moka's, with what the project's `.editorconfig` says for this file over them.
+    private(set) var settings: AppSettings
+    func apply(settings new: AppSettings) {
+        settings = EditorConfig.rules(forFile: path).applied(to: new)
+        allEditors.forEach { $0.apply(settings: settings) }
+    }
 
     /// While the text changes without the user being in it: the caret that moves with it does not bring the file to the front.
     private(set) var isCatchingUp = false
@@ -89,6 +97,11 @@ final class Document {
     }
 
     func save() throws {
+        let caret = editor.selectedRange.location, tidy = EditorConfig.rules(forFile: path).saved(editor.text, caret: caret)
+        if tidy.text != editor.text {
+            change(to: tidy.text)
+            editor.selectedRange = NSRange(location: tidy.caret, length: 0)
+        }
         let text = editor.text
         try text.write(toFile: path, atomically: true, encoding: .utf8)
         diskModificationDate = Document.modificationDate(path)

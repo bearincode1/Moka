@@ -45,6 +45,7 @@ final class StatusBar: ThemedView {
     let encoding = NSTextField(labelWithString: "UTF-8")
     let language = StatusLabel(labelWithString: "")
     let indent = StatusLabel(labelWithString: "")
+    let vim = StatusLabel(labelWithString: "")
     private let spinner = MokaLoadingView()
 
     override init(frame: NSRect) {
@@ -77,14 +78,14 @@ final class StatusBar: ThemedView {
         breadcrumb.isHidden = true   // the editor's path bar shows the file's path; kept for automation
         breadcrumb.lineBreakMode = .byTruncatingHead
         breadcrumb.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for l in [progress, blame, problems, position, lineSeparator, encoding, language, indent] {
+        for l in [progress, blame, problems, position, lineSeparator, encoding, language, indent, vim] {
             l.font = UI.Font.ui(12)
             l.textColor = UI.secondaryText
         }
         blame.lineBreakMode = .byTruncatingTail
         blame.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         progress.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for v in [spinner, progress, blame, server, problems, position, lineSeparator, encoding, indent, language] as [NSView] {
+        for v in [spinner, progress, vim, blame, server, problems, position, lineSeparator, encoding, indent, language] as [NSView] {
             infoStack.addArrangedSubview(v)
         }
         for v in [leftStack, infoStack] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }

@@ -95,6 +95,7 @@ extension ProjectWindowController {
             if doc.language == .php, let index = ctx.index { await index.update(path: doc.path, text: text) }
         }
         ctx.navigator?.refresh(changed: [doc.path])
+        if doc.name == EditorConfig.fileName { editorConfigChanged() }
         refreshLineChanges(doc)
         scheduleLint(doc, delay: 0)
         runStaticAnalysis(doc)
@@ -212,6 +213,15 @@ extension ProjectWindowController: @MainActor CodeEditorDelegate {
         doc.markdownView?.refresh()
         scheduleIdleSave(doc)
         conflictTextChanged(doc)
+    }
+
+    func editorWillJump(_ editor: CodeEditorView) { if editor === focusedEditor { pushHistory() } }
+
+    func editorVimStatusChanged(_ editor: CodeEditorView) { if editor === focusedEditor { updateVimStatus() } }
+
+    func updateVimStatus() {
+        statusBar.vim.stringValue = focusedEditor?.vimStatus ?? ""
+        statusBar.vim.isHidden = statusBar.vim.stringValue.isEmpty
     }
 
     func editorSelectionDidChange(_ editor: CodeEditorView) {

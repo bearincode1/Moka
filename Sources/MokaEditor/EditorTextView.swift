@@ -27,7 +27,11 @@ final class EditorTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        // First for Vim when it ends an insert: one Escape closes the suggestions too.
+        if let vim = owner?.vim, vim.mode != .insert || event.keyCode == 53, vim.take(event) { return }
         if let o = owner, o.completion.handleKey(event) || o.signature.handleKey(event) { return }
+        // ⇧⌥F and ⇧⌥O are commands there, and characters to the system.
+        if owner?.settings.keymap == .vscode, modifiers(event) == [.option, .shift], NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return }
         super.keyDown(with: event)
     }
 
@@ -35,6 +39,9 @@ final class EditorTextView: NSTextView {
         guard let o = owner, window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
         let m = modifiers(event)
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if m == .control && event.keyCode == 49 { o.triggerCompletion(); return true }
+        if m == .control, let vim = o.vim, vim.take(event) { return true }
+        if o.settings.keymap == .vscode { return o.performVSCodeKey(m, chars, event.keyCode) || super.performKeyEquivalent(with: event) }
         if m == .command || m == [.command, .shift] {
             let shift = m.contains(.shift)
             if chars == "-" || chars == "_" { if shift { o.foldAll() } else { o.foldAtCaret() }; return true }
@@ -60,8 +67,6 @@ final class EditorTextView: NSTextView {
         } else if m == [.option, .shift] {
             if event.keyCode == 126 { o.moveLine(up: true); return true }
             if event.keyCode == 125 { o.moveLine(up: false); return true }
-        } else if m == .control && event.keyCode == 49 {
-            o.triggerCompletion(); return true
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -138,7 +143,13 @@ final class EditorTextView: NSTextView {
         owner?.completion.dismiss()
         owner?.signature.dismiss()
         owner?.hover.hide()
+        if owner?.vim != nil { needsDisplay = true }
         return super.resignFirstResponder()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        if owner?.vim != nil { needsDisplay = true }
+        return super.becomeFirstResponder()
     }
 
     override func didChangeText() {
@@ -226,6 +237,7 @@ final class EditorTextView: NSTextView {
         owner?.drawDiagnostics(in: dirtyRect)
         owner?.drawFoldPlaceholders(in: dirtyRect)
         owner?.drawExtraCarets(in: dirtyRect)
+        owner?.vim?.drawCaret(in: dirtyRect)
     }
 
     // MARK: Mouse

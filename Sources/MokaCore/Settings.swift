@@ -10,7 +10,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case frameworkNavigation    // Laravel / Symfony awareness (routes, config, services, templates)
     case diagnostics            // Errors/warnings while typing
     case gitIntegration         // Branch status, worktrees, gutter changes
-    case staticAnalysis         // PHPStan / Psalm on save (uses the project's own vendor/bin tools)
+    case staticAnalysis         // PHPStan / Psalm / ESLint on save (the project's own tools)
     case agents                 // Parallel AI agent sessions (ACP), each in its own worktree
     case codeReview             // Review tab for GitHub/GitLab requests, with an optional AI review
     case taskManager            // Local and Jira task boards
@@ -31,7 +31,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .frameworkNavigation: return "Laravel & Symfony Navigation"
         case .diagnostics: return "Live Diagnostics"
         case .gitIntegration: return "Git & Worktrees"
-        case .staticAnalysis: return "PHPStan / Psalm Inspections"
+        case .staticAnalysis: return "PHPStan, Psalm & ESLint Inspections"
         case .agents: return "AI Agent Sessions"
         case .codeReview: return "Code Review"
         case .taskManager: return "Task Manager"
@@ -52,7 +52,7 @@ public enum PluginID: String, Codable, CaseIterable, Sendable, Identifiable {
         case .frameworkNavigation: return "Jump from route(), config(), view(), services and Twig/Blade templates to their source."
         case .diagnostics: return "Show errors and warnings from language servers and `php -l` as you type."
         case .gitIntegration: return "Branch indicator, worktree switcher, changed-line markers."
-        case .staticAnalysis: return "Runs the project's PHPStan or Psalm on the saved file and shows findings inline (respects phpstan.neon / psalm.xml)."
+        case .staticAnalysis: return "Runs the project's own PHPStan, Psalm or ESLint on the saved file, with its configuration, and shows findings inline."
         case .agents: return "Run Claude Code, Codex, Copilot and other agents in parallel sessions, each in its own worktree."
         case .codeReview: return "Review GitHub pull requests and GitLab merge requests in a tool window, with an AI review that scores the change and drafts inline comments."
         case .taskManager: return "Track local tasks and start agent sessions directly from a task."
@@ -115,6 +115,12 @@ public struct LanguageServerCommand: Codable, Hashable, Sendable {
     public static let sourcekit = LanguageServerCommand(executable: "sourcekit-lsp", arguments: [])
 }
 
+/// Whose shortcuts Moka has.
+public enum Keymap: String, Codable, CaseIterable, Sendable {
+    case phpstorm, vscode
+    public var title: String { self == .phpstorm ? "PhpStorm" : "VS Code" }
+}
+
 /// Global, per-user settings. Stored in ~/Library/Application Support/Moka/settings.json.
 public struct AppSettings: Codable, Equatable, Sendable {
     /// The code editor's font (PostScript name) and size; also the terminal, diffs and result grids.
@@ -126,6 +132,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var interfaceFontSize: Double = 11
     public var tabWidth: Int = 4
     public var insertSpaces: Bool = true
+    public var keymap: Keymap = .phpstorm
+    /// Vim's modes and keys in the code editors.
+    public var vimKeys: Bool = false
     public var theme: String = "system"   // system | light | dark
     /// Theme ids used in light and dark appearance (see ThemeRegistry).
     public var lightThemeID: String = BuiltInThemes.lightRoastID
@@ -220,6 +229,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         interfaceFontSize = (try? c.decode(Double.self, forKey: .interfaceFontSize)) ?? d.interfaceFontSize
         tabWidth = (try? c.decode(Int.self, forKey: .tabWidth)) ?? d.tabWidth
         insertSpaces = (try? c.decode(Bool.self, forKey: .insertSpaces)) ?? d.insertSpaces
+        keymap = (try? c.decode(Keymap.self, forKey: .keymap)) ?? d.keymap
+        vimKeys = (try? c.decode(Bool.self, forKey: .vimKeys)) ?? d.vimKeys
         theme = (try? c.decode(String.self, forKey: .theme)) ?? d.theme
         lightThemeID = (try? c.decode(String.self, forKey: .lightThemeID)) ?? d.lightThemeID
         darkThemeID = (try? c.decode(String.self, forKey: .darkThemeID)) ?? d.darkThemeID

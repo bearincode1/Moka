@@ -45,7 +45,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let consolePalette = PaletteController()
         DatabaseWindowController.searchHandler = { ConsoleSearch.showPalette(over: $0, palette: consolePalette) }
         NotificationCenter.default.addObserver(forName: .mokaSettingsChanged, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme) }
+            MainActor.assumeIsolated {
+                ChromeTheme.applyAppearanceSetting(AppEnvironment.shared.settings.theme)
+                if let menu = NSApp.mainMenu { MainMenu.apply(AppEnvironment.shared.settings.keymap, to: menu) }
+            }
         }
         NSApp.mainMenu = MainMenu.build()
         AgentCenter.shared.installDelegate()

@@ -306,8 +306,9 @@ final class EditorArea: ThemedView {
         title.textColor = ChromeTheme.current().text
         emptyState.addArrangedSubview(title)
         emptyState.setCustomSpacing(18, after: title)
-        for (t, k) in [("Search Everywhere", "Double ⇧"), ("Go to File", "⇧⌘O"), ("Go to Class", "⌘O"),
-                       ("Find in Project", "⇧⌘F"), ("Switch Worktree", "⌃⌘T"), ("Terminal", "⌥F12")] {
+        let vscode = AppEnvironment.shared.settings.keymap == .vscode
+        for (t, k) in [("Search Everywhere", "Double ⇧"), ("Go to File", vscode ? "⌘P" : "⇧⌘O"), vscode ? ("Go to Symbol", "⌘T") : ("Go to Class", "⌘O"),
+                       ("Find in Project", "⇧⌘F"), ("Switch Worktree", "⌃⌘T"), ("Terminal", vscode ? "⌃`" : "⌥F12")] {
             let l = NSTextField(labelWithString: "")
             l.attributedStringValue = {
                 let s = NSMutableAttributedString(string: t + "   ", attributes: [.font: UI.Font.ui(14), .foregroundColor: UI.dynamic { $0.secondaryText }])

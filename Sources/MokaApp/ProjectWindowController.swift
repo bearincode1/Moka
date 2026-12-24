@@ -621,9 +621,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             item.label = "Navigation"
             item.autovalidates = false
             updateLeftPanelButton()
-            let back = FolioBarButton(folio: "back", tip: "Back (⌘[)")
+            let back = FolioBarButton(folio: "back", tip: "Back (\(MainMenu.shortcut(#selector(navigateBack(_:))) ?? "⌘["))")
             back.target = self; back.action = #selector(navigateBack(_:))
-            let forward = FolioBarButton(folio: "next", tip: "Forward (⌘])")
+            let forward = FolioBarButton(folio: "next", tip: "Forward (\(MainMenu.shortcut(#selector(navigateForward(_:))) ?? "⌘]"))")
             forward.target = self; forward.action = #selector(navigateForward(_:))
             item.view = toolbarGroup([toolbarRule(), back, forward, leftPanelButton], spacing: 6)
         case "crumb":
@@ -632,7 +632,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             item.view = toolbarCrumb
         case "panels":
             item.label = "Panels"
-            let terminal = toolbarButton(.terminal, "apple.terminal", "Terminal (⌥F12)", #selector(toggleTerminalFromToolbar(_:)))
+            let terminal = toolbarButton(.terminal, "apple.terminal", "Terminal (\(MainMenu.shortcut(#selector(toggleTerminal(_:))) ?? "⌥F12"))", #selector(toggleTerminalFromToolbar(_:)))
             let right = FolioBarButton(symbol: "sidebar.right", tip: "Toggle Right Panel", pointSize: 15)
             right.target = self; right.action = #selector(toggleRightPanelFromToolbar(_:))
             let settingsButton = toolbarButton(.settings, "gearshape", "Settings (⌘,)", #selector(AppDelegate.showSettings(_:)))
@@ -1677,6 +1677,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let changed = Set(visible)
         current.documents.filter { changed.contains($0.path) || FileChanges.isInside($0.path, whole) }.forEach(takeDiskVersion)
         current.navigator?.refresh(changed: visible)
+        if visible.contains(where: { ($0 as NSString).lastPathComponent == EditorConfig.fileName }) { editorConfigChanged() }
         if !visible.isEmpty || gitInternal { refreshGitStatus(debounce: 0.8); refreshGitDiff() }
     }
 
@@ -1812,12 +1813,13 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
             statusBar.progress.stringValue = ""
             statusBar.setBusy(false)
         }
+        updateVimStatus()
         if let d = current.activeDocument {
             statusBar.setBreadcrumb([project.name] + relativePath(d.path).split(separator: "/").map(String.init))
             let pos = (focusedEditor ?? d.editor).cursorPosition
             statusBar.position.stringValue = "Ln \(pos.line + 1), Col \(pos.character + 1)"
             statusBar.language.stringValue = d.language.displayName
-            statusBar.indent.stringValue = settings.insertSpaces ? "\(settings.tabWidth) spaces" : "Tab"
+            statusBar.indent.stringValue = d.settings.insertSpaces ? "\(d.settings.tabWidth) spaces" : "Tab"
             let errors = d.diagnostics.filter { $0.severity == .error }.count
             let warnings = d.diagnostics.filter { $0.severity == .warning }.count
             statusBar.problems.stringValue = errors + warnings == 0 ? "" : "⛔ \(errors)  ⚠︎ \(warnings)"
@@ -1875,7 +1877,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         FileDiffView.editorSettings = s
         applyIslands()
         for ctx in contexts.values {
-            for d in ctx.documents { d.allEditors.forEach { $0.apply(settings: s) } }
+            ctx.documents.forEach { $0.apply(settings: s) }
             ctx.lsp.update(settings: s, disabledPlugins: projectSettings.disabledPlugins)
         }
         if let current { connectOpenFiles(in: current) }   // to a server just turned on or changed
@@ -1889,6 +1891,11 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
         containersSettingsChanged()
         taskManagerSettingsChanged()
         applyBlameAnnotationsToAllEditors()
+        updateStatusBar()
+    }
+
+    func editorConfigChanged() {
+        for ctx in contexts.values { ctx.documents.forEach { $0.apply(settings: settings) } }
         updateStatusBar()
     }
 
