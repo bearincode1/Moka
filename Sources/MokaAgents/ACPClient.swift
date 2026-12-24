@@ -132,10 +132,10 @@ public final class ACPClient: @unchecked Sendable {
         onConfigOptionsChanged?(configOptions)
     }
 
-    public func loadSession(_ id: String) async throws {
+    public func loadSession(_ id: String, mcpServers: [[String: Any]] = []) async throws {
         setSession(id)
         let c = try conn()
-        let r = try await c.request("session/load", ["sessionId": id, "cwd": cwd, "mcpServers": [Any]()]) as? [String: Any]
+        let r = try await c.request("session/load", ["sessionId": id, "cwd": cwd, "mcpServers": mcpServers]) as? [String: Any]
         await readSessionState(r)
         await MainActor.run {}  // flush replayed updates queued on the main thread
     }

@@ -180,6 +180,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         welcome?.window?.makeKeyAndOrderFront(nil)
     }
 
+    @objc func goToNextWaiting(_ sender: Any?) {
+        guard !AgentCenter.shared.goToNextWaiting() else { return }
+        NSSound.beep()
+        (NSApp.keyWindow?.windowController as? ProjectWindowController)?.statusBar.progress.stringValue = "No session waits for you"
+    }
+
     @objc func showSettings(_ sender: Any?) {
         if settingsWindow == nil { settingsWindow = SettingsWindowController() }
         settingsWindow?.showWindow(nil)

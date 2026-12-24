@@ -75,6 +75,35 @@ final class AgentCenter: NSObject, UNUserNotificationCenterDelegate {
         report(project: project, needsUser: 0)
     }
 
+    // MARK: The next one that waits
+
+    /// A session or a recipe run that waits for the user, in any project's window.
+    struct Waiting { let id: UUID, since: Date, show: @MainActor () -> Void }
+    private var lastShown: UUID?
+
+    /// The one that waits longest; from one that is shown, the one after it.
+    static func next(in list: [Waiting], after shown: UUID?) -> Waiting? {
+        let list = list.sorted { ($0.since, $0.id.uuidString) < ($1.since, $1.id.uuidString) }
+        guard let i = list.firstIndex(where: { $0.id == shown }) else { return list.first }
+        return list[(i + 1) % list.count]
+    }
+
+    /// Those that ask for something; when none does, the sessions ready for review.
+    func waiting() -> [Waiting] {
+        let windows = controllers.values.compactMap(\.value)
+        let asking = windows.flatMap { $0.waiting(for: \.needsUser) }
+        return asking.isEmpty ? windows.flatMap { $0.waiting { $0 == .doneUnreviewed } } : asking
+    }
+
+    @discardableResult
+    func goToNextWaiting() -> Bool {
+        let shown = controllers.values.compactMap { $0.value }.first { $0.window?.isKeyWindow == true }?.shownConversation
+        guard let next = Self.next(in: waiting(), after: shown ?? lastShown) else { return false }
+        lastShown = next.id
+        next.show()
+        return true
+    }
+
     // MARK: Notifications
 
     // `swift run` binaries and the XCTest runner are not app bundles: `UNUserNotificationCenter.current()` would crash.
@@ -225,6 +254,7 @@ extension ProjectWindowController {
         guard !didShutdown else { return nil }
         let m = SessionManager(projectRoot: project.rootPath, store: SessionStore(directory: agentStoreDirectory), settings: settings,
                                projectSettings: projectSettings, profiles: settings.effectiveAgentProfiles)
+        m.mcpServers = { [weak self] in self?.agentTools(for: $0) ?? [] }
         m.fileProvider = { [weak self] path in self?.unsavedText(forAgentPath: path) }
         m.fileWritten = { [weak self] path in self?.agentWrote(path) }
         m.onProfileVerified = { id in AppEnvironment.shared.update { $0.verifiedAgentProfiles.insert(id) } }
@@ -242,6 +272,16 @@ extension ProjectWindowController {
         }
         updateAgentsStripe()
         return m
+    }
+
+    /// Moka's own tools for a session, in its folder.
+    func agentTools(for session: AgentSessionRecord) -> [[String: Any]] {
+        guard settings.agentTools else { return [] }
+        func has(_ plugin: PluginID) -> Bool { settings.isEnabled(plugin) && !projectSettings.disabledPlugins.contains(plugin) }
+        let c = ProjectTools.Configuration(root: session.worktreePath, cache: cacheDirectory.path,
+                                           excluded: settings.excludedFolders + projectSettings.excludedFolders,
+                                           symbols: has(.symbolIndex), analysis: has(.staticAnalysis))
+        return ProjectTools.entry(c).map { [$0] } ?? []
     }
 
     /// Per-project memory of the panel: its sources filter and Recent / History.
@@ -576,6 +616,28 @@ extension ProjectWindowController {
             let id = r.id
             Task { await m.refreshReview(id) }
         }
+    }
+
+    /// What this window shows: a session, or the run of a recipe.
+    var shownConversation: UUID? {
+        if let run = displayedWorkflowRunID { return run }
+        return conversationVisible || conversationBesideShown ? agentsPanel?.selectedSessionID : nil
+    }
+
+    /// The sessions here with such a status, and the runs that wait. A step's session is its run's.
+    func waiting(for status: (SessionStatus) -> Bool) -> [AgentCenter.Waiting] {
+        guard agentsEnabled else { return [] }
+        var runs = Set<UUID>(), out: [AgentCenter.Waiting] = []
+        func add(_ run: WorkflowRun) {
+            guard runs.insert(run.id).inserted else { return }
+            out.append(.init(id: run.id, since: run.updatedAt) { [weak self] in self?.revealWorkflowRun(run.id) })
+        }
+        if status(.needsInput) { for run in workflowRunner?.runs ?? [] { if case .needsUser = run.status { add(run) } } }
+        for s in agentManager?.sessions ?? [] where status(s.status) {
+            if let run = workflowRun(forSession: s.id) { if s.status.needsUser { add(run) }; continue }
+            out.append(.init(id: s.id, since: s.lastActivity) { [weak self] in self?.focusAgentSession(s.id) })
+        }
+        return out
     }
 
     func focusAgentSession(_ id: UUID) {

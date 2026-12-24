@@ -264,6 +264,13 @@ def prompt_usage(rid):
     respond(rid, {"stopReason": "end_turn"})
 
 
+def save_servers(msg):
+    """The MCP servers a "script" session was given, one JSON line for each time it was opened, in <argv[2]>.mcp."""
+    if len(sys.argv) > 2 and sys.argv[1] == "script":
+        with open(sys.argv[2] + ".mcp", "a") as f:
+            f.write(json.dumps([s["name"] for s in (msg.get("params") or {}).get("mcpServers", [])]) + "\n")
+
+
 def prompt_script(rid, msg):
     """Answers each prompt with the next step of the JSON list in argv[2] (kept across processes in <argv[2]>.n), and
     logs what it was sent to <argv[2]>.log, one JSON line a prompt. A step: {"say": text, "error": {...}} or
@@ -322,6 +329,7 @@ def main():
         elif method == "session/new":
             cwd = (msg.get("params") or {}).get("cwd", cwd)
             established = True
+            save_servers(msg)
             result = {"sessionId": "s1"}
             if scenario in ("config", "script"):
                 result["configOptions"] = [
@@ -337,6 +345,7 @@ def main():
                     f.write(json.dumps("set %s %s" % (msg["params"]["configId"], msg["params"]["value"])) + "\n")
             respond(rid, {})
         elif method == "session/load" and scenario == "script":
+            save_servers(msg)
             cwd = (msg.get("params") or {}).get("cwd", cwd)
             respond(rid, {"configOptions": [
                 {"id": "model", "category": "model", "name": "Model", "currentValue": "model-b",

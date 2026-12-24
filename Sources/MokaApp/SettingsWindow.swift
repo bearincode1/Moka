@@ -434,6 +434,9 @@ struct AgentsSettingsView: View {
                 SettingsRow("Agents at once", caption: "The most agents that run at the same time.", controlWidth: 140) {
                     FieldStepper(value: $model.settings.maxConcurrentAgents, range: 1...32, label: "Agents at once")
                 }
+                SettingsSwitch("Give agents Moka's search and checks",
+                               caption: "Tools to find PHP symbols and to check the files they change with php -l, PHPStan, Psalm and ESLint. For sessions connected from now on.",
+                               isOn: $model.settings.agentTools)
                 SettingsSwitch("Notify about agent sessions and recipe runs", isOn: $model.settings.agentNotifications)
                 SettingsSwitch("Resume interrupted sessions when a project opens", isOn: $model.settings.resumeAgentsOnOpen)
                 SettingsRow("Default finish action") {

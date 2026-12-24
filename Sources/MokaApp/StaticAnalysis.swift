@@ -24,8 +24,9 @@ enum StaticAnalysis {
         }
     }
 
+    /// `exact`: a run over several files, where one of the same name elsewhere is another.
     /// Parses PHPStan JSON. Classic: `{"files": {"/abs": {"messages": [...]}}}`; newer: `{"error_details": {"/abs": [...]}}`.
-    static func parsePHPStan(_ json: String, file: String, text: String) -> [Diagnostic] {
+    static func parsePHPStan(_ json: String, file: String, text: String, exact: Bool = false) -> [Diagnostic] {
         guard let start = json.firstIndex(of: "{"),
               let obj = try? JSONSerialization.jsonObject(with: Data(json[start...].utf8)) as? [String: Any] else { return [] }
         var perFile: [String: [[String: Any]]] = [:]
@@ -37,7 +38,7 @@ enum StaticAnalysis {
         }
         let target = canonicalPath(file)
         var out: [Diagnostic] = []
-        for (path, messages) in perFile where canonicalPath(path) == target || path.hasSuffix("/" + (file as NSString).lastPathComponent) {
+        for (path, messages) in perFile where canonicalPath(path) == target || !exact && path.hasSuffix("/" + (file as NSString).lastPathComponent) {
             for m in messages {
                 guard let msg = m["message"] as? String else { continue }
                 let line = max(0, ((m["line"] as? Int) ?? 1) - 1)

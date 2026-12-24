@@ -39,6 +39,8 @@ public final class SessionManager {
         let t = ObserverToken(); observers.append((t, f)); return t
     }
     public func removeObserver(_ t: ObserverToken) { observers.removeAll { $0.token === t } }
+    /// MCP servers a session's agent is given when it connects (ACP stdio entries).
+    public var mcpServers: ((AgentSessionRecord) -> [[String: Any]])?
     public var fileProvider: ((String) -> String?)?
     public var fileWritten: ((String) -> Void)?
     /// Called with a profile id once an agent of that profile connected.
@@ -1136,6 +1138,8 @@ public final class SessionManager {
             guard let self, let rt, let client, rt.client === client || rt.connectingClient === client else { return }
             self.handleExit(id, rt, msg)
         }
+        // A read-only session refuses such calls: they can run the project's own programs.
+        let servers = client.readOnly ? [] : mcpServers?(rec) ?? []
         rt.connectingClient = client
         defer { if rt.connectingClient === client { rt.connectingClient = nil } }
         do {
@@ -1143,9 +1147,9 @@ public final class SessionManager {
             if let existing = rec.agentSessionID, client.supportsLoad {
                 rt.replaySuppressed = true
                 defer { rt.replaySuppressed = false }
-                try await client.loadSession(existing)
+                try await client.loadSession(existing, mcpServers: servers)
             } else {
-                let newID = try await client.newSession()
+                let newID = try await client.newSession(mcpServers: servers)
                 if rec.agentSessionID != nil { rt.summaryForNextPrompt = summary(id) }
                 mutate(id, save: true) { $0.agentSessionID = newID }
             }

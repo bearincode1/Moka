@@ -651,7 +651,9 @@ enum PHPLint {
                                                       end: TextPosition(line: lineIdx, character: max(len, indent + 1))),
                                      severity: sev, message: msg, source: "php -l"))
         }
-        return result
+        // PHP says it twice when it also logs its errors.
+        var seen = Set<Diagnostic>()
+        return result.filter { seen.insert($0).inserted }
     }
 }
 

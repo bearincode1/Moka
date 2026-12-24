@@ -206,6 +206,7 @@ import MokaCore
         code.addItem(item("Rename…", #selector(ProjectActions.renameSymbol(_:)), String(Character(UnicodeScalar(NSF6FunctionKey)!)), [.shift]))
         code.addItem(.separator())
         code.addItem(item("New Agent Session…", #selector(ProjectActions.newAgentSession(_:)), "n", [.command, .control, .shift]))
+        code.addItem(item("Next Session That Needs You", #selector(AppDelegate.goToNextWaiting(_:)), "j", [.command, .control]))
         code.addItem(item("Start Claude Code…", #selector(ProjectActions.launchClaudeCode(_:)), "c", [.command, .control]))
         code.addItem(item("Start Codex…", #selector(ProjectActions.launchCodex(_:)), ""))
         code.addItem(item("Run Recipe…", #selector(ProjectActions.quickStartWorkflow(_:)), ""))

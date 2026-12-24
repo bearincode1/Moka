@@ -172,6 +172,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var maxConcurrentAgents: Int = 6
     public var resumeAgentsOnOpen: Bool = false
     public var agentNotifications: Bool = true
+    /// Agents get Moka's symbol search and checks as tools.
+    public var agentTools: Bool = true
     public var defaultFinishAction: String = "mr"
     /// User-edited agent profiles; nil means the built-ins.
     public var agentProfiles: [AgentProfile]? = nil
@@ -260,6 +262,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         defaultAgentProfileID = (try? c.decode(String.self, forKey: .defaultAgentProfileID)) ?? d.defaultAgentProfileID
         maxConcurrentAgents = (try? c.decode(Int.self, forKey: .maxConcurrentAgents)) ?? d.maxConcurrentAgents
         resumeAgentsOnOpen = (try? c.decode(Bool.self, forKey: .resumeAgentsOnOpen)) ?? d.resumeAgentsOnOpen
+        agentTools = (try? c.decode(Bool.self, forKey: .agentTools)) ?? d.agentTools
         agentNotifications = (try? c.decode(Bool.self, forKey: .agentNotifications)) ?? d.agentNotifications
         defaultFinishAction = (try? c.decode(String.self, forKey: .defaultFinishAction)) ?? d.defaultFinishAction
         // Xal is no longer an agent: its saved profiles go, whatever id the user gave them.
