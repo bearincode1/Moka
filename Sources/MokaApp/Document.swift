@@ -5,7 +5,7 @@ import MokaEditor
 /// An open file in a worktree: owns its editor view.
 @MainActor
 final class Document {
-    let path: String
+    private(set) var path: String
     let language: Language
     let editor: CodeEditorView
     private(set) var isDirty = false
@@ -61,6 +61,7 @@ final class Document {
         self.path = path
         let lang = Language.detect(path: path)
         self.language = (text as NSString).length > 8_000_000 ? .plain : lang
+        self.baseSettings = settings
         self.settings = EditorConfig.rules(forFile: path).applied(to: settings)
         self.editor = CodeEditorView(language: self.language, settings: self.settings)
         self.editor.text = text
@@ -72,9 +73,20 @@ final class Document {
 
     /// Moka's, with what the project's `.editorconfig` says for this file over them.
     private(set) var settings: AppSettings
+    private var baseSettings: AppSettings
     func apply(settings new: AppSettings) {
+        baseSettings = new
         settings = EditorConfig.rules(forFile: path).applied(to: new)
         allEditors.forEach { $0.apply(settings: settings) }
+    }
+
+    /// The file has another name now: its edits, saved or not, and what can be undone stay.
+    func moved(to new: String) {
+        path = new
+        apply(settings: baseSettings)
+        headContent = nil; headLoaded = false
+        checksPending = true
+        markdownView = nil   // it looks for its images beside the file
     }
 
     /// While the text changes without the user being in it: the caret that moves with it does not bring the file to the front.

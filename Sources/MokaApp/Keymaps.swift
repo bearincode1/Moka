@@ -73,7 +73,7 @@ extension MainMenu {
     }
 
     /// A command's shortcut as it is written ("⇧⌘P"); nil without one.
-    static func shortcut(_ action: Selector, in menu: NSMenu? = NSApp.mainMenu) -> String? {
+    static func shortcut(_ action: Selector, in menu: NSMenu? = NSApp?.mainMenu) -> String? {
         for i in menu?.items ?? [] {
             if let sub = i.submenu { if let found = shortcut(action, in: sub) { return found } }
             else if i.action == action { return i.keyEquivalent.isEmpty ? nil : symbols(i) }

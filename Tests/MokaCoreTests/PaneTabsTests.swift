@@ -124,4 +124,15 @@ final class PaneTabsTests: XCTestCase {
         XCTAssertEqual(back.tabs(in: 0), ["a", "b"])
         XCTAssertTrue(back.isConsistent)
     }
+
+    func testAFileWithAnotherNameKeepsItsPlace() throws {
+        var p = open("a", "b", "c")
+        let right = try XCTUnwrap(p.split(0, at: .right, with: "b", move: false))
+        p.rename("b", to: "z")
+        XCTAssertEqual(p.tabs(in: 0), ["a", "z", "c"]); XCTAssertEqual(p.tabs(in: right), ["z"])
+        XCTAssertEqual(p.current, "z"); XCTAssertEqual(p.focused, right)
+        p.rename("z", to: "z")
+        XCTAssertEqual(p.tabs(in: 0), ["a", "z", "c"])
+        XCTAssertTrue(p.isConsistent)
+    }
 }

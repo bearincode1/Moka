@@ -84,7 +84,8 @@ extension ProjectWindowController {
         lintTasks[doc.path]?.cancel()
         guard doc.lspOpened else { return }
         doc.lspOpened = false
-        Task { if let c = await ctx.lsp.client(for: doc.language) { await c.didClose(path: doc.path) } }
+        let path = doc.path   // it may have another one by then
+        Task { if let c = await ctx.lsp.client(for: doc.language) { await c.didClose(path: path) } }
     }
 
     func documentSaved(_ doc: Document) {

@@ -36,10 +36,21 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
     /// The list is still that of the search in the fields: false while searching and once it has been replaced from.
     private var isCurrent = false
     private var undoable: [ProjectReplace.Record] = []
+    /// A proposal can be undone also when it wrote in no file.
+    private var canUndo = false
     /// Files are being written, with these changes. By the time it ends the user may have gone on to another list.
     private var isWriting = false
     private var sent: [ProjectReplace.Change] = []
     private var isAnotherList = false
+    /// Changes worked out elsewhere, to look at before they are made, in place of a search and its replacement.
+    struct Proposal {
+        /// On its button, and what it says while it works and when it is done.
+        var verb: String, doing: String, done: String
+        var apply: ([ProjectReplace.Change]) -> Void
+        var undo: ([ProjectReplace.Record]) -> Void
+    }
+    private var proposal: Proposal?
+    private var proposed: [[String?]] = []
     private let empty = EmptyState(symbol: "magnifyingglass", title: "")
     /// The search the empty list is about, or nil before the first one.
     private var searched: String?
@@ -115,10 +126,9 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
             replacement.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 6),
             replacement.leadingAnchor.constraint(equalTo: search.leadingAnchor),
             replacement.trailingAnchor.constraint(equalTo: search.trailingAnchor),
-            replaceButton.leadingAnchor.constraint(equalTo: replacement.trailingAnchor, constant: 8),
-            replaceButton.centerYAnchor.constraint(equalTo: replacement.centerYAnchor),
             undoButton.leadingAnchor.constraint(equalTo: replaceButton.trailingAnchor, constant: 6),
-            undoButton.centerYAnchor.constraint(equalTo: replacement.centerYAnchor),
+            undoButton.centerYAnchor.constraint(equalTo: replaceButton.centerYAnchor),
+            undoButton.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
             besideSearch,
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
             titleLabel.centerYAnchor.constraint(equalTo: search.centerYAnchor),
@@ -132,6 +142,10 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private lazy var besideReplacement = [replaceButton.leadingAnchor.constraint(equalTo: replacement.trailingAnchor, constant: 8),
+                                          replaceButton.centerYAnchor.constraint(equalTo: replacement.centerYAnchor)]
+    private lazy var besideTitle = [replaceButton.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 12),
+                                    replaceButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor)]
     private lazy var underSearch = outline.enclosingScrollView!.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 4)
     private lazy var underReplacement = outline.enclosingScrollView!.topAnchor.constraint(equalTo: replacement.bottomAnchor, constant: 6)
 
@@ -166,6 +180,24 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
 
     /// A list with a title instead of the search field; `empty` is what it says when it has nothing.
     func show(title: String, root: String, results: [ResultLine], empty: String = "Nothing to show") {
+        list(title: title, root: root, results: results, empty: empty)
+    }
+
+    /// The same with what each line becomes, a box to leave it out, and a button that does it. `title` says of what.
+    func propose(_ proposal: Proposal, title: String, root: String, changes: [ProjectReplace.Change]) {
+        var texts: [String: [String?]] = [:], order: [String] = []
+        for c in changes {
+            if texts[c.match.path] == nil { order.append(c.match.path) }
+            texts[c.match.path, default: []].append(c.newText)
+        }
+        undoable = []; canUndo = false
+        list(title: title, root: root, results: changes.map(\.match), empty: "Nothing to change", proposal: (proposal, order.map { texts[$0]! }))
+    }
+
+    private func list(title: String, root: String, results: [ResultLine], empty: String, proposal: (Proposal, [[String?]])? = nil) {
+        self.proposal = proposal?.0
+        proposed = proposal?.1 ?? []
+        groups = []   // the rows there are do not go with the new texts
         self.root = root
         isAnotherList = isWriting
         titleLabel.stringValue = title
@@ -178,6 +210,7 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
     private lazy var alone = titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
     /// Find has its field; usages and problems are a title over their list.
     private func showsSearch(_ on: Bool) {
+        if on { proposal = nil; proposed = [] }
         for v in [search, caseBox, regexBox, replaceToggle] as [NSView] { v.isHidden = !on }
         (on ? alone : besideSearch).isActive = false
         (on ? besideSearch : alone).isActive = true
@@ -234,12 +267,17 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
 
     // MARK: Replacing
 
-    var isReplacing: Bool { replaceToggle.state == .on && !search.isHidden }
+    /// The lines of the list have a box and a new text.
+    var isReplacing: Bool { proposal != nil || replaceToggle.state == .on && !search.isHidden }
 
     private func showsReplacement() {
-        for v in [replacement, replaceButton, undoButton] as [NSView] { v.isHidden = !isReplacing }
-        (isReplacing ? underSearch : underReplacement).isActive = false
-        (isReplacing ? underReplacement : underSearch).isActive = true
+        for v in [replaceButton, undoButton] as [NSView] { v.isHidden = !isReplacing }
+        let hasField = isReplacing && proposal == nil
+        replacement.isHidden = !hasField
+        (hasField ? underSearch : underReplacement).isActive = false
+        (hasField ? underReplacement : underSearch).isActive = true
+        NSLayoutConstraint.deactivate(proposal == nil ? besideTitle : besideReplacement)
+        NSLayoutConstraint.activate(proposal == nil ? besideReplacement : besideTitle)
         refreshNewTexts()
     }
 
@@ -252,7 +290,10 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
 
     private func refreshNewTexts() {
         newTexts = []
-        if isReplacing {
+        if proposal != nil {
+            // Shorter once what was done has left the list: it is not to be done again.
+            newTexts = groups.indices.map { g in proposed.indices.contains(g) && proposed[g].count == groups[g].lines.count ? proposed[g] : groups[g].lines.map { _ in nil } }
+        } else if isReplacing {
             let rule = searched.map { ProjectReplace.Rule(query: $0, replacement: replacement.field.stringValue,
                                                           caseSensitive: caseBox.state == .on, regex: regexBox.state == .on) }
             newTexts = groups.map { $0.lines.map { rule?.newText(for: $0) } }
@@ -270,12 +311,18 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     private func updateReplaceButton() {
+        undoButton.isHidden = !isReplacing || undoable.isEmpty && !(canUndo && proposal != nil)
+        if let proposal {
+            replaceButton.title = proposal.verb
+            replaceButton.invalidateIntrinsicContentSize()
+            replaceButton.isEnabled = isCurrent && !isWriting   // with nothing ticked the rest of it is still to do
+            return
+        }
         let n = isCurrent ? ticked.count : 0
         // Nothing to put instead takes the matches away: better said than guessed.
         replaceButton.title = (replacement.field.stringValue.isEmpty ? "Remove" : "Replace") + (n > 0 ? " \(n)" : "")
         replaceButton.invalidateIntrinsicContentSize()
         replaceButton.isEnabled = n > 0 && !isWriting && isReplacing && search.stringValue == searched
-        undoButton.isHidden = !isReplacing || undoable.isEmpty
     }
 
     func controlTextDidChange(_ note: Notification) {
@@ -315,13 +362,13 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
 
     @objc private func replaceTicked() {
         let changes = ticked
-        guard replaceButton.isEnabled, !changes.isEmpty else { return }
+        guard replaceButton.isEnabled, proposal != nil || !changes.isEmpty else { return }
         isCurrent = false   // once: what is left in the list may have moved
         sent = changes
         isWriting = true
         updateReplaceButton()
-        titleLabel.stringValue = "Replacing…"
-        onReplace?(changes)
+        titleLabel.stringValue = proposal?.doing ?? "Replacing…"
+        if let proposal { proposal.apply(changes) } else { onReplace?(changes) }
     }
 
     /// Whether the list is still the one that was written from.
@@ -336,31 +383,41 @@ final class ResultsPanel: ThemedView, NSOutlineViewDataSource, NSOutlineViewDele
     /// The ones replaced leave the list; it can be replaced from again after another search.
     func replaced(_ n: Int, leftAlone: [ResultLine], records: [ProjectReplace.Record]) {
         struct Match: Hashable { var path: String, line: Int, column: Int; init(_ r: ResultLine) { path = r.path; line = r.line; column = r.column } }
-        let done = Set(sent.map { Match($0.match) }).subtracting(leftAlone.map(Match.init))
+        let gone = Set(sent.map { Match($0.match) }).subtracting(leftAlone.map(Match.init))
         guard endWriting() else { return }
-        var status = "Replaced \(n) in \(Self.count(records.count, "file"))."
-        if !leftAlone.isEmpty { status += " \(leftAlone.count) left alone: changed since the search, or in another encoding." }
-        set(results: groups.flatMap(\.lines).filter { !done.contains(Match($0)) }, status: status)
-        if groups.isEmpty { empty.set(title: "Replaced \(n) in \(Self.count(records.count, "file"))") }
+        let done = (proposal.map { $0.done + (n > 0 ? ": \(Self.count(n, "change"))" : "") } ?? "Replaced \(n)") + (n > 0 || proposal == nil ? " in \(Self.count(records.count, "file"))" : "")
+        var status = done + "."
+        if !leftAlone.isEmpty { status += " \(leftAlone.count) left alone: changed since \(proposal == nil ? "the search" : "they were listed"), or in another encoding." }
+        proposed = []
+        set(results: groups.flatMap(\.lines).filter { !gone.contains(Match($0)) }, status: status)
+        if groups.isEmpty { empty.set(title: done) }
         isCurrent = false
         undoable = records
+        canUndo = proposal != nil
         updateReplaceButton()
     }
 
     @objc private func undoReplace() {
         let records = undoable
         undoable = []
+        canUndo = false
         isWriting = true
         updateReplaceButton()
         titleLabel.stringValue = "Undoing…"
-        onUndoReplace?(records)
+        if let proposal { proposal.undo(records) } else { onUndoReplace?(records) }
+    }
+
+    /// What was asked for could not be done, and nothing was written.
+    func gaveUp(_ why: String) {
+        guard endWriting() else { return }
+        titleLabel.stringValue = why
     }
 
     func undone(_ n: Int, of total: Int) {
         guard endWriting() else { return }
         titleLabel.stringValue = "Undone in \(Self.count(n, "file"))."
             + (n < total ? " \(total - n) changed since and left as \(total - n == 1 ? "it is" : "they are")." : "")
-        if groups.isEmpty { empty.set(title: "Undone", hint: "Press Return in the search field to list the matches again.") }
+        if groups.isEmpty { empty.set(title: "Undone", hint: proposal == nil ? "Press Return in the search field to list the matches again." : "") }
     }
 
     static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }

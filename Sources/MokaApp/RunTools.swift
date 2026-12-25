@@ -220,6 +220,13 @@ extension ProjectWindowController {
         let ctx = current!
         let offset = doc.editor.selectedRange.location
         guard let old = Self.word(in: doc.text, at: offset) else { NSSound.beep(); return }
+        if PHPFileRename.isClassOfItsFile(old, at: doc.text.position(ofUTF16Offset: offset).line, in: doc.text, path: doc.path) {
+            let form = FormPanel(title: "Rename “\(old)”", message: "Its file takes the new name too. You see every change before any is made.",
+                                 fields: [.text("New name", initial: old)], confirm: "Show Changes")
+            guard let name = form.runModal()?[0].trimmingCharacters(in: .whitespaces), !name.isEmpty, name != old else { return }
+            guard PHPFileRename.isName(name) else { NSSound.beep(); return }
+            return rename(doc.path, to: (doc.path as NSString).deletingLastPathComponent + "/\(name).php")
+        }
         let form = FormPanel(title: "Rename “\(old)”",
                              message: "Updates every reference the language server knows about. Unsaved files are saved first.",
                              fields: [.text("New name", initial: old.hasPrefix("$") ? String(old.dropFirst()) : old)], confirm: "Rename")

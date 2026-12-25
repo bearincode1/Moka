@@ -109,6 +109,14 @@ public struct PaneTabs: Codable, Equatable, Sendable {
         select(tab, in: to)
     }
 
+    /// A file with another name keeps its place.
+    public mutating func rename(_ tab: String, to new: String) {
+        guard tab != new else { return }
+        close(new)
+        for pane in panes(showing: tab) { order[pane] = tabs(in: pane).map { $0 == tab ? new : $0 } }
+        for (pane, t) in shown where t == tab { shown[pane] = new }
+    }
+
     /// Brings every tab into one pane, keeping the tab in front.
     public mutating func unsplit() {
         guard tree.isSplit else { return }

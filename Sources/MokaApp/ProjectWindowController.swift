@@ -133,7 +133,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     private let workflowEditor = EditorArea()
     private let workflowEditorPane = NSView()
     /// The files open beside Workflows.
-    private var sideFiles: Set<String> = []
+    var sideFiles: Set<String> = []
     private var previousSideContext: (worktree: String, document: String?)?
     /// The review panel while it takes the place of the whole split.
     private var reviewWorkspaceView: NSView?
@@ -169,7 +169,9 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     private var rescanTask: Task<Void, Never>?
     var gitRefreshTask: Task<Void, Never>?
     private(set) var gitRefreshCount = 0
-    private var projectSearchTask: Task<Void, Never>?
+    var projectSearchTask: Task<Void, Never>?
+    /// Looking for what names a file that is to be renamed.
+    var renameTask: Task<Void, Never>?
     var saveStateTask: Task<Void, Never>?
     var changeTasks: [String: Task<Void, Never>] = [:]
     var lintTasks: [String: Task<Void, Never>] = [:]
@@ -1622,6 +1624,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate, NSSpl
     // MARK: FileTreeDelegate
 
     func fileTree(_ tree: FileTreeView, open path: String) { openFile(path) }
+    func fileTree(_ tree: FileTreeView, rename path: String, to newPath: String) { rename(path, to: newPath) }
     func fileTree(_ tree: FileTreeView, openTerminalAt path: String) {
         setBottomTool(.terminal)
         terminalPanel.send("cd \(shellQuote(path))\n")

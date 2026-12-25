@@ -145,6 +145,11 @@ extension ProjectWindowController {
 
     /// Writes what the Find panel sends: files that are open through their editor, the others on disk.
     func replace(_ changes: [ProjectReplace.Change]) {
+        write(changes) { [weak self] in self?.findPanel.replaced($0, leftAlone: $1, records: $2) }
+    }
+
+    /// `then` gets how many were made, those left alone, and the files as they were.
+    func write(_ changes: [ProjectReplace.Change], then: @escaping (Int, [ResultLine], [ProjectReplace.Record]) -> Void) {
         let files = Dictionary(grouping: changes) { $0.match.path }.sorted { $0.key < $1.key }
         var outcomes: [ProjectReplace.Outcome] = []
         var closed: [(path: String, changes: [ProjectReplace.Change])] = []
@@ -161,7 +166,7 @@ extension ProjectWindowController {
                 LocalHistory.record(path: r.path, text: after)
             }
             if let first = records.first { agentFileSaved(first.path) }
-            findPanel.replaced(outcomes.reduce(0) { $0 + $1.replaced }, leftAlone: outcomes.flatMap(\.skipped), records: records)
+            then(outcomes.reduce(0) { $0 + $1.replaced }, outcomes.flatMap(\.skipped), records)
         }
     }
 

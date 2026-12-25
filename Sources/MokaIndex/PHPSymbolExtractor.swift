@@ -108,7 +108,7 @@ func resolvePHPName(_ name: String, namespace: String?, usesLower: [String: Stri
 struct PTok { var kind: UInt8; var s: Int32; var e: Int32 }
 enum TK {
     static let ident: UInt8 = 0, variable: UInt8 = 1, string: UInt8 = 2, number: UInt8 = 3
-    static let punct: UInt8 = 4, dcolon: UInt8 = 5, arrow: UInt8 = 6, close: UInt8 = 7
+    static let punct: UInt8 = 4, dcolon: UInt8 = 5, arrow: UInt8 = 6, close: UInt8 = 7, comment: UInt8 = 8, attribute: UInt8 = 9
 }
 
 @inline(__always) func isIdentStart(_ c: UInt8) -> Bool {
@@ -119,7 +119,8 @@ enum TK {
 }
 @inline(__always) func isIdentChar(_ c: UInt8) -> Bool { isWordChar(c) || c == 92 }
 
-func tokenizePHP(_ b: [UInt8]) -> [PTok] {
+/// `all`: with block comments, and with what is inside attributes after an `attribute` token for their `#[`.
+func tokenizePHP(_ b: [UInt8], all: Bool = false) -> [PTok] {
     var toks = [PTok]()
     toks.reserveCapacity(b.count / 5)
     let n = b.count
@@ -162,7 +163,9 @@ func tokenizePHP(_ b: [UInt8]) -> [PTok] {
         if c <= 32 { i += 1; continue }
         switch c {
         case 35: // #
-            if i + 1 < n && b[i + 1] == 91 { // attribute #[ ... ]
+            if all && i + 1 < n && b[i + 1] == 91 {
+                toks.append(PTok(kind: TK.attribute, s: Int32(i), e: Int32(i + 2))); i += 2
+            } else if i + 1 < n && b[i + 1] == 91 { // attribute #[ ... ]
                 var d = 0
                 var j = i + 1
                 while j < n {
@@ -178,7 +181,9 @@ func tokenizePHP(_ b: [UInt8]) -> [PTok] {
             else if i + 1 < n && b[i + 1] == 42 {
                 var j = i + 2
                 while j + 1 < n && !(b[j] == 42 && b[j + 1] == 47) { j += 1 }
-                i = min(n, j + 2)
+                let end = min(n, j + 2)
+                if all { toks.append(PTok(kind: TK.comment, s: Int32(i), e: Int32(end))) }
+                i = end
             } else { toks.append(PTok(kind: TK.punct, s: Int32(i), e: Int32(i + 1))); i += 1 }
         case 39, 34, 96:
             let e = skipQuoted(i, c)

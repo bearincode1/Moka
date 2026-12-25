@@ -64,6 +64,7 @@ final class FileNode: NSObject {
 protocol FileTreeDelegate: AnyObject {
     func fileTree(_ tree: FileTreeView, open path: String)
     func fileTree(_ tree: FileTreeView, openTerminalAt path: String)
+    func fileTree(_ tree: FileTreeView, rename path: String, to newPath: String)
 }
 
 /// Sidebar outline of the active worktree.
@@ -516,10 +517,9 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     }
 
     @objc func rename(_ sender: NSMenuItem) {
-        guard let node = sender.representedObject as? FileNode, let name = prompt("Rename", initial: node.name) else { return }
+        guard let node = sender.representedObject as? FileNode, let name = prompt("Rename (sub/dirs allowed)", initial: node.name) else { return }
         let dest = ((node.path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(name)
-        do { try FileManager.default.moveItem(atPath: node.path, toPath: dest) } catch { NSAlert(error: error).runInStyle() }
-        refresh(changedPaths: [node.path, dest])
+        delegate?.fileTree(self, rename: node.path, to: (dest as NSString).standardizingPath)
     }
 
     @objc func trash(_ sender: NSMenuItem) {
